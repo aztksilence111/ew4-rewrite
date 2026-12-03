@@ -1,5 +1,7 @@
 # EW4 rewrite
 
+2026-12-03：[R 0.2.56 正式双端下载](https://github.com/aztksilence111/ew4-rewrite/releases/tag/v0.2.56-20261203)，Android ARM64＋x64 通用 APK code70 与 Windows x64 Web。包含无目标自动战斗、友军辖区统一、剧情布局和共用宿主更新。原版内容及 Mod 导入保留，无诊断采样或内置 Mod；源码与发行包对应同一 Git 提交。[发布说明](rewrite/RELEASE_0.2.56_20261203.md)。
+
 2026-11-09：[0.2.34双端下载](https://github.com/aztksilence111/ew4-rewrite/releases/tag/v0.2.34-20261109)，Android ARM64＋x64通用APK code37及Windows x64 Web。本机MuMu覆盖安装后两次启动成功，修复ARM64转译启动停顿；包含友方领土运输船改造修复。见[发行说明](rewrite/RELEASE_0.2.34_20261109.md)和[发布记录](rewrite/RELEASE_PROGRESS_0.2.34_20261109.md)。
 
 规则配置现已拆为独立 JSON：[文件与修改指南](rewrite/mod-kit/docs/porting/SPLIT_CATALOG.md)。
@@ -17,7 +19,7 @@ Mod 制作资料见 [rewrite/mod-kit/README.md](rewrite/mod-kit/README.md)。
 
 ## 当前快照
 
-当前发行 0.2.34（APK code37，ARM64＋x64），内容与验证见[发行说明](rewrite/RELEASE_0.2.34_20261109.md)及[发布进度](rewrite/RELEASE_PROGRESS_0.2.34_20261109.md)，下载见[GitHub Releases](https://github.com/aztksilence111/ew4-rewrite/releases/latest)。远端完成依据为本次构建目录的 `remote-audit.json`；本机MuMu已验证，ARM64手机实机验收仍待。以下未打包记录为开发历史。
+当前发行 0.2.56（APK code70，ARM64＋x64），内容与范围见[发布说明](rewrite/RELEASE_0.2.56_20261203.md)，下载见[GitHub Releases](https://github.com/aztksilence111/ew4-rewrite/releases/latest)。Android 与 Windows 同源，手机实机表现待后续反馈。以下记录为开发历史。
 
 2026-10-22：[四项反馈修复](reverse/FEEDBACK_UNDO_FIX_20261022.md)已修存档国旗、空地撤回入口、保存拆行和说明将领块，新增占城事件/红黄圈不能撤回条件；93新增专项、108配置、20+172浏览器及Web/Android Compile通过。[5395独立预览](http://127.0.0.1:5395)，未打新APK或发布。[当前待办](rewrite/GOALS.md)同步，士气演出、随机掉落、OTF及长期目标另列，真机验收保留。
 

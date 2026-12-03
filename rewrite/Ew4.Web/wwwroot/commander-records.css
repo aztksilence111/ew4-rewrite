@@ -1,0 +1,114 @@
+#settings.commander-records-open { visibility: hidden; }
+#commander-records {
+  z-index: 10;
+  padding: 8px;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+}
+#commander-records .commander-records-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 760px;
+  height: 100%;
+  max-height: 540px;
+  min-height: 0;
+  box-sizing: border-box;
+  transform: none;
+  font-family: var(--ew4-font-family, sans-serif);
+  letter-spacing: normal;
+}
+#commander-records .menu-bar { flex: none; height: 40px; }
+#commander-records .menu-bar h2 { font-size: 20px; }
+#commander-records .close-icon { width: 40px; height: 40px; }
+#commander-records .menu-bar::before { left: 46px; top: 50%; transform: translateY(-50%); }
+#commander-records .menu-bar::after { top: 50%; transform: translateY(-50%) scaleX(-1); }
+.commander-records-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+.commander-records-toolbar button { position: static; width: auto; min-width: 104px; min-height: 34px; padding: 0 16px; font-size: 14px; }
+#commander-records-message { margin: auto; padding: 16px; text-align: center; }
+#commander-records-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0 12px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #a09a8d;
+  background: #d6cec0;
+}
+#commander-records-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 10px;
+  padding: 12px;
+}
+.commander-records-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 0;
+  min-height: 116px;
+  border: 1px solid #928571;
+  border-radius: 2px;
+  padding: 7px 4px 5px;
+  box-shadow: inset 0 0 0 2px #f5eee2;
+  background: #ece5d9;
+  color: #383735;
+  font: 14px/1.2 var(--ew4-font-family, sans-serif);
+  overflow-wrap: anywhere;
+}
+.commander-records-card img { display: block; width: 70px; height: 70px; object-fit: contain; background: #5a544b; }
+.commander-records-card:hover, .commander-records-card:focus-visible { background: #fff3d9; }
+.commander-records-sheet {
+  width: 390px;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 28px);
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid #8e8575;
+  background: #ece5d9;
+  color: #383735;
+  font-family: var(--ew4-font-family, sans-serif);
+  box-shadow: 0 6px 24px #0009;
+}
+.commander-records-sheet::backdrop { background: #12151485; }
+.commander-records-sheet-heading {
+  position: relative;
+  min-height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0 44px;
+  background: #42494a;
+  color: #f5efe0;
+}
+.commander-records-sheet-heading h3 { margin: 0; padding: 5px 0; font-size: 17px; text-align: center; overflow-wrap: anywhere; }
+.commander-records-sheet-heading .close-icon { right: 0; left: auto; }
+.commander-records-sheet-body { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 12px; padding: 14px 12px; }
+#commander-records-detail-portrait img { display: block; width: 78px; height: 78px; object-fit: contain; }
+.commander-records-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin: 0;
+  text-align: center;
+}
+.commander-records-stats div { padding: 6px 3px; border: 1px solid #bdb09f; background: #e4dccf; }
+.commander-records-stats dt { font-size: 13px; }
+.commander-records-stats dd { margin: 3px 0 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.commander-records-sort-options { display: grid; gap: 5px; padding: 12px; }
+.commander-records-sort-options button { min-height: 34px; border: 1px solid #ad9d86; background: #e1d8c9; color: #383735; font: inherit; }
+.commander-records-sort-options button[aria-pressed="true"] { border-color: #56636a; background: #55646b; color: #fff4e0; }
+@media (max-width: 520px) {
+  #commander-records-list { margin: 0 6px 6px; }
+  #commander-records-grid { grid-template-columns: repeat(auto-fit, minmax(78px, 1fr)); gap: 7px; padding: 8px; }
+  .commander-records-card { min-height: 102px; font-size: 12px; }
+  .commander-records-card img { width: 60px; height: 60px; }
+}

@@ -41,7 +41,8 @@ function collect(folder){
     if(['bin','obj','compat','node_modules'].includes(entry.name))continue;
     const file=path.join(folder,entry.name);
     if(entry.isDirectory())collect(file);
-    else if(/\.(cs|csproj|js|css|html|targets|props)$/.test(entry.name))inputs.push(file);
+    else if(/\.(cs|csproj|js|css|html|targets|props)$/.test(entry.name)||
+      path.relative(root,file).replace(/\\/g,'/')==='rewrite/Ew4.Legacy/vendor/MoonSharp.Interpreter.dll')inputs.push(file);
   }
 }
 for(const project of fs.readdirSync(path.join(root,'rewrite')).filter(n=>n.startsWith('Ew4.')))collect(path.join(root,'rewrite',project));

@@ -90,8 +90,8 @@ internal static class StartupAssetChecks
         var streamed = StartupAssets.PreparePackage(PackageRead, () => files, "stream-install", Path.Combine(run, "stream-package"), openRead: PackageOpen);
         Check(!streamed.CacheHit && streamed.Fingerprint == package.Fingerprint,
             "streamed cold package hashes match the byte-array package identity");
-        Check(streamedFiles == baseline.Files.Count(p => !p.StartsWith("original/", StringComparison.Ordinal))
-            && streams.All(s => !s.CanRead), "cold package hashes non-original assets through disposed streams");
+        Check(streamedFiles == baseline.Files.Count(p => !p.StartsWith("original/", StringComparison.Ordinal) && !p.EndsWith(".json", StringComparison.Ordinal))
+            && streams.All(s => !s.CanRead), "cold package streams assets that do not need startup normalization");
         packageReads = 0; streamedFiles = 0;
         var streamedWarm = StartupAssets.PreparePackage(PackageRead, () => throw new InvalidOperationException("Unexpected enumeration"),
             "stream-install", Path.Combine(run, "stream-package"), openRead: PackageOpen);
@@ -138,7 +138,7 @@ internal static class StartupAssetChecks
         var manifest = JsonNode.Parse(rebuilt.Content.Read("client/manifest.json"))!;
         Check((string?)manifest["profiles"]?[unitId]?["stats"]?["strength"] == (oldHealth + 7).ToString(), "UI stats receive the same edited XML health");
         Check(rebuilt.Content.Revision != baseline.Revision, "rebuilt content changes frontend and Mod identity");
-        Check(rebuilt.Content.SaveNamespace?.StartsWith("builtin/", StringComparison.Ordinal) == true, "edited gameplay resources use an isolated profile");
+        Check(rebuilt.Content.SaveNamespace?.StartsWith("builtin/", StringComparison.Ordinal) == true, "edited gameplay resources carry a content revision independent of progress");
         string saves = Path.Combine(run, "saves");
         Directory.CreateDirectory(saves);
         byte[] account = JsonSerializer.SerializeToUtf8Bytes(new PlayerAccount { Id = "local", Medals = 12345,
@@ -148,7 +148,9 @@ internal static class StartupAssetChecks
         Check((bool?)JsonNode.Parse(stockStore.Dispatch("/api/headquarters", "{}"))?["ok"] == true, "stock profile initializes");
         var editedStore = new ModStore(rebuilt.Content, Path.Combine(run, "mods"), saves);
         Check((bool?)JsonNode.Parse(editedStore.Dispatch("/api/headquarters", "{}"))?["ok"] == true, "edited assets enter game despite an existing stock profile");
-        Check(File.ReadAllBytes(Path.Combine(saves, "account.json")).SequenceEqual(account), "existing stock profile remains unchanged");
+        Check((long?)JsonNode.Parse(File.ReadAllBytes(Path.Combine(saves, "account.json")))?["medals"] == 12345,
+            "edited built-in assets retain the original account progress");
+        Check(File.Exists(Path.Combine(saves, "account.json.bak")), "rebinding retains prior account bytes");
         Check(StartupAssets.Prepare(modified, cache).CacheHit, "generated rules survive process-style reopening");
         var packageEdited = StartupAssets.PreparePackage(modified.Read, () => files, "edited-install", cache);
         Check(packageEdited.Fingerprint == rebuilt.Fingerprint, "repacked edited XML retains its validated identity");

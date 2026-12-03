@@ -35,6 +35,9 @@ public sealed partial class ClientGame
             }).ToArray();
             var next = MetagameObjectives.Claim(account, command.Revision, objective,
                 content.Catalogs.Items.Rules(), content.Catalogs.Accounts.Rules(), commanders);
+            if (commanders.Any(c => content.Extensions.Metagame.OwnsCommander(account, c.DefinitionId))
+                || commanders.Select(c => content.Extensions.Metagame.CommanderIdentity(c.DefinitionId)).Distinct(StringComparer.Ordinal).Count() != commanders.Length)
+                throw new RuleViolation("objectives.commander_owned", "已拥有奖励中的将领，暂时无法领取");
             foreach (int section in commanders.Select(c => CommanderSection(c.DefinitionId)).Distinct())
                 if (next.Roster.Count(c => CommanderSection(c.DefinitionId) == section) > content.Extensions.Metagame.CommanderSectionCapacity(section))
                     throw new RuleViolation("account.capacity", "奖励将领所属星级区已满，暂时无法领取");

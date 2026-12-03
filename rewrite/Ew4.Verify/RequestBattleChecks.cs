@@ -33,7 +33,9 @@ internal static class RequestBattleChecks
         reads = 0;
         var second = Call("action", new { op = "state" });
         Check(second.GetProperty("ok").GetBoolean() && reads == 1, "Battle reuse must end with the request");
-        Check(JsonElement.DeepEquals(first, second), "Repeated full views must remain identical");
+        Check(JsonElement.DeepEquals(first.GetProperty("data"), second.GetProperty("data")), "Repeated full views must remain identical");
+        Check(first.GetProperty("viewToken").GetString() != second.GetProperty("viewToken").GetString(),
+            "Separate deliveries must have independent acknowledgement tokens");
         broken = true;
         Check(!Call("action", new { op = "state" }).GetProperty("ok").GetBoolean(), "Changed content must not use a previous request's battle");
         broken = false; reads = 0;

@@ -46,7 +46,7 @@ internal static class LegacySkillParameterModChecks
         Check(rules.Transport.Purchase.MoneyPercentWithSkill == 25 && rules.Commanders.LegacySkills!.Bonus(6) == 4, "installed package reaches actual scenario rules");
         Check(configured.Extensions.Bus.Skills.Count == 0, "parameter-only package leaves native skills active");
         Call(store, "save", new { mode = 2, slot = 1 });
-        string oldSave = Path.Combine(run, "saves/mods", imported.Id, imported.LogicRevision, "saves/mode-2/slot-1.json");
+        string oldSave = Path.Combine(run, "saves/mods", imported.Id, "progress", "saves/mode-2/slot-1.json");
         byte[] oldSaveBytes = File.ReadAllBytes(oldSave);
         var restored = Call(store, "load", new { mode = 2, slot = 1 });
         Check(restored.GetProperty("revision").GetInt64() == started.GetProperty("revision").GetInt64(), "actual client load with original skill configuration");

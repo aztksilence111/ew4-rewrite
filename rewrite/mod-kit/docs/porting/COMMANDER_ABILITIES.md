@@ -1,5 +1,7 @@
 # 自定义将领能力栏（API3）
 
+同一单位读取多项能力或设置多个主／副兵种时，使用可选 [unitTypes 接口](UNIT_TYPES.md)，它在所配置的 profile 上替代单项 `units` 攻击星级绑定。
+
 在 `rewrite/extension.json` 中指定 `"commanderAbilities":"rewrite/commander-abilities.json"`。能力栏独立于技能栏，最多新增32栏；本体不启用扩展。原八栏和新增栏都可排序及修改名称、图标。面板仅显示图标和星级，名称用于悬停提示；保持两列及原行高，窗口随能力行数增减高度，支持桌面及手机。只调整原栏位时可不声明新能力。
 
 ```json

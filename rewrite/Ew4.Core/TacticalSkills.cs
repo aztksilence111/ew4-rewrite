@@ -80,7 +80,7 @@ public static class TacticalSkills
         && source.Morale.Effective != -3 && source.Combatant.ConstructionTurns == 0;
     public static bool Eligible(WorldState w, UnitState source, UnitState target, ExtensionSkill skill) =>
         target.Id != source.Id && target.Owner == source.Owner && Ground(w, target) && Fresh(target)
-        && target.Combatant.ConstructionTurns == 0 && skill.Maneuver!.RecipientCategories.Contains(target.Combatant.Profile.Category)
+        && target.Combatant.ConstructionTurns == 0 && UnitTypes.Any(target.Combatant.Profile, skill.Maneuver!.RecipientCategories)
         && !skill.Maneuver.ExcludedAbilities.Contains(target.Combatant.Profile.CommanderAbility)
         && new HexMap(w.Width, w.Height).Distance(source.Cell, target.Cell) <= skill.Range;
 
@@ -141,7 +141,7 @@ public static class TacticalSkills
     }
     private static bool InRange(WorldState w, UnitState recipient, ManeuverGrant grant, RuleEventBus bus) =>
         Source(w, recipient, grant, bus) is { } source && Mobile(w, source) && Ground(w, recipient)
-        && (recipient.Id == source.Id ? Mobile(w, recipient) : bus.Skills[grant.Skill].Maneuver!.RecipientCategories.Contains(recipient.Combatant.Profile.Category))
+        && (recipient.Id == source.Id ? Mobile(w, recipient) : UnitTypes.Any(recipient.Combatant.Profile, bus.Skills[grant.Skill].Maneuver!.RecipientCategories))
         && (recipient.Id == source.Id || !bus.Skills[grant.Skill].Maneuver!.ExcludedAbilities.Contains(recipient.Combatant.Profile.CommanderAbility))
         && new HexMap(w.Width, w.Height).Distance(source.Cell, recipient.Cell) <= bus.Skills[grant.Skill].Range;
     public static WorldState ConsumeAttack(WorldState w, string unitId, RuleEventBus bus) => w with {
@@ -196,7 +196,7 @@ public static class TacticalSkills
                 counters[Key(h.FacilityEffect)] = w.Round; counters[Key(h.AdjacentEffect)] = w.Round;
                 foreach (int cell in Enumerable.Range(0, w.Cells.Count).Where(c => w.Cells[c].Owner == owner
                     && w.Cells[c].Terrain.Active && w.Cells[c].BuildingLevel > 0 && h.Buildings.Contains(w.Cells[c].BuildingKind)))
-                    foreach (var u in units.Where(u => h.Categories.Contains(u.Combatant.Profile.Category)
+                    foreach (var u in units.Where(u => UnitTypes.Any(u.Combatant.Profile, h.Categories)
                         && !h.ExcludedAbilities.Contains(u.Combatant.Profile.CommanderAbility) && map.Distance(u.Cell, cell) <= h.FacilityRadius)
                         .OrderBy(u => (decimal)u.Combatant.Health / u.Combatant.MaximumHealth)
                         .ThenBy(u => map.Distance(u.Cell, cell)).ThenBy(u => u.Id, StringComparer.Ordinal).Take(h.PerFacility))

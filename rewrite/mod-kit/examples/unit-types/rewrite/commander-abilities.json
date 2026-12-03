@@ -1,0 +1,4 @@
+{
+  "schema":1,
+  "abilities":[{"id":"demo.motorized","nameKey":"摩托化指挥","icon":"upgrade_tag_cavalry.png","defaultValue":3}]
+}

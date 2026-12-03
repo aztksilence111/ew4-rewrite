@@ -151,8 +151,9 @@ public static partial class CommandOrders
     {
         if (s.Other && source.Id == u.Id || s.Allied && !WorldDiplomacy.Allied(w,source.Owner,u.Owner)
             || !s.Allied && (s.Own && source.Owner != u.Owner || !s.Own && WorldDiplomacy.Allied(w, source.Owner, u.Owner))
-            || s.Categories.Length > 0 && !s.Categories.Contains(Category(w, u))
-            || s.Abilities.Length > 0 && !s.Abilities.Contains(u.Combatant.Profile.CommanderAbility ?? u.Combatant.Profile.Category)
+            || s.Categories.Length > 0 && !(WorldUnitLayers.Air(w, u) ? s.Categories.Contains("air") : UnitTypes.Any(u.Combatant.Profile, s.Categories))
+            || s.Abilities.Length > 0 && !(u.Combatant.Profile.TypeRules is { } types
+                ? types.Types.Any(t => s.Abilities.Contains(t.Ability)) : s.Abilities.Contains(u.Combatant.Profile.CommanderAbility ?? u.Combatant.Profile.Category))
             || s.Terrains.Length > 0 && !s.Terrains.Contains(w.Cells[u.Cell].DefenseTerrain)
             || s.Buildings.Length > 0 && !s.Buildings.Contains(w.Cells[u.Cell].BuildingKind ?? "none")
             || Health(u) < s.MinHealth || Health(u) > s.MaxHealth) return false;
@@ -564,6 +565,15 @@ public static partial class CommandOrders
         if (bus?.OrdersEnabled != true || !TacticalSkills.Mobile(w, u)) return context;
         var grants = u.Orders.Where(g => !g.MarkerOnly && Live(w, u, g, bus) && !g.Pending).Select(g => (Grant: g, Rule: GrantRule(bus.Skills[g.Skill], g)))
             .Select(p => p.Rule.Plan == "different_type_terrain" && p.Grant.Stage == 1 ? (p.Grant, Rule: p.Rule with { Bonus = new() { Waivers = new[] { "mountain", "forest" } } }) : p).ToArray();
+        bool first = BoundRules(u, bus).Any(p => p.Rule.Plan == "first_river") && Get(w, u, "river_used") != Epoch(w, u.Owner) + 1;
+        if (grants.Length == 0)
+        {
+            // The original transform also clears a pre-existing land cap. Preserve
+            // that behavior, while avoiding one empty HashSet and record per hex.
+            var unchanged = context.Cells.All(cell => cell.LandCostCap == null) ? context.Cells
+                : context.Cells.Select(cell => cell.LandCostCap == null ? cell : cell with { LandCostCap = null }).ToArray();
+            return (unchanged, context.Actor with { FreeRiverCrossings = first ? 1 : 0 });
+        }
         bool Applicable(CommandOrder r, int cell) => r.Plan switch {
             "own_road" => w.Cells[cell].Owner == u.Owner && (w.Cells[cell].BuildingKind == "city" || w.Cells[cell].DefenseTerrain == "road"),
             "road_recipient" or "intel_terrain" => w.Cells[cell].Owner == u.Owner,
@@ -578,7 +588,6 @@ public static partial class CommandOrders
                     ? Math.Max(1,(context.Actor.Category=="infantry"?3:cell.TerrainCost)-1):cell.LandCostCap,
                 RiverEdges = waivers.Contains("river") && !cell.Sea && !w.Cells[u.Cell].Terrain.Sea ? (byte)0 : cell.RiverEdges };
         }).ToArray();
-        bool first = BoundRules(u, bus).Any(p => p.Rule.Plan == "first_river") && Get(w, u, "river_used") != Epoch(w, u.Owner) + 1;
         return (cells, context.Actor with { FreeRiverCrossings = first ? 1 : 0 });
     }
 

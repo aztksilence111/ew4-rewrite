@@ -5,11 +5,14 @@ using System.Text.RegularExpressions;
 
 namespace Ew4.Mods;
 
-public sealed record SaveImportResult(int Files, long Bytes, int Conflicts, bool Imported);
+public sealed record SaveImportResult(int Files, long Bytes, int Conflicts, bool Imported,
+    SaveImportGroup[]? Groups = null, string? TargetIdentity = null, string? TargetName = null,
+    string[]? Warnings = null, string? Problem = null, bool Preview = false);
 
 public sealed partial class ModStore
 {
-    private const long SaveFileLimit = 64L * 1024 * 1024, SaveTotalLimit = 256L * 1024 * 1024;
+    public const long MaximumSaveArchiveBytes = 512L * 1024 * 1024;
+    private const long SaveFileLimit = 256L * 1024 * 1024, SaveTotalLimit = 1024L * 1024 * 1024;
     private static bool IsSaveFile(string path)
     {
         try { ModFiles.PathName(path); }
@@ -29,10 +32,13 @@ public sealed partial class ModStore
         return path;
     }
 
-    public SaveImportResult ImportSaves(Stream input, bool overwrite = false)
+    public SaveImportResult ImportSaves(Stream input, bool overwrite = false, string mode = "restore",
+        string? sourceIdentity = null, bool preview = false, bool accountOnly = false)
     {
         lock (gate)
         {
+            if (input.CanSeek && input.Length > MaximumSaveArchiveBytes)
+                throw new InvalidDataException("存档ZIP超过512MiB");
             using var archive = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: true);
             if (archive.Entries.Count > 4097) throw new InvalidDataException("存档包文件过多");
             var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
@@ -44,7 +50,7 @@ public sealed partial class ModStore
             var manifest = metadata.RootElement;
             if (manifest.GetProperty("format").GetString() != "ew4-save-export" || manifest.GetProperty("version").GetInt32() != 1)
                 throw new InvalidDataException("不支持此存档包格式");
-            var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            var selected = new Dictionary<string, (ZipArchiveEntry Entry, string Hash)>(StringComparer.OrdinalIgnoreCase);
             long total = 0;
             foreach (var record in manifest.GetProperty("files").EnumerateArray())
             {
@@ -53,19 +59,59 @@ public sealed partial class ModStore
                     throw new InvalidDataException("存档包包含无效路径或缺少文件");
                 CheckedSavePath(name[6..]);
                 long size = record.GetProperty("bytes").GetInt64();
-                if (size < 0 || size > SaveFileLimit || entry.Length != size || (total += size) > SaveTotalLimit)
-                    throw new InvalidDataException("存档包超出大小限制");
-                byte[] bytes = ReadBounded(entry, size);
-                if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), record.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("存档文件校验失败：" + name);
-                if (!files.TryAdd(name[6..], bytes)) throw new InvalidDataException("存档清单包含重复路径");
+                if (size < 0 || entry.Length != size) throw new InvalidDataException("存档登记长度不符：" + name);
+                if (size > SaveFileLimit) throw new InvalidDataException("单个存档解压后超过256MiB：" + name);
+                if ((total += size) > SaveTotalLimit) throw new InvalidDataException("存档包解压后合计超过1GiB");
+                string hash = record.GetProperty("sha256").GetString() ?? "";
+                if (!Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z")) throw new InvalidDataException("无效存档校验值：" + name);
+                if (!selected.TryAdd(name[6..], (entry, hash))) throw new InvalidDataException("存档清单包含重复路径");
             }
-            if (entries.Count != files.Count + 1 || files.Count == 0) throw new InvalidDataException("存档包有未登记文件或没有存档");
+            if (entries.Count != selected.Count + 1 || selected.Count == 0) throw new InvalidDataException("存档包有未登记文件或没有存档");
+            if (mode is not ("restore" or "current")) throw new InvalidDataException("未知存档导入方式");
+            // All declarations are checked before decompression. Stage one file
+            // at a time rather than retaining the whole archive in managed RAM.
+            using var stage = new SaveImportStage();
+            var files = selected.ToDictionary(p => p.Key, p => stage.Extract(p.Value.Entry, p.Value.Hash), StringComparer.OrdinalIgnoreCase);
+            var groups = ProgressGroups(files.Select(p => (p.Key, (Func<byte[]>)(() => File.ReadAllBytes(p.Value)))));
+            string[] warnings = [];
+            string? problem = null;
+            var originals = files;
+            if (mode == "current")
+            {
+                try
+                {
+                    if (sourceIdentity == null || !groups.Any(g => g.Identity == sourceIdentity)) throw new InvalidDataException("请选择一份来源进度");
+                    // Migration needs decoded game state; exclude unrelated
+                    // namespaces and recovery history from that working set.
+                    var sourceFiles = files.Where(p => ProgressPath(p.Key)?.Identity == sourceIdentity)
+                        .Where(p => !accountOnly || ProgressPath(p.Key)!.Value.Path is "account.json" or "account.json.bak"
+                            || ProgressPath(p.Key)!.Value.Path.StartsWith("portraits/", StringComparison.Ordinal)
+                            || ProgressPath(p.Key)!.Value.Path.StartsWith("item-textures/", StringComparison.Ordinal)).ToArray();
+                    if (sourceFiles.Sum(p => new FileInfo(p.Value).Length) > SaveTotalLimit / 2)
+                        throw new InvalidDataException("所选进度超过512MiB迁移预算，请先按原位置恢复");
+                    var source = sourceFiles.ToDictionary(p => p.Key, p => File.ReadAllBytes(p.Value), StringComparer.OrdinalIgnoreCase);
+                    var migrated = PrepareProgress(source, sourceIdentity, CreateGame(activeKey, activeManifest), accountOnly);
+                    warnings = migrated.Warnings;
+                    files = migrated.Files.ToDictionary(p => ProgressPrefix + p.Key, p => stage.Store(p.Value), StringComparer.OrdinalIgnoreCase);
+                    total = migrated.Files.Values.Sum(p => (long)p.Length);
+                }
+                catch (Exception error) when (preview && Recoverable(error)) { problem = error.Message; }
+            }
+            else if (!groups.Any(g => g.Current)) warnings = ["备份会按原位置恢复；其中没有当前内容的进度。若要在当前版本继续游玩，请选择“迁入当前版本”。"];
             int conflicts = files.Count(f => File.Exists(CheckedSavePath(f.Key)));
-            if (conflicts > 0 && !overwrite) return new(files.Count, total, conflicts, false);
-            ApplySaveFiles(files);
+            int selectedCount = files.Count;
+            SaveImportResult Result(bool imported) => new(selectedCount, total, conflicts, imported, groups,
+                SaveIdentity(activeManifest), ContentName(activeManifest), warnings, problem, preview);
+            if (preview || conflicts > 0 && !overwrite) return Result(false);
+            if (mode == "current")
+            {
+                string recovery = "recovery/" + Guid.NewGuid().ToString("N") + "/";
+                foreach (var (name, bytes) in originals.Where(p => !p.Key.StartsWith("recovery/", StringComparison.Ordinal))) files.Add(recovery + name, bytes);
+                if (files.Values.Sum(p => new FileInfo(p).Length) > SaveTotalLimit) throw new InvalidDataException("迁移及原始备份解压后合计超过1GiB");
+            }
+            ApplyStagedSaveFiles(files);
             game = null;
-            return new(files.Count, total, conflicts, true);
+            return Result(true);
         }
     }
 

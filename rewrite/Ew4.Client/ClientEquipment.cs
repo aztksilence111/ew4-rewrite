@@ -51,8 +51,8 @@ public sealed partial class ClientGame
             if (!oldDefinitions.TryGetValue(unit.CommanderId, out var oldDefinition)
                 || !definitions.TryGetValue(unit.CommanderId, out var definition))
                 throw new RuleViolation("client.equipment_migration", "Cannot resolve saved commander's equipment");
-            var old = Ew4Commander.Resolve(oldDefinition, unit.Combatant.Profile.Category, prior.Rules.Commanders.LegacySkills);
-            var effect = Ew4Commander.Resolve(definition, unit.Combatant.Profile.Category, current.Rules.Commanders.LegacySkills);
+            var old = Ew4Commander.Resolve(oldDefinition, unit.Combatant.Profile, prior.Rules.Commanders.LegacySkills);
+            var effect = Ew4Commander.Resolve(definition, unit.Combatant.Profile, current.Rules.Commanders.LegacySkills);
             int movement = unit.Combatant.Profile.Category == "fort" ? 0 : effect.MovementBonus - old.MovementBonus;
             return unit with
             {
@@ -73,8 +73,8 @@ public sealed partial class ClientGame
                 }
             };
         }).ToArray();
-        int? Percent(Commander definition, int effect) => definition.Items.Where(i => i.Effect == Ew4Commander.Effect(effect))
-            .Select(i => (int?)i.Value).FirstOrDefault();
+        int? Percent(Commander definition, int effect) => definition.Items.Where(i => i.HasEffect(Ew4Commander.Effect(effect)))
+            .Select(i => (int?)i.EffectValue(Ew4Commander.Effect(effect))).FirstOrDefault();
         var commanders = state.World.Commanders.Select(commander => !definitions.TryGetValue(commander.Id, out var definition) ? commander
             : commander with { RankExperiencePercent = Percent(definition, 1), TitleExperiencePercent = Percent(definition, 2) }).ToArray();
         var next = state with

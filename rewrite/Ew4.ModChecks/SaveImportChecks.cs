@@ -11,7 +11,7 @@ internal static class SaveImportChecks
     {
         string run = Path.Combine(root, "build/save-import-checks", Guid.NewGuid().ToString("N"));
         string saves = Path.Combine(run, "saves");
-        var baseline = new ModBase(_ => [], [], "builtin/check");
+        var baseline = new ModBase(_ => [], []);
         var store = new ModStore(baseline, Path.Combine(saves, "content-mods"), saves);
         int checks = 0;
         void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
@@ -44,36 +44,36 @@ internal static class SaveImportChecks
         try
         {
             var original = new Dictionary<string, byte[]> {
-                ["builtin/check/account.json"] = Encoding.UTF8.GetBytes("{\"medals\":9592,\"roster\":[]}"),
-                ["builtin/check/saves/mode-2/slot-1.json"] = [0,255,1,2],
+                ["account.json"] = Encoding.UTF8.GetBytes("{\"medals\":9592,\"roster\":[]}"),
+                ["saves/mode-2/slot-1.json"] = [0,255,1,2],
                 ["mods/sample/logic/saves/mode-2/slot-1.json.bak"] = [3,4,5],
-                ["builtin/check/portraits/library.json"] = Encoding.UTF8.GetBytes("{\"schema\":1}"),
-                ["builtin/check/item-textures/library.json"] = Encoding.UTF8.GetBytes("{\"schema\":1}"),
-                ["builtin/check/item-textures/"+new string('b',64)+".png"] = [137,80,78,71,0,128],
-                ["builtin/check/portraits/"+new string('a',64)+".png"] = [137,80,78,71,0,255] };
+                ["portraits/library.json"] = Encoding.UTF8.GetBytes("{\"schema\":1}"),
+                ["item-textures/library.json"] = Encoding.UTF8.GetBytes("{\"schema\":1}"),
+                ["item-textures/"+new string('b',64)+".png"] = [137,80,78,71,0,128],
+                ["portraits/"+new string('a',64)+".png"] = [137,80,78,71,0,255] };
             var result = store.ImportSaves(new MemoryStream(Bundle(original)));
             Check(result.Imported && result.Files == original.Count, "new archive imports without requiring readable save payloads");
             foreach (var (name, bytes) in original) Check(File.ReadAllBytes(PathFor(name)).SequenceEqual(bytes), "raw " + name);
-            var changed = new Dictionary<string, byte[]> { ["builtin/check/account.json"] = Encoding.UTF8.GetBytes("{\"medals\":2}") };
+            var changed = new Dictionary<string, byte[]> { ["account.json"] = Encoding.UTF8.GetBytes("{\"medals\":2}") };
             result = store.ImportSaves(new MemoryStream(Bundle(changed)));
             Check(!result.Imported && result.Conflicts == 1, "conflicts require explicit overwrite");
-            Check(File.ReadAllBytes(PathFor("builtin/check/account.json")).SequenceEqual(original["builtin/check/account.json"]), "preview does not write");
+            Check(File.ReadAllBytes(PathFor("account.json")).SequenceEqual(original["account.json"]), "preview does not write");
             Manager("save");
             Check(Manager("list")["slots"]!.AsArray().Count == 8, "eight retention slots");
             result = store.ImportSaves(new MemoryStream(Bundle(changed)), true);
             Check(result.Imported, "confirmed overwrite");
             Check(Directory.EnumerateFiles(PathFor("recovery"), "account.json", SearchOption.AllDirectories)
-                .Any(p => File.ReadAllBytes(p).SequenceEqual(original["builtin/check/account.json"])), "overwrite retains original bytes");
-            var extra = new Dictionary<string, byte[]> { ["builtin/check/saves/mode-2/slot-2.json"] = [42] };
+                .Any(p => File.ReadAllBytes(p).SequenceEqual(original["account.json"])), "overwrite retains original bytes");
+            var extra = new Dictionary<string, byte[]> { ["saves/mode-2/slot-2.json"] = [42] };
             store.ImportSaves(new MemoryStream(Bundle(extra)));
             Manager("restore");
-            Check(File.ReadAllBytes(PathFor("builtin/check/account.json")).SequenceEqual(original["builtin/check/account.json"]), "retention restores account");
+            Check(File.ReadAllBytes(PathFor("account.json")).SequenceEqual(original["account.json"]), "retention restores account");
             Check(!File.Exists(PathFor(extra.Keys.Single())), "restore removes slots absent from snapshot");
             Check(File.ReadAllBytes(PathFor("mods/sample/logic/saves/mode-2/slot-1.json.bak")).SequenceEqual(new byte[] {3,4,5}), "other Mod isolated");
             Manager("clear");
-            Check(!File.Exists(PathFor("builtin/check/account.json")) && File.Exists(PathFor("builtin/check/retention-1.json")), "clear keeps retention");
+            Check(!File.Exists(PathFor("account.json")) && File.Exists(PathFor("retention-1.json")), "clear keeps retention");
             Manager("restore"); Manager("delete");
-            Check(!File.Exists(PathFor("builtin/check/retention-1.json")), "delete retention");
+            Check(!File.Exists(PathFor("retention-1.json")), "delete retention");
             Reject(Bundle(changed, "deadbeef"), "hash mismatch");
             Reject(Bundle(changed, extra: "rogue.txt"), "unlisted file");
             Reject(Bundle(new() { ["../outside.json"] = [1] }), "path traversal");
@@ -81,7 +81,7 @@ internal static class SaveImportChecks
             Reject(Bundle(new() { ["startup-assets/account.json"] = [1] }), "cache write");
             Reject(Bundle(new() { ["builtin/check/slot-7.json"] = [1] }), "invalid slot");
             Reject(Bundle(new() { ["builtin/check/account.json"] = [1], ["builtin/check/ACCOUNT.json"] = [2] }), "case duplicate");
-            Check(File.ReadAllBytes(PathFor("builtin/check/account.json")).SequenceEqual(original["builtin/check/account.json"]), "rejected archives leave live bytes intact");
+            Check(File.ReadAllBytes(PathFor("account.json")).SequenceEqual(original["account.json"]), "rejected archives leave live bytes intact");
             using var exported = new MemoryStream(); store.ExportSaves(exported, "checks"); exported.Position = 0;
             using var zip = new ZipArchive(exported);
             Check(zip.Entries.Any(e => e.FullName.StartsWith("saves/recovery/")), "recovery files exportable");
@@ -114,7 +114,7 @@ internal static class SaveImportChecks
             Check((string?)Call("saves", new { mode = 2 })[1]!["modName"] == "模组beta", "beta owns independent slot");
             real.Activate(installed[0].Key);
             Call("load", new { slot = 1, mode = 2 });
-            string alphaSlot = Path.Combine(run, "real-saves/mods/alpha", installed[0].LogicRevision, "saves/mode-2/slot-1.json");
+            string alphaSlot = Path.Combine(run, "real-saves/mods/alpha/progress/saves/mode-2/slot-1.json");
             var foreign = JsonNode.Parse(File.ReadAllBytes(alphaSlot))!; foreign["saveIdentity"] = "mods/beta/" + installed[1].LogicRevision;
             File.WriteAllText(alphaSlot, foreign.ToJsonString());
             var rejected = JsonNode.Parse(real.Dispatch("/api/load", "{\"slot\":1,\"mode\":2}"))!;

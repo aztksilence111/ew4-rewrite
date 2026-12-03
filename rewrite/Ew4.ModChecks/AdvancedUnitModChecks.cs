@@ -53,7 +53,7 @@ internal static class AdvancedUnitModChecks
         var aiPlan = WorldAi.PlanProduction(world, start.Rules.Ai, start.Rules.Production[world.ActiveFaction], start.Rules.Turns);
         Check(aiPlan.Command is AiBuildingCommand, "AI plans an airport using configured engineer");
         Check(WorldAi.ExecuteProduction(world, aiPlan, start.Rules.Production[world.ActiveFaction], start.Rules.Ai).State.Cells[cell].BuildingKind == "airfield", "AI constructs airport through same rules");
-        string profile = Path.Combine(run, "saves/mods", installed.Id, installed.LogicRevision);
+        string profile = Path.Combine(run, "saves/mods", installed.Id, "progress");
         Directory.CreateDirectory(profile);
         void Slot(int slot, GameSession session) => File.WriteAllBytes(Path.Combine(profile, "slot-" + slot + ".json"), JsonSerializer.SerializeToUtf8Bytes(new ClientSlot("conquest1", "fra", SessionSave.Encode(session)), ClientGame.Json));
         Slot(1, seed);

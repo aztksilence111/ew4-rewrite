@@ -46,7 +46,7 @@ internal static class ModDeletionChecks
         mod = store.Import(stage, "unused", "unused"); store.Activate(mod.Key);
         Call("start", new { scenario = "conquest1", country = "fra" });
         string modState = Call("action", new { op = "state" }).ToJsonString();
-        string modSave = Path.Combine(run, "saves/mods", mod.Id, mod.LogicRevision, "saves/mode-2/slot-0.json");
+        string modSave = Path.Combine(run, "saves/mods", mod.Id, "progress", "saves/mode-2/slot-0.json");
         byte[] modBytes = File.ReadAllBytes(modSave);
         store.Delete(mod.Key.ToUpperInvariant());
         Check(JsonNode.Parse(store.Status())!["active"] == null && store.List().Length == 0, "active deletion did not select builtin");

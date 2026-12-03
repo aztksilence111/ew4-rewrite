@@ -29,6 +29,7 @@ public static partial class WorldAi
         private readonly List<AiCandidate<WorldAiCommand>> result = new();
         private ulong finalRandom;
         private int index;
+        private IEnumerator<AiCandidate<AiMoveCommand>?>? tactical;
         internal AiUnitPlan? Result { get; private set; }
         internal UnitWork(WorldState state, string unitId, WorldAiRules rules)
         {
@@ -50,6 +51,18 @@ public static partial class WorldAi
         internal bool Advance()
         {
             if (Result != null) return true;
+            using var planning = PlanningScope.Begin(rules);
+            if (tactical != null)
+            {
+                using var conditions = rules.Movement.Extensions?.Scripts?.BeginScenarioConditionBatch();
+                if (tactical.MoveNext())
+                {
+                    if (tactical.Current is { } candidate) result.Add(new(candidate.Action, candidate.Score));
+                    RuleMetrics.Count("ai.tacticalSlices");
+                    return false;
+                }
+                tactical.Dispose(); tactical = null;
+            }
             if (index < kinds.Length)
             {
                 var kind = kinds[index++];
@@ -65,8 +78,13 @@ public static partial class WorldAi
                         result.Add(new(new AiHoldCommand(state.Revision, unitId), hold));
                         break;
                     case AiCandidateKind.TacticalMove:
-                        foreach (var candidate in TacticalMoveCandidates(state, unitId, rules)) result.Add(new(candidate.Action, candidate.Score));
-                        break;
+                        if (PlanningScope.CanTrust(rules.Movement))
+                        {
+                            foreach (var candidate in TacticalMoveCandidates(state, unitId, rules)) result.Add(new(candidate.Action, candidate.Score));
+                            break;
+                        }
+                        tactical = TacticalMoveSequence(state, unitId, rules).GetEnumerator();
+                        return false;
                     case AiCandidateKind.StrategicAdvance:
                         var strategic = StrategicCandidates(state, unitId, rules);
                         finalRandom = strategic.FinalRandomState;

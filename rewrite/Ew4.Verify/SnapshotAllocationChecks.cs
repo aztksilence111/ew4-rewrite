@@ -7,6 +7,18 @@ internal static class SnapshotAllocationChecks
     {
         int checks = 0;
         void Check(bool value, string label) { checks++; if (!value) throw new InvalidOperationException(label); }
+        // Adding a mutable child to CellState must invalidate the shared-storage
+        // contract instead of silently making an older optimization unsafe.
+        bool Immutable(Type type, HashSet<Type> seen)
+        {
+            if (type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal)) return true;
+            if (Nullable.GetUnderlyingType(type) is Type value) return Immutable(value, seen);
+            if (!type.IsSealed || type.IsArray) return false;
+            if (!seen.Add(type)) return true;
+            return type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+                | System.Reflection.BindingFlags.NonPublic).All(f => f.IsInitOnly && Immutable(f.FieldType, seen));
+        }
+        Check(Immutable(typeof(CellState), new()), "CellState gained mutable state; revise immutable snapshot ownership first");
         var fixture = WorldChecks.Example();
         var cells = fixture.Cells.Select(c => c with { IncomeOverride = new(1, 2, 3) }).ToArray();
         var source = fixture with { Cells = cells };

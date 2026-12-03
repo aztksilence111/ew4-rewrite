@@ -32,12 +32,15 @@ public sealed partial class ClientContent
     private readonly string catalogNewLine;
     private ClientContent? legacyCatalogFormatting;
 
-    public ClientContent(Func<string, byte[]> read, IEnumerable<string> battleFiles, bool correctOriginalEquipment = true, bool showHiddenCampaigns = true)
-        : this(read, battleFiles, correctOriginalEquipment, showHiddenCampaigns, "\r\n") { }
+    public ClientContent(Func<string, byte[]> read, IEnumerable<string> battleFiles, bool correctOriginalEquipment = true, bool showHiddenCampaigns = true,
+        Action<string>? reportProgress = null)
+        : this(read, battleFiles, correctOriginalEquipment, showHiddenCampaigns, "\r\n", reportProgress) { }
 
-    private ClientContent(Func<string, byte[]> read, IEnumerable<string> battleFiles, bool correctOriginalEquipment, bool showHiddenCampaigns, string catalogNewLine)
+    private ClientContent(Func<string, byte[]> read, IEnumerable<string> battleFiles, bool correctOriginalEquipment, bool showHiddenCampaigns, string catalogNewLine,
+        Action<string>? reportProgress = null)
     {
         this.catalogNewLine = catalogNewLine;
+        reportProgress?.Invoke("读取基础规则");
         var definitionsBundle = LegacyCatalogFiles.Load(read);
         var originalRead = read;
         bool correctItems = correctOriginalEquipment && definitionsBundle.ItemsMatchSource(read);
@@ -52,29 +55,32 @@ public sealed partial class ClientContent
             return reader.ReadToEnd();
         }
         Countries = CountryCatalog.Load(read);
+        reportProgress?.Invoke("加载 Mod 扩展与脚本");
         Extensions = ExtensionLoader.Load(read, Countries);
         ArmyCapacity = ArmyCapacityConfiguration.Read(read);
         Diplomacy = DiplomacyConfiguration.Read(read);
+        reportProgress?.Invoke("初始化单位、将领与道具");
         var runtime = LegacyRuntimeCatalog.FromJson(Extensions.PatchCatalog(definitionsBundle.Catalog.ToJsonString()),
             correctItems, Extensions.LegacySkills, Extensions.ConfigureItem);
         CorrectOriginalEquipment = correctItems && LegacyEquipmentCorrections.IsOriginal(runtime.SourceHashes["def_item.xml"]);
         Extensions.ConfigureRuntime(runtime);
-        if (Extensions.CommanderSkins?.Skins.Any(s => !runtime.Commanders.Values.Any(c => c.Definition.Id == s.Commander)) == true)
-            throw new Ew4.Core.RuleViolation("skins.commander", "Skin references an unknown commander");
+        Extensions.CommanderSkins?.ValidatePanelReferences(runtime, Extensions.CommanderAbilities);
         Extensions.Bus.RegisterOrderProfiles(runtime.Profiles.ToDictionary(p=>p.Key,p=>p.Value.Profile),runtime.Profiles.ToDictionary(p=>p.Key,p=>p.Value.FoodConsumption));
         runtime.VerifySources(name => originalRead("original/" + name));
         Countries.ValidateRuntime(runtime);
+        reportProgress?.Invoke("初始化战斗与账户规则");
         var buildings = LegacyBuildingCatalog.Read(Text("def_construction.xml"), Text("def_capital.xml"));
         var combat = LegacyCombatCatalog.Read(definitionsBundle.RuntimeRules.ToJsonString(),
             Text("def_terraintype.xml"), Text("def_installation.xml"), buildings, Extensions.LegacySkills);
         var accounts = LegacyCommanderAccounts.Read(runtime, combat,
             definitionsBundle.MetagameRules.ToJsonString(), Extensions.CommanderAbilities?.Inheritance);
         Catalogs = new(runtime, LegacyTerrainRules.FromXml(Text("def_mapterrain.xml"), Text("def_terraintype.xml")), buildings,
-            LegacyRecruitmentCatalog.Read(Text("def_card.xml")), combat, accounts, LegacyItemTradingCatalog.Read(Text("def_item.xml"), correctItems, runtime.Items),
+            LegacyRecruitmentCatalog.Read(Text("def_card.xml")), combat, accounts, LegacyItemTradingCatalog.Read(Text("def_item.xml"), correctItems, runtime.Items, Extensions.ConfigureItemPrice),
             LegacyWarzoneTechnology.Read(Text("def_warzonetech.xml")), LegacyDialogueCatalog.Read(Text("def_dialogues.xml"), Text("stringtable_cn.ini")));
         TechnologyUnitNames = XDocument.Parse(Text("def_army.xml")).Root!.Elements("country").First().Elements("army")
             .Where(a => (int?)a.Attribute("grade") == 0).Select(a => (string)a.Attribute("name")!).ToArray();
         var definitions = XDocument.Parse(Text("def_map.xml")).Root!.Elements("map").ToArray();
+        reportProgress?.Invoke("读取地图与地形");
         Maps = definitions.ToDictionary(e => (int)e.Attribute("id")!, e => LegacyTerrainMap.Read(read("original/" + (string)e.Attribute("file")!)));
         MapNames = definitions.ToDictionary(e => (int)e.Attribute("id")!, e => (string)e.Attribute("name")!);
         Extensions.Geography.Validate(Maps, MapNames, id => read("original/" +
@@ -82,6 +88,7 @@ public sealed partial class ClientContent
         Cities = XDocument.Parse(Text("def_areaname.xml")).Root!.Elements("areaname")
             .ToDictionary(e => (int)e.Attribute("id")!, e => (string)e.Attribute("name")!);
         var strings = new Dictionary<string, string>(StringComparer.Ordinal);
+        reportProgress?.Invoke("建立战役与征服目录");
         foreach (string line in Text("stringtable_cn.ini").Split('\n'))
         {
             int separator = line.IndexOf('=');
@@ -95,9 +102,11 @@ public sealed partial class ClientContent
                 strings["name_skill_" + suffix] = (string)skill["names"]!["zh_CN"]!;
                 strings["desc_skill_" + suffix] = (string)skill["legacy_description"]!;
             }
+        foreach (var skill in Extensions.SkillSettingNames) strings["name_skill_" + (skill.Key + 1).ToString("00")] = skill.Value;
         Strings = strings;
         ItemDefinitions = XDocument.Parse(Text("def_item.xml")).Root!.Elements("item").ToArray();
         ItemDisplayIds = BuildItemDisplayIds();
+        Catalogs = Catalogs with { Accounts = accounts.WithEquipmentPolicy(Extensions.Metagame.Equipment, ItemDisplayIds) };
         PrincessDefinitions = XDocument.Parse(Text("def_princess.xml")).Root!.Elements("Princess").ToArray();
         var battleEntries = XDocument.Parse(Text("def_battlelist.xml")).Root!.Elements("battle").ToArray();
         bool Hidden(string id, bool original)
@@ -196,6 +205,9 @@ public sealed partial class ClientContent
             throw new RuleViolation("metagame.item", "Shop slot references an unknown item or mismatched pool");
         if (Extensions.Metagame.CommanderRewardUnlocks.Keys.Any(id => !PrincessDefinitions.Any(p => id == "princess." + (string)p.Attribute("id")!)))
             throw new RuleViolation("objectives.reference", "Unknown commander reward slot");
+        if (Extensions.Metagame.CommanderOwnershipAliases.Any(p => !Catalogs.Runtime.Commanders.Values.Any(c => c.Definition.Id == p.Key)
+            || !Catalogs.Runtime.Commanders.Values.Any(c => c.Definition.Id == p.Value)))
+            throw new RuleViolation("metagame.commander_alias", "Commander ownership alias references an unknown definition");
         foreach (var objective in Extensions.Metagame.Objectives)
         {
             if (objective.Reward.Items.Keys.Any(id => !Catalogs.Items.Rules().Definitions.ContainsKey(id))
@@ -232,6 +244,11 @@ public sealed partial class ClientContent
     }
     public LegacyScenarioStart Start(string id, string? country, PlayerAccount? account = null, IReadOnlyList<string>? localPlayers = null,
         IReadOnlyList<int>? technologySnapshot = null)
+        => Start(id, country, account, localPlayers, technologySnapshot, null, null);
+
+    // Deterministic tooling entry point; retain the original overload and normal new-game randomness.
+    public LegacyScenarioStart Start(string id, string? country, PlayerAccount? account, IReadOnlyList<string>? localPlayers,
+        IReadOnlyList<int>? technologySnapshot, ulong? combatSeed, ulong? aiSeed)
     {
         var choice = Scenarios.Single(s => s.Id == id);
         if (choice.Mode == 3) throw new RuleViolation("client.mode", "Multiplayer requires a multiplayer session host");
@@ -267,7 +284,8 @@ public sealed partial class ClientContent
             CountryUnitVariants = battle.Factions.Where(f => Country(f.CountryId)?.UnitVariant is string variant && variant != f.Variant
                 && !(variant == "others" && !Catalogs.Runtime.Variants.ContainsKey(f.Variant)))
                 .GroupBy(f => f.CountryId).ToDictionary(g => g.Key, g => Country(g.Key)!.UnitVariant!),
-            CombatSeed = choice.Mode == 4 ? 100 : (ulong)Random.Shared.NextInt64(1, long.MaxValue), AiSeed = (ulong)Random.Shared.NextInt64(1, long.MaxValue)
+            CombatSeed = combatSeed ?? (choice.Mode == 4 ? 100 : (ulong)Random.Shared.NextInt64(1, long.MaxValue)),
+            AiSeed = aiSeed ?? (ulong)Random.Shared.NextInt64(1, long.MaxValue)
         }, account);
         if (Extensions.DeploymentLimits.TryGetValue(id, out int? limit) || Extensions.DeploymentLimits.TryGetValue("*", out limit))
             started = started with { Session = started.Session with {

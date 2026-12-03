@@ -1,0 +1,154 @@
+[
+  {
+    "Id": 4,
+    "Name": "间谍",
+    "Multiplier": 1.5
+  },
+  {
+    "Id": 6,
+    "Name": "工程学",
+    "Bonus": 2
+  },
+  {
+    "Id": 7,
+    "Name": "弹道",
+    "Bonus": 1
+  },
+  {
+    "Id": 8,
+    "Name": "炸药",
+    "Bonus": 1
+  },
+  {
+    "Id": 10,
+    "Name": "奇袭",
+    "Bonus": 1
+  },
+  {
+    "Id": 11,
+    "Name": "机动",
+    "Bonus": 1
+  },
+  {
+    "Id": 12,
+    "Name": "阵型",
+    "Bonus": 1
+  },
+  {
+    "Id": 13,
+    "Name": "步兵战术",
+    "Bonus": 1
+  },
+  {
+    "Id": 16,
+    "Name": "舵手",
+    "Multiplier": 0.9
+  },
+  {
+    "Id": 18,
+    "Name": "航海术",
+    "Bonus": 1
+  },
+  {
+    "Id": 19,
+    "Name": "贵族",
+    "Multiplier": 1.5
+  },
+  {
+    "Id": 20,
+    "Name": "战争专家",
+    "Multiplier": 1.4
+  },
+  {
+    "Id": 21,
+    "Name": "战争大师",
+    "Multiplier": 1.8
+  },
+  {
+    "Id": 23,
+    "Name": "经济专家",
+    "Multiplier": 1.4
+  },
+  {
+    "Id": 24,
+    "Name": "经济大师",
+    "Multiplier": 1.8
+  },
+  {
+    "Id": 25,
+    "Name": "伪装",
+    "Percent": 50
+  },
+  {
+    "Id": 26,
+    "Name": "运输",
+    "Percent": 50
+  },
+  {
+    "Id": 27,
+    "Name": "战壕",
+    "Percent": 50
+  },
+  {
+    "Id": 28,
+    "Name": "栅栏",
+    "Percent": 50
+  },
+  {
+    "Id": 30,
+    "Name": "建筑学",
+    "Percent": 60
+  },
+  {
+    "Id": 31,
+    "Name": "攻击战术",
+    "Percent": 10
+  },
+  {
+    "Id": 32,
+    "Name": "防御战术",
+    "Percent": 10
+  },
+  {
+    "Id": 33,
+    "Name": "步兵教学",
+    "Gain": 1,
+    "Maximum": 5
+  },
+  {
+    "Id": 34,
+    "Name": "骑兵教学",
+    "Gain": 1,
+    "Maximum": 5
+  },
+  {
+    "Id": 35,
+    "Name": "炮兵教学",
+    "Gain": 1,
+    "Maximum": 5
+  },
+  {
+    "Id": 36,
+    "Name": "海军教学",
+    "Gain": 1,
+    "Maximum": 5
+  },
+  {
+    "Id": 37,
+    "Name": "要塞教学",
+    "Gain": 1,
+    "Maximum": 5
+  },
+  {
+    "Id": 38,
+    "Name": "商业教学",
+    "Gain": 1,
+    "Maximum": 5
+  },
+  {
+    "Id": 39,
+    "Name": "行军教学",
+    "Gain": 1,
+    "Maximum": 5
+  }
+]

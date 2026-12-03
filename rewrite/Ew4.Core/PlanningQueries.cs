@@ -8,23 +8,36 @@ namespace Ew4.Core;
 // Each context belongs to a validated world (or its RNG-only projection), within one synchronous scope.
 internal sealed class PlanningQueries(WorldState state)
 {
+    internal bool Supported { get; } = PlanningScope.CanQueryWorld(state);
+    private bool ready;
+    internal void ValidateReadSource()
+    {
+        if (ready) { RuleMetrics.Count("planning.readValidationReuse"); return; }
+        WorldActions.Ready(state, state.Revision);
+        ready = true;
+    }
     private Dictionary<string, FactionState>? factions;
     private Dictionary<int, UnitState[]>? occupants;
     private Dictionary<int, UnitState[]>? orderedOccupants;
     private Dictionary<string, UnitState>? units;
+    private Dictionary<string, CommanderRuntime>? commanders;
     private Dictionary<string, int>? unitOrder;
-    private Dictionary<string, int[]>? targets;
+    private Dictionary<string, IReadOnlyList<int>>? targets;
     private JurisdictionQueries? jurisdictions;
     private readonly Dictionary<string, (MovementCell[] Cells, string Camp)> movement = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Owner, int Layers, int AirCost), (MovementCell[] Cells, string Camp)> layeredMovement = new();
     private readonly Dictionary<WorldAiRules, AiQueries> ai = new(ReferenceComparer<WorldAiRules>.Instance);
     internal Dictionary<string, FactionState> Factions => factions ??= state.Factions.ToDictionary(f => f.Id, StringComparer.Ordinal);
     internal Dictionary<int, UnitState[]> Occupants => occupants ??= state.Units.GroupBy(u => u.Cell).ToDictionary(g => g.Key, g => g.ToArray());
     internal Dictionary<int, UnitState[]> OrderedOccupants => orderedOccupants ??= Occupants.ToDictionary(p => p.Key,
         p => p.Value.Length < 2 ? p.Value : p.Value.OrderBy(u => u.Id, StringComparer.Ordinal).ToArray());
     internal Dictionary<string, UnitState> Units => units ??= state.Units.ToDictionary(u => u.Id, StringComparer.Ordinal);
+    internal Dictionary<string, CommanderRuntime> Commanders => commanders ??= state.Commanders.ToDictionary(c => c.Id, StringComparer.Ordinal);
     internal IEnumerable<UnitState> Nearby(HexMap map, int center, int radius, bool includeCenter = false)
     {
-        if ((long)radius * radius >= state.Units.Count)
+        // Six-neighbor enumeration and restoring stable army order cost more
+        // than one linear scan on sparse, small armies.
+        if (6L * radius * (radius + 1L) >= state.Units.Count)
             return state.Units.Where(u => (includeCenter || u.Cell != center) && map.Distance(center, u.Cell) <= radius);
         unitOrder ??= state.Units.Select((unit, index) => (unit.Id, index)).ToDictionary(p => p.Id, p => p.index, StringComparer.Ordinal);
         // Candidate and dictionary insertion order must match the original army scan.
@@ -32,16 +45,34 @@ internal sealed class PlanningQueries(WorldState state)
             .OrderBy(u => unitOrder[u.Id]);
     }
     internal JurisdictionQueries Jurisdictions => jurisdictions ??= new(state);
-    internal Dictionary<string, int[]> Targets
+    internal Dictionary<string, IReadOnlyList<int>> Targets
     {
         get
         {
             if (targets != null) return targets;
+            if (state.Cells is FrozenWorldCells frozen)
+            {
+                // Most units stand on their own territory. Share its sorted
+                // immutable target list directly; merge only off-territory units.
+                var territory = frozen.OwnedCells;
+                var extra = state.Units.Where(u => state.Cells[u.Cell].Owner != u.Owner)
+                    .GroupBy(u => u.Owner).ToDictionary(g => g.Key, g => g.Select(u => u.Cell).Distinct().ToArray(), StringComparer.Ordinal);
+                targets = state.Factions.ToDictionary(f => f.Id, f =>
+                {
+                    var owned = territory.GetValueOrDefault(f.Id) ?? Array.Empty<int>();
+                    return extra.TryGetValue(f.Id, out var positions)
+                        ? (IReadOnlyList<int>)Array.AsReadOnly(owned.Concat(positions).Distinct().OrderBy(i => i).ToArray()) : owned;
+                }, StringComparer.Ordinal);
+                RuleMetrics.Count("queries.targets.ownedTerritory");
+                return targets;
+            }
             var cells = state.Factions.ToDictionary(f => f.Id, _ => new HashSet<int>(), StringComparer.Ordinal);
+            RuleMetrics.Count("queries.targets.scanned", state.Cells.Count);
             for (int i = 0; i < state.Cells.Count; i++)
                 if (state.Cells[i].Owner is string owner) cells[owner].Add(i);
             foreach (var unit in state.Units) cells[unit.Owner].Add(unit.Cell);
-            return targets = cells.ToDictionary(p => p.Key, p => p.Value.OrderBy(i => i).ToArray(), StringComparer.Ordinal);
+            return targets = cells.ToDictionary(p => p.Key,
+                p => (IReadOnlyList<int>)Array.AsReadOnly(p.Value.OrderBy(i => i).ToArray()), StringComparer.Ordinal);
         }
     }
     internal AiQueries Ai(WorldAiRules rules)
@@ -63,6 +94,24 @@ internal sealed class PlanningQueries(WorldState state)
             movement.Add(key, result = (cells, camps[owner]));
         }
         return (result.Cells, state.DiplomaticRelations.Count == 0 ? Factions[owner].Camp : result.Camp);
+    }
+    internal (MovementCell[] Cells, string Camp) LayeredMovement(UnitState unit)
+    {
+        int mask = 0;
+        foreach (string layer in WorldUnitLayers.Occupies(state, unit.Combatant.Profile)) mask |= layer == "air" ? 2 : 1;
+        int airCost = WorldUnitLayers.Air(state, unit)
+            ? state.UnitLayers!.Profiles[unit.Combatant.Profile.Id].MovementCost : 0;
+        var key = (unit.Owner, mask, airCost);
+        if (layeredMovement.TryGetValue(key, out var result))
+        {
+            RuleMetrics.Count("navigation.layeredMapReuse");
+            return result;
+        }
+        // Base maps belong to this exact world's existing query scope. Origin,
+        // budget, transport, geography and command grants are applied afterwards.
+        result = WorldActions.PrepareMovementMap(state, unit);
+        layeredMovement.Add(key, result);
+        return result;
     }
     internal sealed class AiQueries
     {

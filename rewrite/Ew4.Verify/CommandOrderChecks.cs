@@ -77,6 +77,21 @@ internal static class CommandOrderChecks
         Check(Get(started, "one").Combatant.Health == 58 && Get(started, "two").Combatant.Health == 190, "weakest-recipient selection from common snapshot");
         Check(WorldSave.Encode(CommandOrders.StartTurn(started, "winner", bus)).SequenceEqual(WorldSave.Encode(started)), "turn-start reload cannot heal twice");
         var noBus = new RuleEventBus(new Dictionary<string, ExtensionSkill>());
+        var incomeUnit = source with { Support = source.Support with { IncomeMultiplier = 1.5f } };
+        var incomeWorld = world with { Units = new[] { incomeUnit, U("foreign-income", source.Cell, owner: "loser") } };
+        var originalIncome = new Resources(100, 50, 20);
+        var nativeIncome = new Resources(80, 60, 20);
+        Check(CommandOrders.Income(incomeWorld, source.Cell, originalIncome, nativeIncome, bus) == new Resources(150, 75, 30),
+            "income multiplier and native maxima");
+        Check(CommandOrders.Income(incomeWorld, 0, originalIncome, nativeIncome, bus) == new Resources(100, 60, 20),
+            "unoccupied income still applies original minima");
+        using (PlanningScope.Begin(new WorldAiRules { Movement = new() { Extensions = bus } }))
+        {
+            Check(CommandOrders.Income(incomeWorld, source.Cell, originalIncome, nativeIncome, bus) == new Resources(150, 75, 30),
+                "indexed occupants preserve income and foreign-unit exclusion");
+            Check(CommandOrders.Income(incomeWorld, 0, originalIncome, nativeIncome, bus) == new Resources(100, 60, 20),
+                "indexed empty cell preserves income minima");
+        }
         Check(ReferenceEquals(world, CommandOrders.StartTurn(world, "winner", noBus))
             && ReferenceEquals(world, CommandOrders.EndTurn(world, "winner", noBus)), "no configuration leaves vanilla state unchanged");
         return checks;

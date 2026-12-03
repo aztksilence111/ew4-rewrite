@@ -23,9 +23,14 @@ public sealed record MetagameRules
     public int Schema { get; init; } = 1;
     public long InitialMedals { get; init; } = 20_000_000;
     public long InitialBadges { get; init; } = 20_000_000;
+    public EquipmentPolicy Equipment { get; init; } = new();
     public IReadOnlyList<MarketSlot>? ShopSlots { get; init; }
     public IReadOnlyList<MetagameObjective> Objectives { get; init; } = Array.Empty<MetagameObjective>();
     public IReadOnlyDictionary<string, int> CommanderSectionCapacities { get; init; } = new Dictionary<string, int>();
+    public IReadOnlyDictionary<string, string> CommanderOwnershipAliases { get; init; } = new Dictionary<string, string>();
+    public string CommanderIdentity(string definitionId) => CommanderOwnershipAliases.GetValueOrDefault(definitionId, definitionId);
+    public bool OwnsCommander(PlayerAccount account, string definitionId) => account.Roster.Any(c =>
+        CommanderIdentity(c.DefinitionId) == CommanderIdentity(definitionId));
     public IReadOnlyDictionary<string, RefreshPolicy> Refresh { get; init; } = new Dictionary<string, RefreshPolicy>();
     public IReadOnlyDictionary<string, string?> CommanderRewardUnlocks { get; init; } = new Dictionary<string, string?>();
     public bool CommanderRewardUnlocked(string id, PlayerAccount account) => !CommanderRewardUnlocks.TryGetValue(id, out string? objective)
@@ -34,10 +39,12 @@ public sealed record MetagameRules
         section.ToString(System.Globalization.CultureInfo.InvariantCulture), DefaultCommanderSectionCapacity);
     public void Validate()
     {
-        if (Schema != 1 || InitialMedals < 0 || InitialBadges < 0 || Refresh == null || CommanderRewardUnlocks == null || Objectives == null
+        if (Schema != 1 || InitialMedals < 0 || InitialBadges < 0 || Equipment == null || Refresh == null || CommanderRewardUnlocks == null || Objectives == null
             || CommanderRewardUnlocks.Any(p => string.IsNullOrWhiteSpace(p.Key)
                 || p.Value != null && !Objectives.Any(o => o.Id == p.Value))
             || CommanderSectionCapacities == null || CommanderSectionCapacities.Any(p => p.Key is not ("0" or "1" or "2") || p.Value < 0)
+            || CommanderOwnershipAliases == null || CommanderOwnershipAliases.Any(p => string.IsNullOrWhiteSpace(p.Key)
+                || string.IsNullOrWhiteSpace(p.Value) || p.Key == p.Value || CommanderOwnershipAliases.ContainsKey(p.Value))
             || Refresh.Any(p => p.Key is not ("shop" or "academy.0" or "academy.1" or "academy.2") || p.Value == null)
             || ShopSlots != null && (ShopSlots.Any(s => s == null || s.Slot is < 0 or > 13
                 || s.Pool is not ("consumable" or "equipment" or "any") || s.Quantity < 0
@@ -46,6 +53,7 @@ public sealed record MetagameRules
                 || ShopSlots.Select(s => s.Slot).Distinct().Count() != ShopSlots.Count))
             throw new RuleViolation("metagame.configuration", "Invalid metagame resources, refresh target or shop slots");
         foreach (var policy in Refresh.Values) policy.Validate();
+        Equipment.Validate();
         MetagameObjectives.Validate(Objectives);
     }
 }

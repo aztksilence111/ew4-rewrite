@@ -4,7 +4,7 @@
 
 ## 先分清三个根目录
 
-作者包的 `data/` 保存基础资源，`reference/examples/` 保存可复制的接口示例，两者都不是自动生效的工作目录。修改时把需要的完整文件复制进 `project/`，只在工程副本中修改。`project/` 是你的作者工程根目录，也是生成 Mod 后内容路径的起点。
+作者包的 `data/` 保存基础资源，`project/` 是可编辑作者工程。`project/rewrite/` 已内置全部扩展接口的空配置、同名 `.md` 与本地完整说明，直接填写即可；总入口为 `project/rewrite/README.md`。`reference/examples/` 仍保留更复杂的示例，需要时再参考。游戏 APK 的 `assets/rewrite/` 和 Windows 的 `data/rewrite/` 同样附有这些文件。其他资源应把所需完整文件复制进 `project/` 后编辑。
 
 `project/rewrite/extension.json` 对应 Mod 内 `rewrite/extension.json`。将 R 版 APK 当 ZIP 打开时，它对应 `assets/rewrite/extension.json`。JSON 引用仍写逻辑路径 `rewrite/...`，不要加 `project/`、`data/` 或 `assets/`。文件名和路径大小写应保持一致，引用使用正斜杠 `/`。
 
@@ -16,7 +16,7 @@
 | --- | --- | --- | --- | --- |
 | 扩展注册入口 | `data/rewrite/extension.json` 或示例的 `rewrite/extension.json` | `project/rewrite/extension.json` | `rewrite/extension.json` | `assets/rewrite/extension.json` |
 | 扩展 JSON、Lua、图标 | `reference/examples/<示例>/rewrite/X` | `project/rewrite/X` | `rewrite/X` | `assets/rewrite/X` |
-| 原版技能数值模板 | `reference/examples/legacy-skill-parameters/rewrite/definitions/legacy-skill-parameters.json` | `project/rewrite/definitions/legacy-skill-parameters.json` | `rewrite/definitions/legacy-skill-parameters.json` | `assets/rewrite/definitions/legacy-skill-parameters.json`（原 APK 未附模板时自行新增） |
+| 原版技能数值模板 | `data/rewrite/definitions/legacy-skill-parameters.json`，同名 .md 有全部字段 | `project/rewrite/definitions/legacy-skill-parameters.json` | `rewrite/definitions/legacy-skill-parameters.json` | `assets/rewrite/definitions/legacy-skill-parameters.json` |
 | 将领配置 | `data/legacy/commanders.json` | `project/legacy/commanders.json` | `legacy/commanders.json` | `assets/data/commanders.json` |
 | 原版技能名称、描述 | `data/legacy/skills.json` | `project/legacy/skills.json` | `legacy/skills.json` | `assets/data/skills.json` |
 | 兵种、装备、招募、建筑等独立表 | `data/legacy/X.json` | `project/legacy/X.json` | `legacy/X.json` | `assets/data/X.json` |
@@ -55,8 +55,8 @@
 
 ### 用作者工程生成可导入的 Mod
 
-1. 从 `reference/examples/legacy-skill-parameters/rewrite/definitions/` 复制参数文件到 `project/rewrite/definitions/`。目录不存在就创建。
-2. 打开 `project/rewrite/extension.json`，在保留原字段的前提下添加：
+1. 直接打开已内置的 `project/rewrite/definitions/legacy-skill-parameters.json`，同名 `.md` 提供字段及示例。
+2. 新工程已经注册以下字段，不要重复添加；旧工程缺少时才合并：
 
    ```json
    "legacySkillParameters": "rewrite/definitions/legacy-skill-parameters.json"
@@ -81,9 +81,9 @@
 ### 将同一配置放入 R 版 APK
 
 1. 将未修改的原 APK 保留一份，另复制工作副本。用 APK 编辑工具打开副本的 ZIP 资源视图。
-2. 新增或替换 `assets/rewrite/definitions/legacy-skill-parameters.json`。
-3. 修改已有 `assets/rewrite/extension.json`，合并同一个 `legacySkillParameters` 字段。引用仍写 `rewrite/definitions/legacy-skill-parameters.json`，不要写 `assets/rewrite/...`。
-4. 保存为新的 APK，把它拖到作者包的 `03-sign-apk.cmd`。工具先做 16 KiB 对齐，再用原发行密钥重签，并核验签名、证书及全部资源内容字节。
+2. 打开内置的 `assets/rewrite/definitions/legacy-skill-parameters.json`，按同名 `.md` 填写内容；旧 APK 缺少时才新增文件。
+3. 新版已注册，无须再改 `assets/rewrite/extension.json`；旧工程缺少时才合并同一个 `legacySkillParameters` 字段。引用始终写 `rewrite/definitions/legacy-skill-parameters.json`。
+4. 保存为新的 APK，把它拖到作者包的 `03-sign-apk.cmd`。工具先做 16 KiB 对齐，再用配置登记的 MT 默认密钥重签，并核验签名、证书及全部资源内容字节。首次从旧R自有证书切换不能直接覆盖，见[签名说明](ANDROID_SIGNING.zh-CN.md)。
 5. 在 `exports/apk-*/` 取签名后的 APK。包名保持 `org.ew4.reconstruction`，versionCode 不低于已安装版。0.2.44 的 versionCode 为 47；以后应以目标 APK 为准，不能把它永久固定成 47。
 
 APK 直接修改会改变内置资源基底。原基底制作的 `.ew4mod` 可能因 `baseRevision` 不匹配而拒绝导入，不能手改哈希强行通过；需要按修改后的基底重新制作配套 Mod。规则更新也可能启用新的账户／战局命名空间，旧档会保留，不承诺直接沿用旧局。实际变更技能后应开新局核对效果，再验证存读档。

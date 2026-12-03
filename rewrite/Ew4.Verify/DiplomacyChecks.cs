@@ -45,6 +45,31 @@ internal static class DiplomacyChecks
         var legacy = initial with { Demands = null };
         Check(DemandDiplomacy.Quote(legacy,"winner","loser").DemandBlocked=="legacy", "old world never fabricates baseline");
         Check(DemandDiplomacy.Quote(legacy,"winner","ally").WarBlocked==null, "old world can declare war");
+        var aidWorld = legacy with { Factions = legacy.Factions.Select(f => f.Id switch
+        {
+            "winner" => f with { Resources = new(long.MaxValue, 50, 3) },
+            "ally" => f with { Resources = new(1, 10, 2) },
+            _ => f
+        }).ToArray() };
+        Check(WorldDiplomacy.AidLimit(aidWorld, "winner", "ally") == new Resources(long.MaxValue - 1, 50, 3),
+            "aid limit protects both stockpiles on an old save");
+        foreach (string target in new[] { "winner", "loser", "neutral", "missing" })
+            Reject(() => WorldDiplomacy.SendAid(aidWorld, aidWorld.Revision, "winner", target, new(1, 0, 0)), "diplomacy.aid_target");
+        Reject(() => WorldDiplomacy.SendAid(aidWorld with { ActiveFaction = "ally" }, aidWorld.Revision, "winner", "ally", new(1, 0, 0)), "diplomacy.aid_target");
+        foreach (var amount in new Resources?[] { null, new(0, 0, 0), new(-1, 1, 0) })
+            Reject(() => WorldDiplomacy.SendAid(aidWorld, aidWorld.Revision, "winner", "ally", amount), "diplomacy.aid_amount");
+        Reject(() => WorldDiplomacy.SendAid(aidWorld, aidWorld.Revision, "winner", "ally", new(long.MaxValue, 0, 0)), "diplomacy.aid_limit");
+        Reject(() => WorldDiplomacy.SendAid(aidWorld, aidWorld.Revision, "winner", "ally", new(0, 51, 0)), "diplomacy.aid_limit");
+        var aided = WorldDiplomacy.SendAid(aidWorld, aidWorld.Revision, "winner", "ally", new(long.MaxValue - 1, 40, 3)).State;
+        Check(aided.Factions.Single(f => f.Id == "winner").Resources == new Resources(1, 10, 0)
+            && aided.Factions.Single(f => f.Id == "ally").Resources == new Resources(long.MaxValue, 50, 5)
+            && aided.Round == aidWorld.Round && aided.ActiveFaction == aidWorld.ActiveFaction, "aid moves all three resources without advancing turn");
+        Reject(() => WorldDiplomacy.SendAid(aided, aidWorld.Revision, "winner", "ally", new(0, 1, 0)), "world.stale");
+        var defeatedAlly = aidWorld with { Factions = aidWorld.Factions.Select(f => f.Id == "ally" ? f with { Defeated = true } : f).ToArray() };
+        Check(WorldDiplomacy.AidLimit(defeatedAlly, "winner", "ally") == null, "defeated ally cannot receive aid");
+        Check(WorldDiplomacy.AidLimit(WorldDiplomacy.Set(aidWorld, "winner", "ally", "hostile"), "winner", "ally") == null
+            && WorldDiplomacy.AidLimit(WorldDiplomacy.Set(aidWorld, "winner", "neutral", "allied"), "winner", "neutral") != null,
+            "aid honors live bilateral relation overrides");
         Check(!DemandDiplomacy.Initialize(initial with { Demands = new() { Legacy = true } }).Demands!.Ready, "legacy stays unavailable after initialization");
         var first = initial with { Cells = initial.Cells.Select((c,i)=>i==1?c with { Owner="winner" }:c).ToArray() };
         first = DemandDiplomacy.Captured(initial,first,"winner",[1]);
@@ -148,6 +173,8 @@ internal static class DiplomacyChecks
         Check(Call("diplomacy",new{},false).GetString()=="diplomacy.mode","campaign read API blocked");
         var campaignTarget=campaignView.GetProperty("factions").EnumerateArray().First(f=>f.GetProperty("id").GetString()!=campaignView.GetProperty("playerFaction").GetString()).GetProperty("id").GetString();
         Check(Call("action",new {op="declare_war",revision=campaignView.GetProperty("revision").GetInt64(),target=campaignTarget},false).GetString()=="diplomacy.mode","campaign action API blocked");
+        Check(Call("action",new {op="send_aid",revision=campaignView.GetProperty("revision").GetInt64(),target=campaignTarget,aid=new {money="1"}},false)
+            .GetString()=="diplomacy.mode","campaign aid API blocked");
         var live=started.Session.World with { ActiveFaction=started.Session.PlayerFaction, Phase=TurnPhase.Active, Outcome=BattleOutcome.Continue,
             PendingDialogue=null, QueuedDialogues=[], Story=null, ScenarioEvents=[], Events=[], Demands=new() { Seed=1946 } };
         live=DemandDiplomacy.Initialize(live);

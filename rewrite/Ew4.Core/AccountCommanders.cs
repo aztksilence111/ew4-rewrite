@@ -12,7 +12,7 @@ public sealed record OwnedCommander(string Id, string DefinitionId, CommanderLea
         if (string.IsNullOrWhiteSpace(Id) || string.IsNullOrWhiteSpace(DefinitionId) || Training < 0
             || Learning.Rank.Level < 0 || Learning.Title.Level < 0 || Learning.Rank.Experience < 0 || Learning.Title.Experience < 0
             || Learning.Abilities.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Value < 0)
-            || Items.Any(string.IsNullOrWhiteSpace) || Items.Distinct(StringComparer.Ordinal).Count() != Items.Count
+            || Items.Any(string.IsNullOrWhiteSpace)
             || Tag == null || Tag.Length > 12 || Tag.Any(char.IsControl))
             throw new RuleViolation("account.commander", "Invalid owned commander");
     }
@@ -25,6 +25,9 @@ public sealed record AccountCommanderRules
     public IReadOnlyDictionary<string, Equipment> Items { get; init; } = new Dictionary<string, Equipment>();
     public int? MaximumRoster { get; init; }
     public int? EquipmentCapacity { get; init; } = 2;
+    public EquipmentPolicy EquipmentPolicy { get; init; } = new();
+    public IReadOnlyDictionary<string, string> EquipmentGroups { get; init; } = new Dictionary<string, string>();
+    public string EquipmentIdentity(string id) => EquipmentGroups.GetValueOrDefault(id, id);
     public long InheritanceMedals { get; init; }
     public CommanderInheritanceRules Inheritance { get; init; } = new();
     public void Validate()
@@ -34,6 +37,9 @@ public sealed record AccountCommanderRules
             || Items.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Key != p.Value.Id))
             throw new RuleViolation("account.commander_rules", "Invalid roster policies or definitions");
         new WorldCommanderRules { Definitions = Definitions }.Validate();
+        if (EquipmentPolicy == null || EquipmentGroups == null || EquipmentGroups.Any(p => !Items.ContainsKey(p.Key) || !Items.ContainsKey(p.Value)))
+            throw new RuleViolation("account.commander_rules", "Invalid equipment policy or groups");
+        EquipmentPolicy.Validate();
     }
 }
 
@@ -69,8 +75,15 @@ public static class AccountCommanders
             throw new RuleViolation("account.inheritance", "Distinct, owned and unlocked commanders are required");
         if (account.Medals < rules.InheritanceMedals) throw new RuleViolation("account.medals", "Insufficient medals");
         var donorDefinition = Resolve(donor, rules);
+        var inheritance = rules.Inheritance with { Abilities = rules.Inheritance.Abilities.Select(effect => {
+            if (!NativeSkillComposition.IsType(effect.Skill) || !int.TryParse(effect.Skill.Substring(10), out int id) || id < 33) return effect;
+            return effect with { Gain = checked((int)NativeSkillComposition.Value(donorDefinition, id, "gain", effect.Gain)),
+                Maximum = effect.Maximum.HasValue ? checked((int)NativeSkillComposition.Value(donorDefinition, id, "maximum", effect.Maximum.Value)) : null };
+        }).ToArray() };
+        var donorSkills = donorDefinition.Skills.Where(s => !donorDefinition.LegacySkillOverrides.Contains(s))
+            .Concat(Enumerable.Range(0, 40).Where(donorDefinition.HasSkill).Select(Ew4Combat.Skill)).Distinct(StringComparer.Ordinal).ToArray();
         var learning = CommanderInheritance.Apply(receiver.Learning, donor.Learning,
-            donorDefinition.Skills.Where(s => !donorDefinition.LegacySkillOverrides.Contains(s)).ToArray(), rules.Inheritance);
+            donorSkills, inheritance);
         var next = account with { Revision = checked(account.Revision + 1), Medals = account.Medals - rules.InheritanceMedals,
             Roster = account.Roster.Where(c => c.Id != donorId).Select(c => (c.Id == receiverId ? c with { Learning = learning } : c).Copy()).ToArray(),
             Inventory = account.Inventory.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal) };
@@ -84,6 +97,8 @@ public static class AccountCommanders
         if (commander == null || !rules.Items.TryGetValue(itemId, out var item)
             || !account.Inventory.TryGetValue(itemId, out long owned) || account.Roster.Sum(c => c.Items.LongCount(id => id == itemId)) >= owned)
             throw new RuleViolation("account.equipment", "No unassigned owned copy is available");
+        if (!rules.EquipmentPolicy.AllowsAnother(commander.Items.Count(id => rules.EquipmentIdentity(id) == rules.EquipmentIdentity(itemId))))
+            throw new RuleViolation("equipment.duplicate_limit", "该将领装备的同款物品已达到上限");
         Ew4Commander.Equip(Resolve(commander, rules), item, rules.EquipmentCapacity);
         return Replace(account, commander with { Items = commander.Items.Concat(new[] { itemId }).ToArray() });
     }
@@ -92,7 +107,9 @@ public static class AccountCommanders
         Ready(account, expectedRevision, rules);
         var commander = account.Roster.SingleOrDefault(c => c.Id == commanderId);
         if (commander == null || !commander.Items.Contains(itemId)) throw new RuleViolation("account.equipment", "Commander does not hold this item");
-        return Replace(account, commander with { Items = commander.Items.Where(id => id != itemId).ToArray() });
+        var items = commander.Items.ToList();
+        items.Remove(itemId);
+        return Replace(account, commander with { Items = items.ToArray() });
     }
     private static PlayerAccount Replace(PlayerAccount account, OwnedCommander updated)
     {

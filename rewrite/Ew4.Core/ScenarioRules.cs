@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
 
 namespace Ew4.Core;
 
@@ -61,6 +63,8 @@ public sealed record ScenarioEffect
     public bool Objective { get; init; }
     public string? Disposition { get; init; }
     public string? ExpectedOwner { get; init; }
+    public IReadOnlyList<string> ExcludedUnits { get; init; } = Array.Empty<string>();
+    public bool IncludeDistricts { get; init; }
     public Resources? Cost { get; init; }
     public string? Key { get; init; }
     public long Value { get; init; }
@@ -110,6 +114,16 @@ public sealed record ScriptedScenarioEvent
 // Conditions are queries; effects run on a copy and commit only after the whole transaction validates.
 public static class ScenarioRules
 {
+    private sealed class FrozenDefinition
+    {
+        internal IReadOnlyList<ScenarioCondition> Conditions = Array.Empty<ScenarioCondition>();
+        internal IReadOnlyList<ScenarioEffect> Effects = Array.Empty<ScenarioEffect>();
+        internal IReadOnlyList<ScenarioEffect> MutableEffects = Array.Empty<ScenarioEffect>();
+        internal IReadOnlyList<ScenarioCondition> ReferenceConditions = Array.Empty<ScenarioCondition>();
+        internal IReadOnlyList<ScenarioEffect> ReferenceEffects = Array.Empty<ScenarioEffect>();
+        internal int Validated;
+    }
+    private static readonly ConditionalWeakTable<ScriptedScenarioEvent, FrozenDefinition> frozen = new();
     private const string PopupPrefix = "scenario.popup/";
     public static string DialogueId(string eventId) => PopupPrefix + eventId;
     public static ScriptedScenarioEvent? Pending(WorldState world) => world.ScenarioEvents
@@ -150,7 +164,7 @@ public static class ScenarioRules
                 case "objective_count": return world.Cells.Select((cell, i) => (cell, i)).Count(p => p.cell.Objective && Owned(world, p.i, c));
                 case "territory_count": return Enumerable.Range(0, world.Cells.Count).Count(i => world.Cells[i].Terrain.CanTraverse() && Owned(world, i, c));
                 case "unit_count": return world.Units.Count(u => (c.Camp == null ? u.Owner == faction.Id : world.Factions.Single(f => f.Id == u.Owner).Camp == c.Camp)
-                    && (c.Profile == null || c.Profile == u.Combatant.Profile.Id) && (c.Category == null || c.Category == u.Combatant.Profile.Category));
+                    && (c.Profile == null || c.Profile == u.Combatant.Profile.Id) && (c.Category == null || UnitTypes.Has(u.Combatant.Profile, c.Category)));
                 case "kill_count": return c.Key == null ? faction.Kills.Values.Sum() : faction.Kills.TryGetValue(c.Key, out long kills) ? kills : 0;
                 case "unit_health": return world.Units.SingleOrDefault(u => u.Id == c.Unit)?.Combatant.Health ?? 0;
                 case "building_level": return world.Cells[c.Cells[0]].BuildingLevel;
@@ -187,13 +201,16 @@ public static class ScenarioRules
                 : world.TriggeredScenarioEvents.Contains(c.Key!) ? 1 : 0, c.Compare, c.Value);
             case "event_completed": return !StoryPlayback.EventPending(world, c.Key!) && world.TriggeredScenarioEvents.Contains(c.Key!) && (world.ScenarioEvents.Single(e => e.Id == c.Key).Popup == null
                 || world.ScenarioChoices.ContainsKey(c.Key!));
-            case "script": return Script(world, c.Script!, c.Function!, c.Value, "scenario.condition", scripts).Value != 0;
+            case "script": return (scripts ?? throw new RuleViolation("scenario.script", "Script runtime is unavailable"))
+                .TestScenarioCondition(c.Script!, c.Function!, c.Value, world,
+                    world.Factions.Single(faction => faction.Id == world.ScenarioPlayerFaction).Camp);
             default: return Compare(Number(), c.Compare, c.Value);
         }
     }
 
     public static WorldChange Evaluate(WorldState state, IRuleScriptRuntime? scripts = null)
     {
+        using var attribution = RuleMetrics.Attribute("scenario");
         if (state.ScenarioEvents.Count == 0 || state.PendingDialogue != null || state.Phase == TurnPhase.Finished) return new(state, Array.Empty<WorldNotice>());
         var next = state;
         var notices = new List<WorldNotice>();
@@ -355,12 +372,31 @@ public static class ScenarioRules
                 case "camp":
                     next = next with { Factions = next.Factions.Select(f => f.Id == owner ? f with { Camp = e.Camp! } : f).ToArray() }; break;
                 case "cells_owner":
-                    var transferCells = e.Cells.Where(i => e.ExpectedOwner == null || next.Cells[i].Owner == e.ExpectedOwner).ToHashSet();
+                    var selectedCells = e.Unit == null ? e.Cells : e.Cells.Append(next.Units.Single(u => u.Id == e.Unit).Cell).ToArray();
+                    if (e.IncludeDistricts && next.Jurisdictions is {} districts)
+                    {
+                        var centers = selectedCells.Select(i => districts.CellCenters[i]).Where(i => i >= 0).ToHashSet();
+                        selectedCells = selectedCells.Concat(Enumerable.Range(0, next.Cells.Count).Where(i => centers.Contains(districts.CellCenters[i]))).Distinct().ToArray();
+                    }
+                    var transferCells = selectedCells.Where(i => e.ExpectedOwner == null || next.Cells[i].Owner == e.ExpectedOwner).ToHashSet();
                     if (e.ExpectedOwner != null)
                         transferCells.ExceptWith(WorldUnitLayers.Surface(next).Where(u => !WorldDiplomacy.Allied(next, u.Owner, owner)).Select(u => u.Cell));
                     if (WorldUnitLayers.Surface(next).Any(u => transferCells.Contains(u.Cell) && !WorldDiplomacy.Allied(next, u.Owner, owner)))
                         throw new RuleViolation("scenario.occupants", "Transfer occupants first before changing hostile territory");
                     next = CommandOrders.SitesChanged(next, next with { Cells = next.Cells.Select((c, i) => transferCells.Contains(i) ? c with { Owner = owner } : c).ToArray() }); break;
+                case "units_owner":
+                    if (!next.Factions.Any(f => f.Id == e.ExpectedOwner))
+                        throw new RuleViolation("scenario.faction_missing", "Army source faction does not exist");
+                    var armyCells = e.Cells.ToHashSet();
+                    var excludedUnits = e.ExcludedUnits.ToHashSet(StringComparer.Ordinal);
+                    var received = next.Units.Where(u => u.Owner == e.ExpectedOwner && armyCells.Contains(u.Cell) && !excludedUnits.Contains(u.Id)).ToArray();
+                    if (received.Length == 0) break;
+                    var receivedIds = received.Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
+                    var receivedCommanders = received.Where(u => u.CommanderId != null).Select(u => u.CommanderId!).ToHashSet(StringComparer.Ordinal);
+                    next = next with {
+                        Units = next.Units.Select(u => receivedIds.Contains(u.Id) ? u with { Owner = owner } : u).ToArray(),
+                        Commanders = next.Commanders.Select(c => receivedCommanders.Contains(c.Id) ? c with { Owner = owner } : c).ToArray()
+                    }; break;
                 case "unit_owner":
                     var unit = next.Units.Single(u => u.Id == e.Unit);
                     if (e.ExpectedOwner != null && unit.Owner != e.ExpectedOwner)
@@ -406,7 +442,9 @@ public static class ScenarioRules
         return next;
     }
 
-    public static IEnumerable<ScenarioCondition> Conditions(ScriptedScenarioEvent ev) => Walk(ev.Condition)
+    public static IEnumerable<ScenarioCondition> Conditions(ScriptedScenarioEvent ev) => frozen.TryGetValue(ev, out var definition)
+        && Volatile.Read(ref definition.Validated) != 0 ? definition.Conditions : UncachedConditions(ev);
+    private static IEnumerable<ScenarioCondition> UncachedConditions(ScriptedScenarioEvent ev) => Walk(ev.Condition)
         .Concat(ev.Popup?.Choices.Where(c => c.Condition != null).SelectMany(c => Walk(c.Condition!)) ?? Enumerable.Empty<ScenarioCondition>());
     private static IEnumerable<ScenarioCondition> Walk(ScenarioCondition root)
     {
@@ -420,10 +458,47 @@ public static class ScenarioRules
             foreach (var child in item.Conditions) pending.Push((child, depth + 1));
         }
     }
-    public static IEnumerable<ScenarioEffect> Effects(ScriptedScenarioEvent ev) => ev.Effects.Concat(ev.InsufficientResourcesEffects)
+    public static IEnumerable<ScenarioEffect> Effects(ScriptedScenarioEvent ev) => frozen.TryGetValue(ev, out var definition)
+        && Volatile.Read(ref definition.Validated) != 0 ? definition.Effects : UncachedEffects(ev);
+    private static IEnumerable<ScenarioEffect> UncachedEffects(ScriptedScenarioEvent ev) => ev.Effects.Concat(ev.InsufficientResourcesEffects)
         .Concat(ev.Popup?.Choices.SelectMany(c => c.Effects) ?? Enumerable.Empty<ScenarioEffect>());
+
+    private static bool WorldFaction(string id) => id is not ("@player" or "@active");
+    private static bool NeedsReference(ScenarioCondition c) => WorldFaction(c.Faction)
+        || c.OtherFaction != null && WorldFaction(c.OtherFaction) || c.Cells.Count != 0;
+    private static bool NeedsReference(ScenarioEffect e) => WorldFaction(e.Faction) || e.OtherFaction != null
+        || e.ExpectedOwner != null && WorldFaction(e.ExpectedOwner) || e.Cells.Count != 0 || e.Capital != null || e.VictoryRules != null;
+    private static void PrepareDefinition(FrozenDefinition definition, ScriptedScenarioEvent ev)
+    {
+        definition.Conditions = Array.AsReadOnly(UncachedConditions(ev).ToArray());
+        definition.Effects = Array.AsReadOnly(UncachedEffects(ev).ToArray());
+        definition.ReferenceConditions = Array.AsReadOnly(definition.Conditions.Where(NeedsReference).ToArray());
+        definition.ReferenceEffects = Array.AsReadOnly(definition.Effects.Where(NeedsReference).ToArray());
+    }
+    private static IEnumerable<ScenarioCondition> ReferenceConditions(ScriptedScenarioEvent ev, bool initial)
+    {
+        if (!initial && frozen.TryGetValue(ev, out var definition) && Volatile.Read(ref definition.Validated) != 0)
+            return definition.ReferenceConditions;
+        return Conditions(ev);
+    }
+    private static IEnumerable<ScenarioEffect> ReferenceEffects(ScriptedScenarioEvent ev, bool initial)
+    {
+        if (!initial && frozen.TryGetValue(ev, out var definition) && Volatile.Read(ref definition.Validated) != 0)
+            return definition.ReferenceEffects;
+        return Effects(ev);
+    }
+    internal static bool NeedsWorldReferences(ScriptedScenarioEvent ev) => ev.Repeat != null || ev.Popup != null
+        || !frozen.TryGetValue(ev, out var definition) || Volatile.Read(ref definition.Validated) == 0
+        || definition.ReferenceConditions.Count != 0 || definition.ReferenceEffects.Count != 0;
     public static void ValidateDefinitions(IReadOnlyList<ScriptedScenarioEvent> events)
     {
+        ScenarioEventCatalog? containingCatalog = null;
+        if (events is ScenarioEventCatalog catalog)
+        {
+            containingCatalog = catalog;
+            RuleMetrics.Count("scenario.catalogDefinitionHits", catalog.Count - catalog.MutableDefinitions.Count);
+            events = catalog.MutableDefinitions;
+        }
         if (events == null || events.Count > 1024 || events.Any(e => e == null || string.IsNullOrWhiteSpace(e.Id) || e.Id.Length > 128
             || e.Effects == null || e.InsufficientResourcesEffects == null
             || e.Repeat != null && (e.Repeat.EveryRounds < 1 || e.Repeat.StartRound < 1 || e.Repeat.EndRound < e.Repeat.StartRound || e.Repeat.MaxOccurrences < 1)
@@ -435,8 +510,23 @@ public static class ScenarioRules
                 || e.Popup.Choices.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count() != e.Popup.Choices.Count))
             || events.Select(e => e.Id).Distinct(StringComparer.Ordinal).Count() != events.Count)
             throw new RuleViolation("scenario.definition", "Invalid event identity, effects or popup choices");
+        var eventIds = containingCatalog == null ? events.Select(e => e.Id).ToHashSet(StringComparer.Ordinal) : null;
+        bool KnownEvent(string id) => containingCatalog?.ContainsEvent(id) ?? eventIds!.Contains(id);
         foreach (var ev in events)
         {
+            frozen.TryGetValue(ev, out var definition);
+            if (definition != null && Volatile.Read(ref definition.Validated) != 0)
+            {
+                // Event references depend on the containing list, which can change
+                // independently of this immutable definition. Always recheck them.
+                foreach (var c in definition.Conditions)
+                    if (c.Type is "event_completed" or "event_count" && !KnownEvent(c.Key!))
+                        throw new RuleViolation("scenario.condition", "Invalid condition in " + ev.Id);
+                foreach (var effect in definition.MutableEffects) ValidateMutablePayload(effect, ev.Id);
+                RuleMetrics.Count("scenario.frozenDefinitionHits");
+                if (definition.MutableEffects.Count != 0) RuleMetrics.Count("scenario.partialDefinitionHits");
+                continue;
+            }
             foreach (var c in Conditions(ev))
             {
                 if (c.Type is not ("always" or "all" or "any" or "not" or "round" or "money" or "industry" or "food" or "city_count" or "objective_count"
@@ -449,7 +539,7 @@ public static class ScenarioRules
                     || c.Type is "unit_at" or "unit_alive" or "unit_destroyed" or "unit_removed" or "unit_health" && string.IsNullOrWhiteSpace(c.Unit)
                     || c.Type is "commander_alive" or "commander_dead" or "commander_available" or "commander_withdrawn" && string.IsNullOrWhiteSpace(c.Commander)
                     || c.Type is "state" or "event_completed" or "event_count" && string.IsNullOrWhiteSpace(c.Key)
-                    || c.Type is "event_completed" or "event_count" && events.All(e => e.Id != c.Key)
+                    || c.Type is "event_completed" or "event_count" && !KnownEvent(c.Key!)
                     || c.Type.StartsWith("story_", StringComparison.Ordinal) && (string.IsNullOrWhiteSpace(c.Key) || c.Scope is not ("latest" or "any")
                         || c.Type == "story_choice" && (string.IsNullOrWhiteSpace(c.Node) || string.IsNullOrWhiteSpace(c.Choice))
                         || c.Type == "story_result" && string.IsNullOrWhiteSpace(c.Result))
@@ -461,14 +551,19 @@ public static class ScenarioRules
             }
             foreach (var e in Effects(ev))
             {
-                if (e == null || e.Cells == null || string.IsNullOrWhiteSpace(e.Faction)
+                if (e == null || e.Cells == null || e.ExcludedUnits == null || string.IsNullOrWhiteSpace(e.Faction)
                     || e.Type is not ("money" or "industry" or "food" or "set_money" or "set_industry" or "set_food" or "camp" or "cells_owner"
-                        or "unit_owner" or "morale" or "environment" or "environment_spread" or "heal" or "destroy_unit" or "state" or "add_state" or "victory" or "defeat" or "relation" or "faction_create" or "faction_revive" or "faction_identity" or "faction_homeland"
+                        or "unit_owner" or "units_owner" or "morale" or "environment" or "environment_spread" or "heal" or "destroy_unit" or "state" or "add_state" or "victory" or "defeat" or "relation" or "faction_create" or "faction_revive" or "faction_identity" or "faction_homeland"
                         or "faction_core" or "core_add" or "core_remove" or "faction_capital" or "surrender_modifier" or "loot_modifier" or "faction_surrender"
                         or "player_control" or "victory_rules" or "victory_default" or "ending" or "play_story"
                         or "unit_spawn" or "unit_remove" or "commander_assign" or "commander_detach"
                         or "faction_income" or "site_income" or "site_income_default")
                     || e.Type is "faction_income" or "site_income" && e.Income == null
+                    || e.Type == "units_owner" && (string.IsNullOrWhiteSpace(e.ExpectedOwner) || e.Unit != null || e.Script != null
+                        || e.Cells.Count == 0 || e.Cells.Distinct().Count() != e.Cells.Count)
+                    || e.ExcludedUnits.Count > 0 && (e.Type != "units_owner" || e.ExcludedUnits.Distinct(StringComparer.Ordinal).Count() != e.ExcludedUnits.Count
+                        || e.ExcludedUnits.Any(id => !StoryValidation.Id(id)))
+                    || e.IncludeDistricts && e.Type != "cells_owner"
                     || e.Type is not ("faction_income" or "site_income" or "faction_create") && e.Income != null
                     || e.Type is "faction_income" or "site_income" or "site_income_default" && e.Script != null
                     || e.Type is "site_income" or "site_income_default" && (e.Cells.Count == 0 || e.Cells.Distinct().Count() != e.Cells.Count)
@@ -500,7 +595,8 @@ public static class ScenarioRules
                     || e.Recruitment != null && e.Recruitment.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Value == null || string.IsNullOrWhiteSpace(p.Value.Veterancy))
                     || e.Type == "relation" && (string.IsNullOrWhiteSpace(e.OtherFaction) || e.Relation is not ("allied" or "neutral" or "hostile" or "default"))
                     || e.Type == "camp" && string.IsNullOrWhiteSpace(e.Camp)
-                    || e.Type is "cells_owner" or "environment" or "environment_spread" && e.Cells.Count == 0
+                    || e.Type == "cells_owner" && e.Cells.Count == 0 && string.IsNullOrWhiteSpace(e.Unit)
+                    || e.Type is "environment" or "environment_spread" && e.Cells.Count == 0
                     || e.Type is "unit_owner" or "heal" or "destroy_unit" && string.IsNullOrWhiteSpace(e.Unit)
                     || e.Type is "state" or "add_state" && (string.IsNullOrWhiteSpace(e.Key) || !e.Key.StartsWith("scenario/", StringComparison.Ordinal) || e.Key.Length > 512)
                     || e.Type == "morale" && e.Script == null && (e.Value < -3 || e.Value > 1)
@@ -511,6 +607,11 @@ public static class ScenarioRules
                 e.Income?.Validate();
                 if (e.VictoryRules != null) ExtensionVictory.Validate(e.VictoryRules);
                 Handler(e.Script, e.Function, false);
+            }
+            if (definition != null)
+            {
+                PrepareDefinition(definition, ev);
+                Volatile.Write(ref definition.Validated, 1);
             }
         }
     }
@@ -527,7 +628,7 @@ public static class ScenarioRules
         if (world.ScenarioEvents == null || world.TriggeredScenarioEvents == null || world.ScenarioChoices == null || world.ScenarioEventProgress == null
             || world.DestroyedScenarioUnits == null || world.DeadScenarioCommanders == null || world.RetiredScenarioUnits == null || world.SpawnedScenarioUnits == null)
             throw new RuleViolation("scenario.state", "Null scenario state collection");
-        ScenarioArmies.ValidateState(world);
+        using (RuleMetrics.Measure("world.validate.scenarioArmies")) ScenarioArmies.ValidateState(world);
         if (world.ScenarioVictory != null)
         {
             ExtensionVictory.Validate(world.ScenarioVictory);
@@ -546,69 +647,114 @@ public static class ScenarioRules
                 throw new RuleViolation("scenario.state", "Event history has no definitions");
             return;
         }
-        ValidateDefinitions(world.ScenarioEvents);
+        using (RuleMetrics.Measure("world.validate.scenarioDefinitions")) ValidateDefinitions(world.ScenarioEvents);
+        var byId = world.ScenarioEvents is ScenarioEventCatalog owned ? owned.ById
+            : world.ScenarioEvents.ToDictionary(e => e.Id, StringComparer.Ordinal);
+        var factions = world.Factions.Select(f => f.Id).ToHashSet(StringComparer.Ordinal);
+        var triggered = world.TriggeredScenarioEvents.ToHashSet(StringComparer.Ordinal);
         var creations = ScenarioFactions.Creations(world.ScenarioEvents).ToArray();
-        if (creations.Select(e => e.Faction).Distinct(StringComparer.Ordinal).Count() != creations.Length
-            || creations.Any(e => initial && world.Factions.Any(f => f.Id == e.Faction)
-                || creations.Any(other => other.Faction == e.TemplateFaction)
-                || e.TemplateFaction != null && !world.Factions.Any(f => f.Id == Faction(world, e.TemplateFaction))))
+        var createdFactions = creations.Select(e => e.Faction).ToHashSet(StringComparer.Ordinal);
+        if (createdFactions.Count != creations.Length
+            || creations.Any(e => initial && factions.Contains(e.Faction)
+                || e.TemplateFaction != null && (createdFactions.Contains(e.TemplateFaction) || !factions.Contains(Faction(world, e.TemplateFaction)))))
             throw new RuleViolation("scenario.faction_definition", "New factions need unique IDs and an existing initial template");
         foreach (var p in world.ScenarioEventProgress)
         {
-            var repeat = world.ScenarioEvents.SingleOrDefault(e => e.Id == p.Key)?.Repeat;
-            if (repeat == null || p.Value == null || !world.TriggeredScenarioEvents.Contains(p.Key) || p.Value.Occurrences < 1
+            var repeat = byId.GetValueOrDefault(p.Key)?.Repeat;
+            if (repeat == null || p.Value == null || !triggered.Contains(p.Key) || p.Value.Occurrences < 1
                 || p.Value.LastRound < repeat.StartRound || p.Value.LastRound > world.Round || p.Value.LastRound > repeat.EndRound
                 || (p.Value.LastRound - repeat.StartRound) % repeat.EveryRounds != 0 || p.Value.Occurrences > repeat.MaxOccurrences
                 || p.Value.Occurrences > (p.Value.LastRound - repeat.StartRound) / repeat.EveryRounds + 1)
                 throw new RuleViolation("scenario.state", "Invalid recurring event progress");
         }
-        bool KnownFaction(string selector) => selector is "@player" or "@active" || world.Factions.Any(f => f.Id == selector)
-            || creations.Any(e => e.Faction == selector);
-        if (!world.Factions.Any(f => f.Id == world.ScenarioPlayerFaction) || world.TriggeredScenarioEvents.Distinct().Count() != world.TriggeredScenarioEvents.Count
-            || world.TriggeredScenarioEvents.Any(id => world.ScenarioEvents.All(e => e.Id != id))
-            || world.ScenarioChoices.Any(p => !world.TriggeredScenarioEvents.Contains(p.Key)
-                || !world.ScenarioEvents.Any(e => e.Id == p.Key && e.Popup != null && e.Popup.Choices.Any(c => c.Id == p.Value))))
+        bool KnownFaction(string selector) => selector is "@player" or "@active" || factions.Contains(selector) || createdFactions.Contains(selector);
+        if (!factions.Contains(world.ScenarioPlayerFaction!) || triggered.Count != world.TriggeredScenarioEvents.Count
+            || triggered.Any(id => id == null || !byId.ContainsKey(id))
+            || world.ScenarioChoices.Any(p => !triggered.Contains(p.Key)
+                || byId.GetValueOrDefault(p.Key)?.Popup?.Choices.Any(c => c.Id == p.Value) != true))
             throw new RuleViolation("scenario.state", "Invalid scenario event state");
-        foreach (var ev in world.ScenarioEvents)
+        using var referenceDiagnostic = RuleMetrics.Measure("world.validate.scenarioReferences");
+        bool ownedLocations = world.ScenarioEvents is ScenarioEventCatalog catalog && catalog.Locations.Valid(world);
+        foreach (var ev in !initial && world.ScenarioEvents is ScenarioEventCatalog references
+            ? references.ReferenceDefinitions : world.ScenarioEvents)
         {
-            if (ev.Repeat != null && world.TriggeredScenarioEvents.Contains(ev.Id) && !world.ScenarioEventProgress.ContainsKey(ev.Id))
+            if (ev.Repeat != null && triggered.Contains(ev.Id) && !world.ScenarioEventProgress.ContainsKey(ev.Id))
                 throw new RuleViolation("scenario.state", "Recurring event is missing progress");
-            foreach (var c in Conditions(ev))
+            foreach (var c in ReferenceConditions(ev, initial))
                 if (!KnownFaction(c.Faction) || c.OtherFaction != null && !KnownFaction(c.OtherFaction)
-                    || c.Cells.Any(i => i < 0 || i >= world.Cells.Count
+                    || !ownedLocations && c.Cells.Any(i => i < 0 || i >= world.Cells.Count
                         || (WorldUnitLayers.Enabled(world) && c.Type == "unit_at" ? !world.Cells[i].Terrain.Active : !world.Cells[i].Terrain.CanTraverse()))
                     || initial && (c.Unit != null && !ScenarioArmies.KnownUnit(world, c.Unit) || c.Commander != null && !ScenarioArmies.KnownCommander(world, c.Commander)))
                     throw new RuleViolation("scenario.reference", "Unknown condition target in " + ev.Id);
-            foreach (var e in Effects(ev))
+            foreach (var e in ReferenceEffects(ev, initial))
             {
                 if (!KnownFaction(e.Faction) || e.OtherFaction != null && (!KnownFaction(e.OtherFaction) || e.Faction == e.OtherFaction
                         || initial && e.Faction != "@active" && e.OtherFaction != "@active" && Faction(world, e.Faction) == Faction(world, e.OtherFaction))
-                    || e.Cells.Any(i => !ScenarioArmies.ValidLocation(world, e, i))
+                    || (!ownedLocations || e.Type == "unit_spawn" && e.UnitTemplate != null)
+                        && e.Cells.Any(i => !ScenarioArmies.ValidLocation(world, e, i))
                     || e.ExpectedOwner != null && !KnownFaction(e.ExpectedOwner)
                     || initial && e.Unit != null && !ScenarioArmies.KnownUnit(world, e.Unit))
                     throw new RuleViolation("scenario.reference", "Unknown effect target in " + ev.Id);
                 if (e.Type is "faction_homeland" or "faction_core" or "core_add" or "core_remove" or "faction_capital"
-                    && e.Cells.Any(i => !DemandDiplomacy.Counts(world.Cells[i])))
+                    && !ownedLocations && e.Cells.Any(i => !DemandDiplomacy.Counts(world.Cells[i])))
                     throw new RuleViolation("scenario.homeland", "Homeland can only contain eligible buildings in " + ev.Id);
                 if (initial && e.Type is "site_income" or "site_income_default" && e.Cells.Any(i => world.Cells[i].BuildingKind == null))
                     throw new RuleViolation("scenario.income_site", "Site income requires existing buildings in " + ev.Id);
-                if (e.Capital is int capital && (capital < 0 || capital >= world.Cells.Count || !DemandDiplomacy.Counts(world.Cells[capital])))
+                if (!ownedLocations && e.Capital is int capital && (capital < 0 || capital >= world.Cells.Count || !DemandDiplomacy.Counts(world.Cells[capital])))
                     throw new RuleViolation("scenario.capital", "Invalid initial faction capital in " + ev.Id);
                 if (e.VictoryRules != null) ExtensionVictory.ValidateTargets(e.VictoryRules, world, initial, id => !id.StartsWith("@", StringComparison.Ordinal) && KnownFaction(id));
             }
-            if (ev.Popup != null && world.TriggeredScenarioEvents.Contains(ev.Id) && !world.ScenarioChoices.ContainsKey(ev.Id)
+            if (ev.Popup != null && triggered.Contains(ev.Id) && !world.ScenarioChoices.ContainsKey(ev.Id)
                 && world.PendingDialogue != DialogueId(ev.Id) && !world.QueuedDialogues.Contains(DialogueId(ev.Id)))
                 throw new RuleViolation("scenario.state", "Unresolved event popup is missing");
         }
     }
 
-    public static ScriptedScenarioEvent Copy(ScriptedScenarioEvent e) => e with { Condition = Copy(e.Condition), Effects = e.Effects.Select(Copy).ToArray(),
-        InsufficientResourcesEffects = e.InsufficientResourcesEffects.Select(Copy).ToArray(), Repeat = e.Repeat == null ? null : e.Repeat with { },
-        Popup = e.Popup == null ? null : e.Popup with { Choices = e.Popup.Choices.Select(c => c with {
-            Condition = c.Condition == null ? null : Copy(c.Condition), Effects = c.Effects.Select(Copy).ToArray() }).ToArray() } };
-    private static ScenarioCondition Copy(ScenarioCondition c) => c with { Cells = c.Cells.ToArray(), Conditions = c.Conditions.Select(Copy).ToArray() };
+    internal static bool IsFrozenDefinition(ScriptedScenarioEvent e) => frozen.TryGetValue(e, out var definition)
+        && definition.MutableEffects.Count == 0 && Volatile.Read(ref definition.Validated) != 0;
+
+    private static bool MutablePayload(ScenarioEffect effect) => effect.UnitTemplate != null || effect.CommanderTemplate != null
+        || effect.VictoryRules != null || effect.Recruitment != null;
+
+    private static void ValidateMutablePayload(ScenarioEffect effect, string eventId)
+    {
+        if (effect.Recruitment != null && effect.Recruitment.Any(p => string.IsNullOrWhiteSpace(p.Key)
+            || p.Value == null || string.IsNullOrWhiteSpace(p.Value.Veterancy)))
+            throw new RuleViolation("scenario.effect", "Invalid effect in " + eventId);
+        ScenarioArmies.ValidateEffect(effect);
+        if (effect.VictoryRules != null) ExtensionVictory.Validate(effect.VictoryRules);
+    }
+
+    public static ScriptedScenarioEvent Copy(ScriptedScenarioEvent e)
+    {
+        frozen.TryGetValue(e, out var previous);
+        if (previous != null && previous.MutableEffects.Count == 0) return e;
+        // Own the immutable event shell even when its nested templates must stay
+        // mutable. Copy and revalidate those payloads independently on every use.
+        ScenarioCondition Condition(ScenarioCondition c) => c with {
+            Cells = Array.AsReadOnly(c.Cells.ToArray()), Conditions = Array.AsReadOnly(c.Conditions.Select(Condition).ToArray()) };
+        ScenarioEffect Effect(ScenarioEffect effect) => (MutablePayload(effect) ? Copy(effect) : effect)
+            with { Cells = Array.AsReadOnly(effect.Cells.ToArray()), ExcludedUnits = Array.AsReadOnly(effect.ExcludedUnits.ToArray()) };
+        var copy = e with { Condition = Condition(e.Condition),
+            Effects = Array.AsReadOnly(e.Effects.Select(Effect).ToArray()),
+            InsufficientResourcesEffects = Array.AsReadOnly(e.InsufficientResourcesEffects.Select(Effect).ToArray()),
+            Popup = e.Popup == null ? null : e.Popup with { Choices = Array.AsReadOnly(e.Popup.Choices.Select(c => c with {
+                Condition = c.Condition == null ? null : Condition(c.Condition), Effects = Array.AsReadOnly(c.Effects.Select(Effect).ToArray()) }).ToArray()) } };
+        var definition = new FrozenDefinition {
+            MutableEffects = Array.AsReadOnly(UncachedEffects(copy).Where(MutablePayload).ToArray())
+        };
+        if (previous != null && Volatile.Read(ref previous.Validated) != 0)
+        {
+            // Only this constructor inherits the shell proof. Record clones,
+            // external wrappers and deserialized definitions have no certificate.
+            PrepareDefinition(definition, copy);
+            definition.Validated = 1;
+        }
+        frozen.Add(copy, definition);
+        return copy;
+    }
     public static ScenarioEffect CopyEffect(ScenarioEffect e) => Copy(e);
-    private static ScenarioEffect Copy(ScenarioEffect e) => ScenarioArmies.Copy(e) with { Cells = e.Cells.ToArray(),
+    private static ScenarioEffect Copy(ScenarioEffect e) => ScenarioArmies.Copy(e) with { Cells = e.Cells.ToArray(), ExcludedUnits = e.ExcludedUnits.ToArray(),
         VictoryRules = e.VictoryRules == null ? null : ExtensionVictory.Copy(e.VictoryRules),
         Recruitment = e.Recruitment?.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal) };
 }

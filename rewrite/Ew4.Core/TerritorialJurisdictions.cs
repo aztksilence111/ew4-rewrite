@@ -1,12 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
 
 namespace Ew4.Core;
 
 public sealed record JurisdictionBorder(int First, int Second);
 public sealed record TerritorialJurisdictions
 {
+    private sealed record Structure(int Version, int[] Assignments, JurisdictionBorder[] Borders, int[] Detached, int[] Centers)
+    {
+        internal bool Matches(TerritorialJurisdictions value) => Version == value.CenterCaptureVersion
+            && Assignments.SequenceEqual(value.CellCenters) && Borders.SequenceEqual(value.Borders)
+            && Detached.SequenceEqual(value.DetachedCells);
+    }
+    private sealed class Certificate { internal Structure? Value; }
+    private static readonly ConditionalWeakTable<TerritorialJurisdictions, Certificate> certificates = new();
     public int CenterCaptureVersion { get; init; }
     public IReadOnlyList<int> CellCenters { get; init; } = Array.Empty<int>();
     public IReadOnlyList<JurisdictionBorder> Borders { get; init; } = Array.Empty<JurisdictionBorder>();
@@ -194,15 +204,40 @@ public sealed record TerritorialJurisdictions
 
     public void Validate(WorldState state)
     {
+        certificates.TryGetValue(this, out var certificate);
+        var structure = certificate == null ? null : Volatile.Read(ref certificate.Value);
+        if (structure != null && structure.Matches(this))
+        {
+            // Compare every structural value against independently owned arrays.
+            // Center buildings and terrain still depend on the candidate world.
+            if (CellCenters.Count != state.Cells.Count || structure.Centers.Any(c =>
+                !(IsCenter(state.Cells[c]) || CenterCaptureVersion < 2 && state.Cells[c].BuildingKind == "port")
+                || !state.Cells[c].Terrain.Active))
+                throw new RuleViolation("territory.jurisdictions", "Invalid fixed jurisdiction map or border graph");
+            RuleMetrics.Count("world.jurisdictionStructureHits");
+            return;
+        }
+        // The same district center occurs at every hex in its district. Validate
+        // each referenced center once per call, not once per member hex. Changed
+        // or uncertified inputs still check every entry for bounds and structure.
+        var centers = new HashSet<int>();
         if (CenterCaptureVersion is < 0 or > 2 || CellCenters.Count != state.Cells.Count || CellCenters.Any(c => c < -1 || c >= state.Cells.Count
-            || c >= 0 && (!(IsCenter(state.Cells[c]) || CenterCaptureVersion < 2 && state.Cells[c].BuildingKind == "port") || !state.Cells[c].Terrain.Active || CellCenters[c] != c))
+            || c >= 0 && centers.Add(c) && (!(IsCenter(state.Cells[c]) || CenterCaptureVersion < 2 && state.Cells[c].BuildingKind == "port") || !state.Cells[c].Terrain.Active || CellCenters[c] != c))
             || Borders.Any(b => b.First < 0 || b.Second <= b.First || b.Second >= state.Cells.Count
                 || CellCenters[b.First] != b.First || CellCenters[b.Second] != b.Second)
             || Borders.Distinct().Count() != Borders.Count || DetachedCells.Any(c => c < 0 || c >= state.Cells.Count)
             || DetachedCells.Distinct().Count() != DetachedCells.Count)
             throw new RuleViolation("territory.jurisdictions", "Invalid fixed jurisdiction map or border graph");
+        if (certificate != null) Volatile.Write(ref certificate.Value, new Structure(CenterCaptureVersion,
+            CellCenters.ToArray(), Borders.ToArray(), DetachedCells.ToArray(), centers.ToArray()));
     }
-    public TerritorialJurisdictions Copy() => this with { CellCenters = CellCenters.ToArray(), Borders = Borders.ToArray(), DetachedCells = DetachedCells.ToArray() };
+    public TerritorialJurisdictions Copy()
+    {
+        var copy = this with { CellCenters = CellCenters.ToArray(), Borders = Borders.ToArray(), DetachedCells = DetachedCells.ToArray() };
+        certificates.TryGetValue(this, out var source);
+        certificates.Add(copy, new() { Value = source == null ? null : Volatile.Read(ref source.Value) });
+        return copy;
+    }
 }
 
 public static class JurisdictionClaims
@@ -250,6 +285,12 @@ public static class JurisdictionClaims
         {
             var site = state.Cells[cell];
             if ((!transferAllies && AlliedTerritory(state, cell, owner)) || !site.Terrain.CanTraverse()) return false;
+            // A district follows the faction actually occupying its center.
+            // Allied paint, facilities and allied garrisons must not leave holes
+            // in that transfer. This changes land ownership, never army owners.
+            if (transferAllies && AlliedTerritory(state, cell, owner) && !site.Terrain.Sea
+                && (!occupants.TryGetValue(cell, out var alliedGarrison)
+                    || alliedGarrison.All(u => WorldDiplomacy.Allied(state, owner, u.Owner)))) return true;
             // Passive claims cannot take a garrison's ground; a destroyed fort has been released.
             if (!occupiedSite && !Released.Contains(cell) && occupants.TryGetValue(cell, out var garrison) && garrison.Any(u => u.Owner != owner)) return false;
             // Facilities only change hands through an actual occupation, never a neighboring ring.

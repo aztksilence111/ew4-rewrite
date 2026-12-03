@@ -24,6 +24,8 @@ public sealed record ItemTradingRules
 }
 
 // Inventory counts include equipped copies; assignment must never make unique ownership disappear.
+public sealed record CommanderAbilityBase(int Movement, IReadOnlyDictionary<string, int> Stars);
+
 public sealed record PlayerAccount
 {
     public string Id { get; init; } = "";
@@ -34,6 +36,7 @@ public sealed record PlayerAccount
     public IReadOnlyDictionary<int, IReadOnlyList<string>> CommanderOffers { get; init; } = new Dictionary<int, IReadOnlyList<string>>();
     public IReadOnlyDictionary<string, long> Inventory { get; init; } = new Dictionary<string, long>();
     public IReadOnlyList<OwnedCommander> Roster { get; init; } = Array.Empty<OwnedCommander>();
+    public IReadOnlyDictionary<string, CommanderAbilityBase>? CommanderBases { get; init; }
     public IReadOnlyList<string> ClaimedRewards { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> CompletedObjectives { get; init; } = Array.Empty<string>();
     public IReadOnlyDictionary<string, ObjectiveBattleProgress> ObjectiveBattles { get; init; } = new Dictionary<string, ObjectiveBattleProgress>();
@@ -42,11 +45,16 @@ public sealed record PlayerAccount
     public int? TechnologyStars { get; init; }
     public IReadOnlyDictionary<int, IReadOnlyDictionary<int, int>> CampaignTechnology { get; init; } = new Dictionary<int, IReadOnlyDictionary<int, int>>();
     public IReadOnlyDictionary<string, BattleResult> BattleResults { get; init; } = new Dictionary<string, BattleResult>();
+    public IReadOnlyList<ConquestVictory> ConquestVictories { get; init; } = Array.Empty<ConquestVictory>();
+    public IReadOnlyDictionary<string, CommanderRecord> CommanderRecords { get; init; } = new Dictionary<string, CommanderRecord>();
     public IReadOnlyDictionary<string, long> CollectedMedalReceipts { get; init; } = new Dictionary<string, long>();
     public ItemMarket? HeadquartersStock { get; init; }
     public IReadOnlyDictionary<string, RefreshBalance> RefreshBalances { get; init; } = new Dictionary<string, RefreshBalance>();
     public void Validate()
     {
+        if (CommanderBases != null && CommanderBases.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Value == null
+            || p.Value.Movement < 0 || p.Value.Stars == null || p.Value.Stars.Any(s => string.IsNullOrWhiteSpace(s.Key) || s.Value < 0)))
+            throw new RuleViolation("account.commander_bases", "Invalid saved commander ability bases");
         if (TechnologyStars is < 0 or > 999 || CampaignTechnology == null
             || CampaignTechnology.Any(z => z.Key < 0 || z.Value == null || z.Value.Any(t => t.Key < 0 || t.Key >= 26 || t.Value < -1)))
             throw new RuleViolation("account.technology", "Invalid campaign technology account");
@@ -76,6 +84,13 @@ public sealed record PlayerAccount
             || BattleResults.Any(p => p.Key != p.Value.Id || string.IsNullOrWhiteSpace(p.Key)
                 || p.Value.Round < 1 || p.Value.Stars < 0 || p.Value.Stars > 5 || p.Value.AwardMedals < 0 || p.Value.CollectedMedals < 0))
             throw new RuleViolation("account.results", "Invalid battle result history");
+        if (ConquestVictories == null || ConquestVictories.Any(victory => victory == null
+            || string.IsNullOrWhiteSpace(victory.Scenario) || string.IsNullOrWhiteSpace(victory.Country))
+            || ConquestVictories.Distinct().Count() != ConquestVictories.Count)
+            throw new RuleViolation("account.conquest_victories", "Invalid conquest victory history");
+        if (CommanderRecords == null || CommanderRecords.Any(entry => string.IsNullOrWhiteSpace(entry.Key) || entry.Value == null
+            || entry.Value.DefeatedTroops < 0 || entry.Value.MaximumDamage < 0 || entry.Value.StagesCleared < 0 || entry.Value.ConquestsCleared < 0))
+            throw new RuleViolation("account.commander_records", "Invalid commander records");
         if (HeadquartersStock != null && (string.IsNullOrWhiteSpace(HeadquartersStock.Id)
             || HeadquartersStock.Offers.Any(o => string.IsNullOrWhiteSpace(o.Id) || string.IsNullOrWhiteSpace(o.ItemId) || o.Remaining < 0)
             || HeadquartersStock.Offers.Select(o => o.Id).Distinct(StringComparer.Ordinal).Count() != HeadquartersStock.Offers.Count))
@@ -88,9 +103,12 @@ public sealed record PlayerAccount
             throw new RuleViolation("account.equipment", "Equipped items must be owned by this account");
     }
     public PlayerAccount Copy() => this with { Inventory = Inventory.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal), Roster = Roster.Select(c => c.Copy()).ToArray(),
+        CommanderBases = CommanderBases?.ToDictionary(p => p.Key, p => p.Value with { Stars = p.Value.Stars.ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal) }, StringComparer.Ordinal),
         CompletedObjectives = CompletedObjectives.ToArray(), ObjectiveBattles = ObjectiveBattles.ToDictionary(p => p.Key, p => p.Value with { CapturedCities = p.Value.CapturedCities.ToArray() }),
         CommanderOffers = CommanderOffers.ToDictionary(p => p.Key, p => (IReadOnlyList<string>)p.Value.ToArray()), ClaimedRewards = ClaimedRewards.ToArray(), UnlockedCampaigns = UnlockedCampaigns.ToArray(),
         CampaignStars = CampaignStars.ToDictionary(p => p.Key, p => p.Value), BattleResults = BattleResults.ToDictionary(p => p.Key, p => p.Value),
+        ConquestVictories = ConquestVictories.ToArray(),
+        CommanderRecords = new Dictionary<string, CommanderRecord>(CommanderRecords, StringComparer.Ordinal),
         CampaignTechnology = CampaignTechnology.ToDictionary(z => z.Key, z => (IReadOnlyDictionary<int, int>)z.Value.ToDictionary(t => t.Key, t => t.Value)),
         CollectedMedalReceipts = CollectedMedalReceipts.ToDictionary(p => p.Key, p => p.Value),
         RefreshBalances = RefreshBalances.ToDictionary(p => p.Key, p => p.Value),

@@ -6,14 +6,18 @@ namespace Ew4.Core;
 
 public sealed record SkillSlot(string Id, string InstanceId = "", int Level = 1, int Order = 0, float? X = null, float? Y = null)
 {
+    public IReadOnlyList<NativeSkillEffect>? NativeEffects { get; init; }
     public static void Validate(IEnumerable<SkillSlot> slots)
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var slot in slots)
+        {
             if (slot == null || string.IsNullOrWhiteSpace(slot.Id) || string.IsNullOrWhiteSpace(slot.InstanceId) || slot.InstanceId.Length > 64
                 || slot.InstanceId.Contains('/') || slot.Level < 1 || !ids.Add(slot.InstanceId) || slot.X.HasValue != slot.Y.HasValue
                 || float.IsNaN(slot.X ?? 0) || float.IsInfinity(slot.X ?? 0) || float.IsNaN(slot.Y ?? 0) || float.IsInfinity(slot.Y ?? 0))
                 throw new RuleViolation("extension.slot", "Invalid or duplicate skill instance");
+            if (slot.NativeEffects != null) NativeSkillComposition.Validate(slot.NativeEffects);
+        }
     }
 }
 public sealed record ExtensionEffect
@@ -49,17 +53,33 @@ public sealed record ExtensionSkill
     public RecoveryNetworkRule? RecoveryNetwork { get; init; }
     public CommandOrder? Order { get; init; }
     public string[] NativeSkills { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<NativeSkillEffect> NativeEffects { get; init; } = Array.Empty<NativeSkillEffect>();
     public IReadOnlyList<ExtensionEffect> Effects { get; init; } = Array.Empty<ExtensionEffect>();
 }
 public sealed record RuleUnitLocation(int Cell, string Terrain, string? Building, int BuildingLevel, string? Installation);
 public sealed record RuleScriptContext(string Event, Combatant? Source, Combatant? Target, int Level,
     int Round, double Value, IReadOnlyDictionary<string, long> State, WorldState? World = null, string? PlayerCamp = null,
     string? SourceId = null, string? TargetId = null, int? TargetCell = null, int Stacks = 1, int RemainingTurns = 0,
-    string? SkillId = null, string? InstanceId = null, string? ItemId = null, int? Distance = null);
+    string? SkillId = null, string? InstanceId = null, string? ItemId = null, int? Distance = null,
+    string? SourceType = null, string? TargetType = null);
 public sealed record RuleScriptResult(double Value, IReadOnlyDictionary<string, long>? State = null);
 public interface IRuleScriptRuntime
 {
     RuleScriptResult Run(string file, string function, RuleScriptContext context, Ew4Random random);
+
+    // Engine-owned adapters may consume immutable cell snapshots. An arbitrary
+    // callback keeps the original array-copy contract; Mod configuration cannot opt in.
+    internal bool SupportsImmutableWorldCells => false;
+
+    // Only engine adapters that expose detached script tables can retain read
+    // indexes during a synchronous query. This grants no validation proof.
+    internal bool SupportsPlanningQueries => false;
+
+    internal IDisposable? BeginScenarioConditionBatch() => null;
+
+    internal bool TestScenarioCondition(string file, string function, long value, WorldState world, string playerCamp) =>
+        Run(file, function, new("scenario.condition", null, null, 1, world.Round, value, world.ExtensionState, world, playerCamp),
+            new Ew4Random(world.RandomState)).Value != 0;
 }
 
 public sealed partial class RuleEventBus
@@ -69,10 +89,12 @@ public sealed partial class RuleEventBus
     public IReadOnlyDictionary<string, ExtensionStatus> Statuses { get; }
     public bool TacticalEnabled { get; }
     public bool OrdersEnabled { get; }
+    public bool NativeCompositionEnabled { get; }
     public RuleEventBus(IReadOnlyDictionary<string, ExtensionSkill> skills, IRuleScriptRuntime? scripts = null,
         IReadOnlyDictionary<string, ExtensionStatus>? statuses = null)
     { Skills = skills; Scripts = scripts; Statuses = statuses ?? new Dictionary<string, ExtensionStatus>();
         TacticalEnabled = skills.Values.Any(s => s.Maneuver != null || s.TerritoryAura != null || s.RecoveryNetwork != null);
+        NativeCompositionEnabled = skills.Values.Any(s => s.NativeEffects.Count > 0);
         OrdersEnabled = skills.Values.Any(s => s.Order != null); }
 
     public static IReadOnlyList<SkillSlot> Slots(Combatant unit) => unit.Profile.SkillSlots.Concat(unit.SkillSlots.Count > 0
@@ -82,6 +104,11 @@ public sealed partial class RuleEventBus
         .Concat(unit.Profile.Traits.Select(id => new SkillSlot(id, "trait." + id)))
         .Where(s => Skills.ContainsKey(s.Id)).Select(s => (Skills[s.Id], s)).Concat(StatusBindings(unit));
 
+    // Unrelated scripts must not invalidate a pure movement query. A bound Lua
+    // movement modifier stays on the full path, including every invocation.
+    internal bool HasScriptedMovementBudget(Combatant unit) => Bound(unit)
+        .Any(p => p.Skill.Kind == "passive" && p.Skill.Effects.Any(e => e.Event == "movement.modify" && e.Script != null));
+
     private static string? ItemId(SkillSlot slot)
     {
         if (!slot.InstanceId.StartsWith("item.", StringComparison.Ordinal)) return null;
@@ -89,18 +116,33 @@ public sealed partial class RuleEventBus
         return end > 5 ? "ew4.item." + slot.InstanceId.Substring(5, end - 5) : null;
     }
 
+    internal static bool TypeDamageEffect(ExtensionEffect effect) => effect.Event == "combat.modify_damage"
+        ? effect.When?.TargetCategories.Count > 0 : effect.Event == "combat.modify_incoming_damage" && effect.When?.SourceCategories.Count > 0;
+
+    internal bool HasTypeDamage(string ev, Combatant source, Combatant target, string type, int? distance) =>
+        Bound(source).Where(p => p.Skill.Kind == "passive").SelectMany(p => p.Skill.Effects)
+            .Any(e => e.Event == ev && TypeDamageEffect(e) && (e.TargetTag == null || target.Profile.Traits.Contains(e.TargetTag))
+                && e.When!.Matches(source, target, distance, sourceType: ev == "combat.modify_incoming_damage" ? type : null,
+                    targetType: ev == "combat.modify_damage" ? type : null));
+
     public double Modify(string ev, string operation, double value, Combatant source, Combatant target, Ew4Random random, int? distance = null)
+        => ModifyFiltered(ev, operation, value, source, target, random, distance);
+
+    internal double ModifyFiltered(string ev, string operation, double value, Combatant source, Combatant target, Ew4Random random,
+        int? distance, bool? typedOnly = null, string? sourceType = null, string? targetType = null)
     {
         foreach (var (skill, slot) in Bound(source).Where(p => p.Skill.Kind == "passive"))
             foreach (var effect in skill.Effects.Where(e => e.Event == ev && e.Operation == operation
                 && (e.TargetTag == null || target.Profile.Traits.Contains(e.TargetTag))
-                && (e.When == null || e.When.Matches(source, target, distance))))
+                && (!typedOnly.HasValue || TypeDamageEffect(e) == typedOnly.Value)
+                && (e.When == null || e.When.Matches(source, target, distance, sourceType: sourceType, targetType: targetType))))
             {
                 var status = source.Statuses.SingleOrDefault(s => "status." + s.Id == slot.InstanceId);
                 double amount = effect.Script == null ? StackedValue(effect, status) : Scripts!.Run(effect.Script, effect.Function!,
                     new(ev, source, target, slot.Level, 0, value, new Dictionary<string, long>(),
                         Stacks: status?.Stacks ?? 1, RemainingTurns: status?.RemainingTurns ?? 0,
-                        SkillId: skill.Id, InstanceId: slot.InstanceId, ItemId: ItemId(slot), Distance: distance), random).Value;
+                        SkillId: skill.Id, InstanceId: slot.InstanceId, ItemId: ItemId(slot), Distance: distance,
+                        SourceType: sourceType, TargetType: targetType), random).Value;
                 value = operation.EndsWith("multiplier", StringComparison.Ordinal) ? value * amount
                     : operation == "counterattack" ? Math.Min(value, amount) : value + amount;
                 if (double.IsNaN(value) || double.IsInfinity(value) || value < 0 || value > int.MaxValue)
@@ -172,7 +214,7 @@ public sealed partial class RuleEventBus
                     int amount = checked((int)result.Value);
                     world = world with { ExtensionState = counters, RandomState = random.State };
                     world = ApplyEffect(world, currentSource, affected, targetCell ?? target.Cell, effect, amount, slot.Level,
-                        status?.SourceOwner ?? source.Owner, movement);
+                        status, movement);
                     random.Commit(world.RandomState);
                 }
             }

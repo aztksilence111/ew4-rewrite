@@ -1,0 +1,53 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Ew4.Core;
+
+// Own the event sequence and immutable ID index, not a proof of the whole world.
+// Complex mutable payloads are copied on every snapshot and revalidated on every
+// use. Only the existing independently frozen definitions can skip static checks.
+internal sealed class ScenarioEventCatalog : IReadOnlyList<ScriptedScenarioEvent>
+{
+    private readonly ScriptedScenarioEvent[] events;
+    private readonly HashSet<string> eventIds;
+    internal bool ContainsEvent(string id) => eventIds.Contains(id);
+    internal IReadOnlyDictionary<string, ScriptedScenarioEvent> ById { get; }
+    internal IReadOnlyList<ScriptedScenarioEvent> MutableDefinitions { get; }
+    internal ScenarioLocationReferences Locations { get; }
+    internal IReadOnlyList<ScriptedScenarioEvent> ReferenceDefinitions { get; }
+    internal IReadOnlyList<ScenarioEffect> Effects { get; }
+    internal IReadOnlyList<ScenarioEffect> ArmyEffects { get; }
+
+    private ScenarioEventCatalog(ScriptedScenarioEvent[] events, ScenarioEventCatalog? identity = null)
+    {
+        if (identity == null) ScenarioRules.ValidateDefinitions(events);
+        this.events = events;
+        eventIds = identity?.eventIds ?? events.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+        ById = events.ToDictionary(e => e.Id, StringComparer.Ordinal);
+        MutableDefinitions = Array.AsReadOnly(events.Where(e => !ScenarioRules.IsFrozenDefinition(e)).ToArray());
+        Locations = identity?.Locations ?? new(events);
+        ReferenceDefinitions = Array.AsReadOnly(events.Where(ScenarioRules.NeedsWorldReferences).ToArray());
+        Effects = Array.AsReadOnly(events.SelectMany(ScenarioRules.Effects).ToArray());
+        ArmyEffects = Array.AsReadOnly(Effects.Where(e => e.Type is "unit_spawn" or "unit_remove" or "commander_assign" or "commander_detach").ToArray());
+    }
+
+    internal static IReadOnlyList<ScriptedScenarioEvent> Copy(IReadOnlyList<ScriptedScenarioEvent> source)
+    {
+        if (source is ScenarioEventCatalog catalog)
+        {
+            if (catalog.MutableDefinitions.Count == 0)
+            { RuleMetrics.Count("scenario.catalogReused"); return catalog; }
+            RuleMetrics.Count("scenario.catalogMutableCopies", catalog.MutableDefinitions.Count);
+            return new ScenarioEventCatalog(catalog.events.Select(ScenarioRules.Copy).ToArray(), catalog);
+        }
+        RuleMetrics.Count("scenario.catalogCreated");
+        return new ScenarioEventCatalog(source.Select(ScenarioRules.Copy).ToArray());
+    }
+
+    public int Count => events.Length;
+    public ScriptedScenarioEvent this[int index] => events[index];
+    public IEnumerator<ScriptedScenarioEvent> GetEnumerator() => ((IEnumerable<ScriptedScenarioEvent>)events).GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}

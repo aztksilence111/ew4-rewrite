@@ -2,5 +2,43 @@
   "schema": 1,
   "apiVersion": 3,
   "geography": "rewrite/geography.json",
-  "mapColors": "rewrite/map-colors.json"
+  "mapColors": "rewrite/map-colors.json",
+  "emptyTemplates": true,
+  "skills": [
+    "rewrite/definitions/skills.json"
+  ],
+  "traits": [
+    "rewrite/definitions/traits.json"
+  ],
+  "statuses": [
+    "rewrite/definitions/statuses.json"
+  ],
+  "unitBindings": "rewrite/definitions/unit-bindings.json",
+  "commanderBindings": "rewrite/definitions/commander-bindings.json",
+  "itemBindings": "rewrite/definitions/item-bindings.json",
+  "legacySkillParameters": "rewrite/definitions/legacy-skill-parameters.json",
+  "victoryRules": "rewrite/definitions/victory-rules.json",
+  "presentation": "rewrite/presentation/skill-layout.json",
+  "scenarioEvents": "rewrite/events.json",
+  "victoryPresentation": "rewrite/victory-screen.json",
+  "commanderDialogues": "rewrite/commander-dialogues.json",
+  "deploymentLimits": "rewrite/deployment-limits.json",
+  "metagame": "rewrite/metagame.json",
+  "stageIntroPresentation": "rewrite/stage-intro.json",
+  "formationCounts": "rewrite/formation-counts.json",
+  "campaignVisibility": "rewrite/campaign-visibility.json",
+  "pauseObjectivesPresentation": "rewrite/pause-objectives.json",
+  "aiControl": "rewrite/ai-control.json",
+  "storyPresentation": "rewrite/story/catalog.json",
+  "headquartersPresentation": "rewrite/headquarters.json",
+  "unitLayers": "rewrite/unit-layers.json",
+  "construction": "rewrite/construction.json",
+  "economy": "rewrite/economy.json",
+  "commanderAbilities": "rewrite/commander-abilities.json",
+  "unitRecruitment": "rewrite/unit-recruitment.json",
+  "aiOrders": "rewrite/ai-orders.json",
+  "unitTypes": "rewrite/unit-types.json",
+  "scripts": [],
+  "equipmentSettings": "rewrite/EquipmentSettings.json",
+  "skillSettings": "rewrite/SkillSettings.json"
 }

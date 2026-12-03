@@ -55,18 +55,18 @@
 #hq-screen.recruiting #hq-filters,#hq-screen.recruiting #hq-refresh{left:50%;transform:translateX(-50%)}
 #hq-roster{bottom:31px;height:auto}
 #play{--corner-inset:var(--screen-corner-inset,2px)}
-#menu-button{right:calc(var(--screen-safe-right) + var(--corner-inset));top:calc(var(--screen-safe-top) + var(--corner-inset))}
-#end-turn,#next-unit{right:calc(var(--screen-safe-right) + var(--corner-inset))}
-#end-turn{bottom:calc(var(--screen-safe-bottom) + var(--corner-inset))}
-#next-unit{bottom:calc(var(--screen-safe-bottom) + var(--corner-inset) + 24px * var(--battle-scale))}
-#undo-move,#skip-ai{left:calc(var(--screen-safe-left) + var(--corner-inset));bottom:calc(var(--screen-safe-bottom) + var(--corner-inset))}
+#menu-button{right:var(--corner-inset);top:var(--corner-inset)}
+#end-turn,#next-unit{right:var(--corner-inset)}
+#end-turn{bottom:var(--corner-inset)}
+#next-unit{bottom:calc(var(--corner-inset) + 24px * var(--battle-scale))}
+#undo-move,#skip-ai{left:var(--corner-inset);bottom:var(--corner-inset)}
 #undo-move,#skip-ai{transform:scale(calc(var(--battle-scale) * 20 / 27))}
-#actions{left:calc(var(--screen-width) / 2);bottom:calc(var(--screen-safe-bottom) + var(--corner-inset));max-width:var(--screen-action-width);overscroll-behavior-x:contain;touch-action:pan-x}
+#actions{left:calc(var(--screen-width) / 2);bottom:var(--corner-inset);max-width:var(--screen-action-width);overscroll-behavior-x:contain;touch-action:pan-x}
 .battle-resources,#terrain-info{left:0;transform:scale(var(--battle-hud-scale))}
 .battle-resources{top:0}
 #terrain-info{top:calc(31px * var(--battle-hud-scale))}
 /* Native 568 canvas: x=506 leaves 62 visible points of a 137-point board at the edge. */
-#ai-action{right:var(--screen-safe-right);bottom:var(--screen-safe-bottom);width:62px;height:22.5px;background-position:left top;background-size:137px 22.5px;overflow:hidden;transform:scale(var(--ai-country-scale,var(--ui-scale)));transform-origin:right bottom}
+#ai-action{right:0;bottom:0;width:62px;height:22.5px;background-position:left top;background-size:137px 22.5px;overflow:hidden;transform:scale(var(--ai-country-scale,var(--ui-scale)));transform-origin:right bottom}
 #ai-action>span{top:7px}
 #tutorial-talk{left:calc(var(--screen-width) / 2);transform:translateX(-50%) scale(var(--talk-scale))}
 #dialogue-ok{transform:scale(var(--talk-scale))}

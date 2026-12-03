@@ -1,6 +1,12 @@
 # 配置索引：从目标定位到文件
 
-将领头像/小头像皮肤：API 3固定文件`rewrite/commander-skins.json`，支持目标解锁、自动优先级和玩家手动覆盖；见[将领皮肤](porting/COMMANDER_SKINS.md)。
+直接编辑原值：`rewrite/EquipmentSettings.json`按款列出中文名称、价格、数值属性、旧ID归属和JSON/Lua技能引用；`rewrite/SkillSettings.json`按技能列出Id、Name及Multiplier/Bonus/Percent等实际参数。入口为equipmentSettings/skillSettings，API3；见[字段与流程](porting/NUMERIC_SETTINGS.md)。
+
+包含本次更新的游戏与作者工程已[内置全部空接口和本地说明](porting/BUILTIN_INTERFACES.md)，直接打开 `rewrite/README.md` 查找，不必逐个复制示例或手动注册。
+
+多主／副兵种属性：API3 `unitTypes`，独立配置将领星级与克制的主类／最高／加权／相加函数，技能装备默认叠加；见[多兵种接口](porting/UNIT_TYPES.md)。
+
+API 3 的 `rewrite/commander-skins.json` 支持头像、小头像、目标解锁、自动优先级和手动选择。每套皮肤也可按项或整组覆盖详情面板的能力星级和技能。见[将领皮肤](porting/COMMANDER_SKINS.md)。
 
 自定义战役大章侧栏：`client/manifest.json` 的 `campaignSelection.chapters[]` 可配置 `sidebarImage`（`client/` 下相对PNG路径）、`sidebarWidth`／`sidebarHeight`（显示点数，默认164／45）。沿用对应章的 `key`／`catalogId` 关联；不配置时保留原版底图。图片应按显示点数的两倍导出，选中状态只改变横向位置，不应改宽高或拉伸纹理。项目实例见[章节侧栏样式](../../../颓垣饿鸠/source/campaigns/selection/SIDEBAR_STYLE.md)。
 
@@ -22,6 +28,7 @@ API 3 的 `geography` 引用 `rewrite/geography.json`，配置禁行山地/海�
 战役初始显示与隐藏可用 API 2 的 `campaignVisibility` 逐关设置，见[示例](../examples/campaign-visibility/README.md)。背景音乐使用 `client/music.json`，音效映射使用 `client/audio.json`，见[音乐配置](../data/client/music/README.md)、[音效配置](../data/client/sounds/README.md)及[最小示例](../examples/custom-audio/README.md)。
 
 局外初始货币、商品位/库存、刷新次数及恢复条件使用 API 2 的 `metagame`；战役说明UI/目标展示使用 `stageIntroPresentation`，真实目标沿用胜负规则。见[配置指南](porting/METAGAME_AND_BRIEFING.md)及[示例](../examples/feedback-config/README.md)。
+同款装备开关与每将领数量上限使用 `metagame.equipment.allowDuplicates`（默认true）及 `maximumCopiesPerCommander`（正整数或null，默认null）；总部、战局及旧ID同款统一校验，默认两个装备槽保持。见[同款装备限制](porting/METAGAME_AND_BRIEFING.md#同款装备限制)。
 
 结果 `player_control` 切换所扮演势力，`victory_rules.victoryRules` 替换本局胜负条件，`victory_default` 恢复原规则，`ending.key/outcome` 指定结局，见[字段与示例](porting/SCENARIO_CONTROL.md)。
 
@@ -41,6 +48,7 @@ API 3 的 `geography` 引用 `rewrite/geography.json`，配置禁行山地/海�
 | 自定义技能/特性/Lua | rewrite/extension.json及其skills/traits/scripts引用 | ExtensionLoader.Load；RuleEventBus.Modify/Dispatch；[完整接口](porting/RULE_EXTENSIONS.md) |
 | 物品/装备外置效果 | extension.json的itemBindings，apiVersion:2；target/skills/useSkill/replaceLegacyEffect/value | ExtensionLoader.ConfigureItem；Ew4Commander.Attach；ConsumableItems.Use；[字段与模板](porting/ITEM_EFFECTS.md) |
 | 原版技能倍率/概率/折扣/成长 | extension.json的legacySkillParameters，apiVersion:2；JSON的schema:1/skills | LegacySkillParameters；[29技能参数模板](../examples/legacy-skill-parameters/README.md) |
+| 拼接原版效果组成新技能 | API 3 skills 定义的 nativeEffects；每项 type / parameters | [接口](porting/NATIVE_SKILL_COMPOSITION.md)；[示例](../examples/native-skill-composition/README.md) |
 | 上将派遣名额 | extension.json的deploymentLimits，apiVersion:2；JSON的schema:1/limits，支持剧本ID及`*` | ClientContent.Start；RosterDeployment；[字段、模板及存档规则](../examples/deployment-limits/README.md) |
 | 召唤/传送/范围/状态/移动力 | apiVersion:2；skills效果及statuses状态定义 | RuleEventBus.ApplyEffect/MovementBudget/ExpireStatuses；[制作步骤](porting/README.md)、[六技能示例](../examples/common-skills/README.md) |
 | 动态技能数量/顺序/坐标 | extension.json的unitBindings/commanderBindings/presentation | ExtensionLoader.PatchCatalog；Ew4SkillUI.layout；不限制将领四槽 |

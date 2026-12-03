@@ -58,7 +58,72 @@ internal static class SearchWorkspaceChecks
         try { Movement.DistancesTo(nestedMap, invalid, [0], walker); throw new InvalidOperationException("Invalid entry accepted"); }
         catch (RuleViolation error) { Check(error.Code == "movement.configuration"); }
         Check(Movement.DistancesTo(nestedMap, nestedCells, [0], walker).Count == nestedMap.Count);
+        for (int sample = 0; sample < 256; sample++)
+        {
+            var map = new HexMap(1 + random.Next(24), 1 + random.Next(20));
+            var cells = Enumerable.Range(0, map.Count).Select(i => new MovementCell {
+                Active = random.Next(8) != 0, Sea = random.Next(3) == 0, TerrainCost = 1 + random.Next(12),
+                MinimumEntryCost = random.Next(5), LandCostCap = sample % 4 == 0 ? 2 : null,
+                RiverEdges = (byte)random.Next(64), BridgeEdges = (byte)random.Next(64),
+                BlockedSeaEdges = (byte)random.Next(64), OccupantCamp = i % 7 == 0 ? "other" : null }).ToArray();
+            var actor = walker with { Category = new[] { "infantry", "cavalry", "naval" }[sample % 3],
+                Transport = sample % 2 == 0, Geography = sample % 5 == 0, FullBudget = 30, Remaining = sample % 31 };
+            var rules = new MovementRules { AllowOverdrawnEntry = sample % 4 == 0,
+                AllowFirstStepOverdraw = sample % 3 != 0, BlockEnemyOccupied = sample % 5 != 0 };
+            int origin = random.Next(map.Count);
+            var expected = ReferenceReachable(map, cells, origin, actor, rules);
+            var actual = Movement.Reachable(map, cells, origin, actor, rules);
+            Check(actual.Keys.SequenceEqual(expected.Keys));
+            foreach (var pair in expected)
+                Check(actual[pair.Key].Remaining == pair.Value.Remaining && actual[pair.Key].Path.SequenceEqual(pair.Value.Path));
+            var captured = actual.Select(p => (p.Key, p.Value.Remaining, Path: p.Value.Path.ToArray())).ToArray();
+            Movement.Reachable(nestedMap, nestedCells, 0, walker);
+            Check(captured.All(p => actual[p.Key].Remaining == p.Remaining && actual[p.Key].Path.SequenceEqual(p.Path)));
+        }
+        // Grow the pooled heap, then reenter and fail searches while an earlier
+        // result remains alive. Neither a lease nor parent links may escape.
+        var largeMap = new HexMap(128, 128);
+        var largeCells = Enumerable.Repeat(new MovementCell(), largeMap.Count).ToArray();
+        var largeActor = walker with { FullBudget = 600, Remaining = 600 };
+        var large = Movement.Reachable(largeMap, largeCells, 8256, largeActor);
+        var referenceLarge = ReferenceReachable(largeMap, largeCells, 8256, largeActor, new());
+        Check(large.Keys.SequenceEqual(referenceLarge.Keys));
+        Check(referenceLarge.All(p => large[p.Key].Remaining == p.Value.Remaining && large[p.Key].Path.SequenceEqual(p.Value.Path)));
+        var reentrant = new NestedCells(nestedCells, () => Check(Movement.Reachable(largeMap, largeCells, 0, largeActor).Count == largeMap.Count));
+        Check(Movement.Reachable(nestedMap, reentrant, 0, walker).Keys.SequenceEqual(ReferenceReachable(nestedMap, nestedCells, 0, walker, new()).Keys));
+        try { Movement.Reachable(nestedMap, invalid, 0, walker); throw new InvalidOperationException("Invalid entry accepted"); }
+        catch (RuleViolation error) { Check(error.Code == "movement.configuration"); }
+        Check(large[largeMap.Count - 1].Path.SequenceEqual(referenceLarge[largeMap.Count - 1].Path));
         return checks;
+    }
+
+    private static IReadOnlyDictionary<int, ReachableCell> ReferenceReachable(HexMap map, IReadOnlyList<MovementCell> cells,
+        int origin, MovementActor actor, MovementRules rules)
+    {
+        if (!cells[origin].CanTraverse()) return new Dictionary<int, ReachableCell>();
+        actor = Movement.AtOrigin(actor, cells[origin]);
+        var remaining = new Dictionary<int, int> { [origin] = actor.Remaining };
+        var parents = new Dictionary<int, int>();
+        var queue = new SortedSet<(int Negative, int Cell)> { (-actor.Remaining, origin) };
+        while (queue.Count > 0)
+        {
+            var current = queue.Min; queue.Remove(current); int budget = -current.Negative;
+            if (remaining[current.Cell] != budget || budget <= 0) continue;
+            for (int d = 0; d < 6; d++)
+            {
+                int next = map.Neighbor(current.Cell, d); if (next < 0) continue;
+                int? cost = Movement.EntryCost(cells[current.Cell], cells[next], (d + 3) % 6, actor, rules);
+                if (!Movement.CanEnter(cost, budget, current.Cell == origin, rules)) continue;
+                int rest = checked(budget - cost!.Value);
+                if (remaining.TryGetValue(next, out int old) && old >= rest) continue;
+                remaining[next] = rest; parents[next] = current.Cell; queue.Add((-rest, next));
+            }
+        }
+        return remaining.ToDictionary(p => p.Key, p => {
+            int key = p.Key; var path = new List<int> { key };
+            while (key != origin) { key = parents[key]; path.Add(key); }
+            path.Reverse(); return new ReachableCell(p.Key, p.Value, path);
+        });
     }
 
     private sealed class NestedCells(MovementCell[] cells, Action search) : IReadOnlyList<MovementCell>

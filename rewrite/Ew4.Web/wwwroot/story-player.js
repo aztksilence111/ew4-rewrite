@@ -7,6 +7,7 @@
       if(![1,2,4,8].includes(this.preferences.speed))this.preferences.speed=1;
       this.host=document.createElement('section');this.host.id='story-player';this.host.hidden=true;this.host.setAttribute('role','dialog');
       this.host.setAttribute('aria-modal','true');this.host.setAttribute('aria-label','剧情');
+      this.stage=document.createElement('div');this.stage.className='story-stage';
       this.background=document.createElement('img');this.background.className='story-background';this.background.alt='';
       this.cast=document.createElement('div');this.cast.className='story-cast';
       const left=document.createElement('nav'),right=document.createElement('nav');
@@ -21,11 +22,13 @@
       this.speaker=document.createElement('div');this.speaker.className='story-speaker';
       this.text=document.createElement('p');this.text.className='story-text';this.text.setAttribute('aria-live','polite');
       this.next=document.createElement('span');this.next.className='story-continue';this.next.setAttribute('aria-hidden','true');
-      this.dialogue.append(this.speaker,this.text,this.next);
+      this.copy=document.createElement('div');this.copy.className='story-copy';
+      const line=document.createElement('div');line.className='story-line';line.append(this.speaker,this.text);this.copy.append(line);
+      this.dialogue.append(this.copy,this.next);
       this.choices=document.createElement('div');this.choices.className='story-choices';this.choices.setAttribute('role','group');this.choices.setAttribute('aria-label','对话选项');
       this.choiceList=document.createElement('div');this.choiceList.className='story-choice-list';this.choices.append(this.choiceList);
       this.loading=document.createElement('div');this.loading.className='story-loading';this.loading.textContent='载入中…';this.loading.hidden=true;
-      this.host.append(this.background,this.cast,left,right,this.dialogue,this.choices,this.loading);document.body.append(this.host);
+      this.stage.append(this.background,this.cast,left,right,this.dialogue,this.choices,this.loading);this.host.append(this.stage);document.body.append(this.host);
       this.host.addEventListener('click',e=>{if(!e.target.closest('button,select,input,.story-overlay'))this.advance();});
       this.host.addEventListener('pointerdown',e=>e.stopPropagation());
       this.host.addEventListener('wheel',e=>e.stopPropagation());
@@ -118,16 +121,24 @@
       await Promise.all(waits);if(version!==this.version)return;this.waiting=false;
       this.schedule();
     }
-    actorSize(element,actor){const width=Math.min(innerHeight*.92*actor.scale*actor.width/actor.height,innerWidth*.96/Math.min(this.story.actors.length,3));
+    actorSize(element,actor){const width=Math.min(this.stage.clientHeight*.92*actor.scale*actor.width/actor.height,this.stage.clientWidth*.96/Math.min(this.story.actors.length,3));
       element.style.width=width+'px';element.style.height=(width*actor.height/actor.width)+'px';}
-    font(){const sizes={small:18,medium:this.story?.theme.fontSize||24,large:30};const mobile=innerHeight<=540||innerWidth<=600;
-      this.host.style.setProperty('--story-font',(mobile?{small:16,medium:18,large:22}[this.preferences.font]||18:sizes[this.preferences.font]||24)+'px');}
+    font(){const scale=this.stage.clientHeight>this.stage.clientWidth?Math.min(1,this.stage.clientWidth/600)
+      :Math.min(this.stage.clientHeight/720,this.stage.clientWidth/960);
+      const size=(this.story?.theme.fontSize||24)*7/6*scale*({small:.86,medium:1,large:1.28}[this.preferences.font]||1);
+      this.host.style.setProperty('--story-font',Math.max(12,Math.min(36,size))+'px');
+      this.stage.style.setProperty('--story-stage-height',this.stage.clientHeight+'px');
+      const rect=this.stage.getBoundingClientRect(),style=getComputedStyle(this.host);
+      for(const [edge,offset] of [['left',rect.left],['right',innerWidth-rect.right],['top',rect.top],['bottom',innerHeight-rect.bottom]])
+        this.stage.style.setProperty('--story-safe-'+edge,Math.max(0,(parseFloat(style.getPropertyValue('--screen-safe-'+edge))||0)-offset)+'px');
+    }
     paginate(value){
       this.font();
-      const layoutKey=JSON.stringify([innerWidth,innerHeight,this.preferences.font,this.story.theme]);
+      const style=getComputedStyle(this.text),rect=this.text.getBoundingClientRect(),height=this.copy.clientHeight;
+      const font=[style.fontStyle,style.fontWeight,style.fontSize,style.fontFamily].join(' ');
+      const layoutKey=JSON.stringify([rect.width,height,style.lineHeight,font,this.story.name,root.Ew4OriginalUI?.revision]);
       if(this.layoutKey!==layoutKey){
-        const style=getComputedStyle(this.text),rect=this.text.getBoundingClientRect();
-        this.metrics={width:Math.max(1,rect.width-2),lines:Math.max(1,Math.floor(rect.height/parseFloat(style.lineHeight))),font:style.fontSize+' '+style.fontFamily};
+        this.metrics={width:Math.max(1,rect.width-2),lines:Math.max(1,Math.floor(height/parseFloat(style.lineHeight))),font};
         this.layoutKey=layoutKey;this.pageCache.clear();
       }
       const cached=this.pageCache.get(value);if(cached){this.pages=cached;return;}
@@ -136,8 +147,14 @@
       for(const char of Array.from(value||'')){
         const newline=char==='\n',wrap=!newline&&line&&this.measure.measureText(line+char).width>this.metrics.width;
         if(newline||wrap){
+          // Keep closing punctuation with its preceding glyph, and opening
+          // punctuation with what follows, instead of starting a line with “，”.
+          let carry='';const glyphs=Array.from(line);
+          if(wrap&&glyphs.length>1&&(/[，。；：！？、）】》」』…,.!?;:]/u.test(char)||/[（【《「『]/u.test(glyphs.at(-1)))){
+            carry=glyphs.at(-1);page=page.slice(0,-carry.length);
+          }
           if(lines===this.metrics.lines){this.pages.push(page);page='';lines=1;}else{if(wrap)page+='\n';lines++;}
-          line='';
+          line=carry;page+=carry;
           if(newline){if(lines>1)page+=char;continue;}
         }
         page+=char;line+=char;

@@ -24,6 +24,8 @@ public sealed record PlayerAiControl
 {
     public bool Enabled { get; init; }
     public bool AutoBattle { get; init; }
+    public int? AutoBattleTurnsRemaining { get; init; }
+    public bool AutoBattleTurnInProgress { get; init; }
     public PlayerAiDraft Draft { get; init; } = new();
     public bool EndingTurn { get; init; }
     public string[] Queue { get; init; } = Array.Empty<string>();
@@ -69,9 +71,10 @@ public static partial class PlayerAi
                 && (tasks == null || tasks.Zip(c.Tasks!, (a, b) => a.Draft.Units.Length == b.Draft.Units.Length).All(same => same))) return f;
             changed = true;
             var enabled = tasks?.Any(t => t.Enabled) ?? c.Enabled;
-            return f with { PlayerAi = c with { Tasks = tasks, Enabled = enabled, EndingTurn = enabled && c.EndingTurn,
+            bool running = enabled || c.AutoBattle;
+            return f with { PlayerAi = c with { Tasks = tasks, Enabled = enabled, EndingTurn = running && c.EndingTurn,
                 Draft = tasks?.Single(t => t.Id == c.ActiveTask).Draft ?? c.Draft with { Units = units, UnitsConfirmed = units.Length > 0 && c.Draft.UnitsConfirmed },
-                Queue = enabled ? queue : Array.Empty<string>(), Steps = enabled && queue.FirstOrDefault() == c.Queue.FirstOrDefault() ? c.Steps : 0 } };
+                Queue = running ? queue : Array.Empty<string>(), Steps = running && queue.FirstOrDefault() == c.Queue.FirstOrDefault() ? c.Steps : 0 } };
         }).ToArray();
         return changed ? world with { Factions = factions } : world;
     }
@@ -82,16 +85,18 @@ public static partial class PlayerAi
     {
         var control = world.Factions.Single(f => f.Id == unit.Owner).PlayerAi;
         var order = Order(unit);
-        if (control?.Enabled != true) return false;
+        if (control == null || !control.Enabled && !control.AutoBattle) return false;
         if (control.Tasks != null) {
             var task = control.Tasks.SingleOrDefault(t => t.Draft.Units.Contains(unit.Id));
-            if (task != null) return task.Enabled;
+            if (task != null) return task.Enabled || control.AutoBattle
+                && !(task.Draft.PolicyConfirmed && task.Draft.UnitsConfirmed && task.Draft.GoalConfirmed);
             return control.AutoBattle;
         }
         return order.Goal.HasValue || order.Policy != "manual" || control.AutoBattle;
     }
-    public static bool Pending(WorldState world) => world.Factions.Any(f => f.Id == world.ActiveFaction && f.Human && f.PlayerAi is { Enabled: true, EndingTurn: true });
-    public static bool Automatic(WorldState world) => world.Factions.Any(f => f.Id == world.ActiveFaction && f.Human && f.PlayerAi is { Enabled: true, AutoBattle: true });
+    public static bool Pending(WorldState world) => world.Factions.Any(f => f.Id == world.ActiveFaction && f.Human
+        && f.PlayerAi is { EndingTurn: true } c && (c.Enabled || c.AutoBattle));
+    public static bool Automatic(WorldState world) => world.Factions.Any(f => f.Id == world.ActiveFaction && f.Human && f.PlayerAi is { AutoBattle: true });
 
     public static void Validate(WorldState world)
     {
@@ -108,7 +113,8 @@ public static partial class PlayerAi
                 || d.UnitsConfirmed && d.Units.Length == 0 || d.GoalConfirmed && !HasObjective(d)
                 || d.Goal.HasValue && (d.Goal < 0 || d.Goal >= world.Cells.Count)
                 || InvalidTargets(d.Goals, d.Goal, world)
-                || c.EndingTurn && !c.Enabled || !c.EndingTurn && (c.Queue.Length > 0 || c.Steps != 0))
+                || c.AutoBattleTurnsRemaining is < 0 or > 10 || c.AutoBattle && c.AutoBattleTurnsRemaining == 0
+                || c.EndingTurn && !c.Enabled && !c.AutoBattle || !c.EndingTurn && (c.Queue.Length > 0 || c.Steps != 0))
                 throw new RuleViolation("player_ai.state", "Invalid player AI state");
             ValidateTasks(world, c);
         }
@@ -199,7 +205,13 @@ public static partial class PlayerAi
                     ? u with { PlayerControl = WithTargets(Order(u), Array.Empty<int>()) } : u).ToArray();
                 draft = WithTargets(draft, Array.Empty<int>()) with { GoalConfirmed = false };
                 break;
-            case "auto": control = control with { AutoBattle = autoBattle ?? false }; break;
+            case "auto":
+                bool automatic = autoBattle ?? false;
+                control = control with { AutoBattle = automatic, AutoBattleTurnsRemaining = null, AutoBattleTurnInProgress = false,
+                    EndingTurn = (control.Enabled || automatic) && control.EndingTurn,
+                    Queue = control.Enabled || automatic ? control.Queue : Array.Empty<string>(),
+                    Steps = control.Enabled || automatic ? control.Steps : 0 };
+                break;
             case "cancel":
                 updatedUnits = world.Units.Select(u => u.Owner == world.ActiveFaction && draft.Units.Contains(u.Id)
                     ? u with { PlayerControl = new(u.Owner, ActionRound: Order(u).ActionRound) } : u).ToArray();
@@ -259,7 +271,7 @@ public static partial class PlayerAi
     {
         Ready(world, revision);
         var control = Control(world);
-        if (!control.Enabled) return WorldTurns.EndTurn(world, revision, turns);
+        if (!control.Enabled && !control.AutoBattle) return WorldTurns.EndTurn(world, revision, turns);
         if (control.EndingTurn) throw new RuleViolation("player_ai.ending", "正在执行本回合托管");
         if (ai != null) { world = RepairStations(world, ai); control = Control(world); }
         var queue = world.Units.Where(u => u.Owner == world.ActiveFaction && Managed(world, u) && !u.Acted

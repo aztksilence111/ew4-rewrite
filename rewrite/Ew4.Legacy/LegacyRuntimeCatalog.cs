@@ -19,6 +19,7 @@ public sealed class LegacyRuntimeCatalog
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Variants { get; }
     public IReadOnlyDictionary<int, LegacyCommanderDefinition> Commanders { get; }
     public IReadOnlyDictionary<int, Equipment> Items { get; }
+    internal HashSet<string> SkillIds { get; }
     public IReadOnlyDictionary<string, string> SourceHashes { get; }
     public JsonElement SourceTrees { get; }
     public JsonElement NativeTables { get; }
@@ -26,13 +27,14 @@ public sealed class LegacyRuntimeCatalog
     public string DefinitionRevision { get; private set; } = "";
     private LegacyRuntimeCatalog(Dictionary<string, LegacyUnitDefinition> profiles, Dictionary<string, IReadOnlyDictionary<string, string>> variants,
         Dictionary<int, LegacyCommanderDefinition> commanders, Dictionary<int, Equipment> items, Dictionary<string, string> sources,
-        JsonElement trees, JsonElement tables, LegacySkillParameters? skillParameters)
+        JsonElement trees, JsonElement tables, LegacySkillParameters? skillParameters, HashSet<string> skillIds)
     {
         Profiles = new ReadOnlyDictionary<string, LegacyUnitDefinition>(profiles);
         Variants = new ReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>(variants);
         Commanders = new ReadOnlyDictionary<int, LegacyCommanderDefinition>(commanders); Items = new ReadOnlyDictionary<int, Equipment>(items);
         SourceHashes = new ReadOnlyDictionary<string, string>(sources); SourceTrees = trees.Clone(); NativeTables = tables.Clone();
         SkillParameters = skillParameters;
+        SkillIds = skillIds;
     }
 
     public void VerifySources(Func<string, byte[]> readSource)
@@ -94,6 +96,7 @@ public sealed class LegacyRuntimeCatalog
             int Int(string key) => value.GetProperty(key).GetInt32();
             var profile = new UnitProfile { Id = Text("id"), Category = Text("category"), Grade = Text("grade"),
                 CommanderAbility = value.TryGetProperty("commander_ability", out var ability) ? ability.GetString() : null,
+                TypeRules = value.TryGetProperty("unit_types", out var types) ? types.Deserialize<UnitTypeRules>(ExtensionLoader.Json) : null,
                 SkillSlots = value.TryGetProperty("skill_slots", out var unitSlots) ? unitSlots.Deserialize<SkillSlot[]>(ExtensionLoader.Json)! : [],
                 LegacySkillOverrides = overridden,
                 MaxHealth = Int("max_health"), Movement = Int("movement"), MinimumAttack = Int("minimum_attack"), MaximumAttack = Int("maximum_attack"),
@@ -162,7 +165,7 @@ public sealed class LegacyRuntimeCatalog
             commanders.Add(id, new(commander, rank, title, Integer("training"), health[rank], healing[title], Percent(1), Percent(2)));
         }
         var sources = root.GetProperty("source_sha256").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!, StringComparer.Ordinal);
-        return new(profiles, variants, commanders, items, sources, trees, tables, skillParameters) {
+        return new(profiles, variants, commanders, items, sources, trees, tables, skillParameters, skillIds) {
             DefinitionRevision = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(json))) };
     }
 }

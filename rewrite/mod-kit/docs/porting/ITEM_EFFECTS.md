@@ -1,5 +1,15 @@
 # 物品与装备效果接口
 
+## 直接编辑已有装备数值
+
+包含本次更新的宿主及作者工程在 `rewrite/EquipmentSettings.json` 中按54款物品直接列出名称、价格、具名属性和特殊技能引用，LegacyIds保留228个实际ID。无需从空绑定开始编写；修改后重新封包导入，不需要重编APK。字段、组合数值与Lua示例见[完整属性配置](NUMERIC_SETTINGS.md)。
+
+保持内置 `emptyTemplates:true` 和路径时，完整原值表沿用原规则；未改条目不覆盖导入Mod已有的自定义数值，修改一条即应用到主ID和LegacyIds。`definitions/item-bindings.json` 继续保留为空的高级覆盖入口，可按下文绑定独立技能或覆盖单个ID。
+
+旧ID并未删除，库存、商店、装备槽、剧本及存档仍保留实际ID。不要直接删物品定义。要拆出一个旧ID单独设置，应从原组LegacyIds移出，再建独立条目；新增物品仍先在基础物品表定义。
+
+JSON只在加载、导入及校验时解析，运行规则使用已缓存的数值和按ID建立的绑定索引；没有局内文件轮询或热加载。旧发行版不识别equipmentSettings，须升级到包含本次改造的宿主后使用。
+
 在 API 2 的 `rewrite/extension.json` 增加 `itemBindings`，物品即可复用将领/兵种的技能 JSON、事件和外置 Lua。示例见[可打包模板](../../examples/item-effects/README.md)。需要包含本接口的新版引擎；旧 0.2.9 及更早发行版不识别该字段。
 
 ```json

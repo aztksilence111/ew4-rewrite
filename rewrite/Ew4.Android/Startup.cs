@@ -9,23 +9,27 @@ namespace Ew4.Android;
 
 public sealed partial class MainActivity
 {
-    private sealed record StartupSnapshot(string Stage, string WebView, string Error, bool Complete);
+    private sealed record StartupSnapshot(string Stage, string WebView, string Error, bool Complete, long InstalledAt);
     private readonly object startupGate = new();
     private LinearLayout? startupPanel;
     private ImageView? startupSplash;
+    private TextView? startupProgress;
     private global::Android.Graphics.Bitmap? startupArtwork;
     private TextView? startupText;
     private ProgressBar? startupSpinner;
     private Button? startupContinue;
     private Func<string, byte[]>? assetRead;
     private string startupFile = "", startupStage = "准备启动", webViewVersion = "尚未初始化", previousExit = "", startupVersion = "";
+    private long startupInstalledAt;
     private bool previousStartupIncomplete, startupComplete, startupHasFailed;
     private volatile bool destroyed;
 
     private void CreateStartupSurface()
     {
         startupFile = Path.Combine(FilesDir!.AbsolutePath, "startup-state.json");
-        startupVersion = PackageManager!.GetPackageInfo(PackageName!, 0)!.VersionName ?? "未知";
+        using var package = PackageManager!.GetPackageInfo(PackageName!, 0)!;
+        startupVersion = package.VersionName ?? "未知";
+        startupInstalledAt = package.LastUpdateTime;
         StartupSnapshot? previous = null;
         try
         {
@@ -33,7 +37,8 @@ public sealed partial class MainActivity
                 previous = JsonSerializer.Deserialize<StartupSnapshot>(File.ReadAllText(startupFile));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
-        previousStartupIncomplete = previous is { Complete: false, Stage.Length: > 0 and < 256, WebView: not null, Error: not null };
+        previousStartupIncomplete = previous is { Complete: false, Stage.Length: > 0 and < 256, WebView: not null, Error: not null }
+            && previous.InstalledAt == startupInstalledAt;
         surface = new FrameLayout(this);
         surface.SetBackgroundColor(global::Android.Graphics.Color.Rgb(24, 26, 29));
         startupSplash = new ImageView(this);
@@ -47,6 +52,13 @@ public sealed partial class MainActivity
         }
         catch (Exception error) { global::Android.Util.Log.Warn("EW4", "Startup artwork: " + error.Message); }
         surface.AddView(startupSplash, new FrameLayout.LayoutParams(-1, -1));
+        int progressPad = (int)(16 * Resources!.DisplayMetrics!.Density);
+        startupProgress = new TextView(this) { Text = startupStage, TextSize = 14, Gravity = GravityFlags.Center };
+        startupProgress.SetTextColor(global::Android.Graphics.Color.White);
+        startupProgress.SetBackgroundColor(global::Android.Graphics.Color.Argb(220, 24, 26, 29));
+        startupProgress.SetPadding(progressPad, progressPad / 3, progressPad, progressPad / 3);
+        surface.AddView(startupProgress, new FrameLayout.LayoutParams(-2, -2, GravityFlags.Bottom | GravityFlags.CenterHorizontal)
+            { BottomMargin = progressPad, LeftMargin = progressPad, RightMargin = progressPad });
         startupPanel = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
         startupPanel.SetBackgroundColor(global::Android.Graphics.Color.Rgb(24, 26, 29));
         startupPanel.SetGravity(GravityFlags.Center);
@@ -72,6 +84,7 @@ public sealed partial class MainActivity
         {
             ReadPreviousExit();
             startupSplash.Visibility = ViewStates.Gone;
+            startupProgress.Visibility = ViewStates.Gone;
             startupPanel.Visibility = ViewStates.Visible;
             startupStage = previous!.Stage; webViewVersion = previous.WebView!;
             startupText.Text = StartupDescription("上次启动未完成，停在：" + startupStage, previous.Error!);
@@ -94,6 +107,9 @@ public sealed partial class MainActivity
 
     private void SetStartupStage(string stage, string error = "", bool complete = false)
     {
+#if EW4_PERFORMANCE_DIAGNOSTICS
+        RecordDiagnosticStartup(stage, complete);
+#endif
         if (destroyed) return;
         global::Android.Util.Log.Info("EW4", "Startup: " + stage + (error.Length == 0 ? "" : " | " + error));
         string text;
@@ -104,13 +120,19 @@ public sealed partial class MainActivity
             try
             {
                 // Keep one small checkpoint so a system kill can be reported on the next launch.
-                File.WriteAllText(startupFile + ".tmp", JsonSerializer.Serialize(new StartupSnapshot(stage, webViewVersion, error, complete)));
+                File.WriteAllText(startupFile + ".tmp", JsonSerializer.Serialize(new StartupSnapshot(stage, webViewVersion, error, complete, startupInstalledAt)));
                 File.Move(startupFile + ".tmp", startupFile, true);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             { global::Android.Util.Log.Warn("EW4", "Startup checkpoint: " + e.Message); }
         }
-        RunOnUiThread(() => { if (!destroyed) startupText!.Text = text; });
+        RunOnUiThread(() =>
+        {
+            if (destroyed) return;
+            startupText!.Text = text;
+            startupProgress!.Text = stage;
+            startupProgress.Visibility = complete || startupHasFailed ? ViewStates.Gone : ViewStates.Visible;
+        });
     }
 
     private void ReadPreviousExit()
@@ -153,6 +175,9 @@ public sealed partial class MainActivity
             web.Settings.BuiltInZoomControls = false;
             web.Settings.DisplayZoomControls = false;
             bridge = new ImportBridge(this); web.AddJavascriptInterface(bridge, "Ew4ModImport");
+#if EW4_PERFORMANCE_DIAGNOSTICS
+            web.AddJavascriptInterface(new PerformanceBridge(this), "Ew4PerformanceReport");
+#endif
             web.SetWebViewClient(new LocalClient(this, assetRead!, store!));
             web.SetWebChromeClient(new LocalChrome());
             surface!.AddView(web, 0, new FrameLayout.LayoutParams(-1, -1));
@@ -164,11 +189,16 @@ public sealed partial class MainActivity
 
     private void ReleaseWebView()
     {
+        shortSounds.ReleaseCurrent();
         var old = web; web = null;
         if (old != null)
         {
             surface?.RemoveView(old);
             old.RemoveJavascriptInterface("Ew4ModImport");
+#if EW4_PERFORMANCE_DIAGNOSTICS
+            old.RemoveJavascriptInterface("Ew4PerformanceReport");
+            StopPerformanceSession();
+#endif
             old.Destroy(); old.Dispose();
         }
         bridge?.Dispose(); bridge = null;

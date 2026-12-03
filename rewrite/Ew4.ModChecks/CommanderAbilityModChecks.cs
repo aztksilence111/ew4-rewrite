@@ -89,7 +89,7 @@ internal static class CommanderAbilityModChecks
         int Damage(int stars) => Ew4Combat.Calculate(target with { Stars = stars }, target, 1, new(123)).DefenderDamage;
         Check(Damage(12) - Damage(11) == 5, "custom twelfth star affects combat");
         var account = new PlayerAccount { Id = "local", ContentRevision = content.Catalogs.Accounts.SourceRevision, Medals = 100000, Roster = [donor, receiver] };
-        string saves = Path.Combine(run, "saves/mods", installed.Id, installed.LogicRevision);
+        string saves = Path.Combine(run, "saves/mods", installed.Id, "progress");
         Directory.CreateDirectory(saves); File.WriteAllBytes(Path.Combine(saves, "account.json"), JsonSerializer.SerializeToUtf8Bytes(account, ClientJson()));
         JsonElement Call(string route, object body)
         {

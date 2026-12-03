@@ -145,8 +145,12 @@ try:
         check(signing_apk is not None, "Bundled signing requires an APK fixture")
         check((kit / "sign-apk.ps1").read_bytes().startswith(b"\xef\xbb\xbf"), "Signing script PowerShell 5 BOM")
         settings = json.loads((kit / "signing/signing-info.json").read_text("utf-8-sig"))
-        check(sha((kit / "signing/ew4-release-debug.keystore").read_bytes()) == settings["keystoreSha256"], "Original signing key bytes")
-        check(settings["certificateSha256"] == "82e8ba69b415d50193f7a6c2fd95d9d67f39d396bc321c1f0b03cf4bfb7c9df1", "Original signing certificate")
+        key_name = settings.get("keystoreFile", "ew4-release-debug.keystore")
+        check(Path(key_name).name == key_name, "Signing key file stays inside signing directory")
+        check(sha((kit / "signing" / key_name).read_bytes()) == settings["keystoreSha256"], "Registered signing key bytes")
+        check(settings["certificateSha256"] == info["androidSigning"]["certificateSha256"], "Pinned signing certificate")
+        if settings.get("profile") == "mt-default":
+            check(settings["certificateSha256"] == "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc", "Matches the user's MT default reference APK")
         for filename in ("JSON_PATHS.zh-CN.md", "ANDROID_SIGNING.zh-CN.md"):
             guide = (kit / filename).read_text("utf-8-sig")
             check("assets/rewrite/" in guide or "JSON_PATHS.zh-CN.md" in guide, "APK path documentation " + filename)
@@ -156,7 +160,7 @@ try:
         skill_project = scratch / "技能 JSON 路径 工程"
         shutil.copytree(kit / "project", skill_project)
         (skill_project / "author-project.json").write_text(json.dumps({"id": "skill-json-paths", "name": "技能参数", "version": "1.0.0"}, ensure_ascii=False), encoding="utf-8")
-        (skill_project / "rewrite/definitions").mkdir()
+        (skill_project / "rewrite/definitions").mkdir(exist_ok=True)
         (skill_project / "rewrite/definitions/legacy-skill-parameters.json").write_text(json.dumps(parameters), encoding="utf-8")
         (skill_project / "rewrite/extension.json").write_text(json.dumps({"schema": 1, "apiVersion": 3, "legacySkillParameters": "rewrite/definitions/legacy-skill-parameters.json"}), encoding="utf-8")
         cmd_launcher(kit, "02-build-mod.cmd", skill_project, "build-documented-skill-json-project")
@@ -194,7 +198,7 @@ try:
             check(json.loads(signed.read("assets/rewrite/definitions/legacy-skill-parameters.json")) == parameters, "APK parameter file preserved")
             check(json.loads(signed.read("assets/rewrite/extension.json")) == extension, "APK existing registrations preserved")
         check(not list(signed_output.parent.glob("*.tmp.apk")), "Signing temporary files removed")
-        key_path = kit / "signing/ew4-release-debug.keystore"
+        key_path = kit / "signing" / key_name
         key_bytes = key_path.read_bytes()
         try:
             key_path.write_bytes(key_bytes + b"\0")

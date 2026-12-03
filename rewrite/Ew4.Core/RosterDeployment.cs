@@ -20,7 +20,7 @@ public sealed record RosterDeploymentRules
             || !RankHealth.TryGetValue(source.Learning.Rank.Level, out int health)
             || !Assignment.TitleHealing.ContainsKey(source.Learning.Title.Level))
             throw new RuleViolation("session.roster_definition", "Missing rank or title stage for owned commander");
-        int? Percent(int effect) => definition.Items.Where(i => i.Effect == Ew4Commander.Effect(effect)).Select(i => (int?)i.Value).FirstOrDefault();
+        int? Percent(int effect) => definition.Items.Where(i => i.HasEffect(Ew4Commander.Effect(effect))).Select(i => (int?)i.EffectValue(Ew4Commander.Effect(effect))).FirstOrDefault();
         return new(definition, new() { Id = source.Id, Owner = owner, Rank = source.Learning.Rank, Title = source.Learning.Title,
             RankHealthBonus = health, MaximumTrainingLevel = source.Training,
             RankExperiencePercent = Percent(1), TitleExperiencePercent = Percent(2) });

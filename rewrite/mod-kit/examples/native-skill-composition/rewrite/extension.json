@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "apiVersion": 3,
+  "skills": ["rewrite/definitions/skills.json"],
+  "commanderBindings": "rewrite/definitions/commander-bindings.json"
+}

@@ -18,7 +18,7 @@ internal static class FrozenCombatants
         var copy = source with
         {
             Skills = Array.AsReadOnly(source.Skills.ToArray()),
-            SkillSlots = Array.AsReadOnly(source.SkillSlots.ToArray()),
+            SkillSlots = NativeSkillComposition.FreezeSlots(source.SkillSlots),
             Statuses = Array.AsReadOnly(source.Statuses.ToArray()),
             Profile = FrozenUnitProfiles.Copy(source.Profile)
         };

@@ -1,0 +1,16 @@
+#movement-diagnostics-modal[hidden]{display:none}
+#movement-diagnostics-modal{z-index:240;padding:12px;box-sizing:border-box}
+.movement-diagnostics-panel{box-sizing:border-box;width:min(520px,100%);max-height:calc(100vh - 24px);overflow:auto;background:#ede9e1;color:#313631;border:2px solid #626c61;padding:16px;font:16px/1.6 var(--ew4-font-family,sans-serif)}
+.movement-diagnostics-panel header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.movement-diagnostics-panel h2{font-size:22px;margin:0}
+.movement-diagnostics-panel p{margin:12px 0}
+.movement-diagnostics-panel button{position:static;box-sizing:border-box;background:#41654f;color:#fff;border:1px solid #2c4736;font:inherit;min-height:44px;padding:8px 12px}
+.movement-diagnostics-panel button:disabled{opacity:.45}
+.movement-diagnostics-panel button:focus-visible{outline:3px solid #c48c30;outline-offset:2px}
+.movement-diagnostics-actions{display:flex;flex-wrap:wrap;gap:8px}
+.movement-diagnostics-actions button{flex:1 1 120px}
+#movement-diagnostics-status{background:#d8e0d4;padding:8px}
+#movement-diagnostics-help{font-size:13px}
+.pause-dialog.has-movement-diagnostics>p{height:24px;padding-top:6px;margin:0}
+.pause-dialog.has-movement-diagnostics>button{height:30px;margin:10px auto 0}
+#pause-movement-diagnostics{font-size:13px}

@@ -5,7 +5,9 @@ param(
     [string]$BuildRoot = '',
     [string]$ExamplePackage = '',
     [string]$ExistingKitArchive = '',
-    [string]$SigningKeyStore = (Join-Path $env:USERPROFILE '.codex/keys/ew4-release-debug.keystore'),
+    [string]$SnapshotInventory = '',
+    [string]$SigningKeyStore = (Join-Path $env:USERPROFILE '.codex/keys/mt-default.keystore'),
+    [string]$SigningConfiguration = (Join-Path $env:USERPROFILE '.codex/keys/mt-default-signing.json'),
     [string]$AndroidBuildTools = (Join-Path $env:USERPROFILE '.codex/tools/android-sdk/build-tools/36.0.0'),
     [string]$SigningJavaHome = (Join-Path $env:USERPROFILE '.codex/tools/android-jdk'),
     [Parameter(Mandatory)][string]$SourceRef,
@@ -15,6 +17,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).Path
+if (!(Test-Path -LiteralPath $SigningConfiguration -PathType Leaf) -or !(Test-Path -LiteralPath $SigningKeyStore -PathType Leaf)) {
+    throw 'MT默认签名尚未核对配置：需要 mt-default.keystore 与 mt-default-signing.json；不再自动使用旧发行密钥。'
+}
+$signingProfile = Get-Content -LiteralPath $SigningConfiguration -Raw -Encoding utf8 | ConvertFrom-Json
+if ($signingProfile.profile -ne 'mt-default' -or $signingProfile.certificateSha256 -notmatch '^[0-9a-fA-F]{64}$' -or
+    [string]::IsNullOrWhiteSpace($signingProfile.alias) -or $null -eq $signingProfile.storePassword -or $null -eq $signingProfile.keyPassword) {
+    throw 'MT签名配置须包含已核对的证书SHA-256、alias、storePassword与keyPassword。'
+}
+if ($signingProfile.certificateSha256.ToLowerInvariant() -ne 'a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc') {
+    throw '作者包证书不是用户MT默认签名样本对应的AOSP testkey。'
+}
 if ($GameVersion -notmatch '^\d+\.\d+\.\d+$' -or $KitVersion -notmatch '^\d+\.\d+\.\d+$' -or $Date -notmatch '^\d{8}$') { throw 'Invalid version/date' }
 if (!$RuntimeRoot) { $RuntimeRoot = Join-Path $Root "build/release-$GameVersion-$Date/web" }
 if (!$Destination) { $Destination = Join-Path $Root "build/author-kit-$GameVersion-$Date/EW4-Mod-Author-$GameVersion-win-x64" }
@@ -40,11 +53,26 @@ function Copy-Tree([string]$Source, [string]$Target) {
     }
 }
 
-# Pin the game libraries and CLI sources/documentation to one published release.
-& git -C $Root diff --quiet $SourceRef -- 'rewrite/Ew4.ModTool/*.cs'
-if ($LASTEXITCODE -ne 0) { throw 'CLI source differs from the requested release; use a matching checkout.' }
+# Pin all inputs either to an authenticated frozen snapshot or a Git release.
+$snapshotHash = $null
+if ($SnapshotInventory) {
+    $SnapshotInventory = (Resolve-Path -LiteralPath $SnapshotInventory).Path
+    $snapshotHash = Sha256 $SnapshotInventory
+    $snapshot = Get-Content -LiteralPath $SnapshotInventory -Raw -Encoding utf8 | ConvertFrom-Json
+    foreach ($entry in $snapshot.PSObject.Properties) {
+        $inputPath = [IO.Path]::GetFullPath((Join-Path $Root $entry.Name))
+        if (!$inputPath.StartsWith($Root + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or
+            !(Test-Path -LiteralPath $inputPath -PathType Leaf) -or (Sha256 $inputPath) -ne $entry.Value) { throw ('Snapshot source mismatch: ' + $entry.Name) }
+    }
+    if ($SourceRef -notmatch '^[0-9a-f]{40}$') { throw 'Snapshot SourceRef must be the authenticated base commit.' }
+} else {
+    & git -C $Root diff --quiet $SourceRef -- 'rewrite/Ew4.ModTool/*.cs'
+    if ($LASTEXITCODE -ne 0) { throw 'CLI source differs from the requested release; use a matching checkout.' }
+    $SourceRef = (& git -C $Root rev-parse $SourceRef).Trim()
+}
 $releaseInfo = Get-Content -LiteralPath (Join-Path $RuntimeRoot 'release-info.json') -Raw | ConvertFrom-Json
-if ($releaseInfo.version -ne $GameVersion -or $releaseInfo.source -ne (& git -C $Root rev-parse $SourceRef).Trim()) { throw 'Author package runtime version/source mismatch.' }
+if ($releaseInfo.version -ne $GameVersion -or $releaseInfo.source -ne $SourceRef -or
+    ($snapshotHash -and ($releaseInfo.sourceKind -ne 'working-tree-snapshot' -or $releaseInfo.sourceSnapshotSha256 -ne $snapshotHash))) { throw 'Author package runtime version/source mismatch.' }
 New-Item -ItemType Directory -Path $BuildRoot -Force | Out-Null
 if ($ExistingKitArchive) {
     # A documentation/signing-only update reuses exactly the published CLI/runtime.
@@ -101,10 +129,14 @@ foreach ($name in @('conquest-pages.json', 'city-names.json')) {
     Copy-Item -LiteralPath (Join-Path $RuntimeRoot ('wwwroot/' + $name)) -Destination (Join-Path $Destination ('data/frontend/' + $name)) -Force
 }
 
-& git -C $Root archive --format=zip ('--output=' + (Join-Path $BuildRoot 'reference.zip')) $SourceRef rewrite/mod-kit
-if ($LASTEXITCODE -ne 0) { throw 'Cannot snapshot matching documentation.' }
-Expand-Archive -LiteralPath (Join-Path $BuildRoot 'reference.zip') -DestinationPath (Join-Path $BuildRoot 'reference-source')
-Copy-Tree (Join-Path $BuildRoot 'reference-source/rewrite/mod-kit') (Join-Path $Destination 'reference')
+if ($snapshotHash) {
+    Copy-Tree (Join-Path $Root 'rewrite/mod-kit') (Join-Path $Destination 'reference')
+} else {
+    & git -C $Root archive --format=zip ('--output=' + (Join-Path $BuildRoot 'reference.zip')) $SourceRef rewrite/mod-kit
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot snapshot matching documentation.' }
+    Expand-Archive -LiteralPath (Join-Path $BuildRoot 'reference.zip') -DestinationPath (Join-Path $BuildRoot 'reference-source')
+    Copy-Tree (Join-Path $BuildRoot 'reference-source/rewrite/mod-kit') (Join-Path $Destination 'reference')
+}
 Copy-Tree (Join-Path $Root 'tools/author-kit') $Destination
 $referenceGuide = Join-Path $Destination 'reference/docs/CONFIG_REFERENCE.md'
 [IO.File]::WriteAllText($referenceGuide, ([IO.File]::ReadAllText($referenceGuide) + "`n`n作者工程、Mod 与 R 版 APK 内的实际位置见[JSON 路径指南](../../JSON_PATHS.zh-CN.md)，同签名重签见[Android 说明](../../ANDROID_SIGNING.zh-CN.md)。`n"), $utf8)
@@ -124,7 +156,10 @@ foreach ($cmd in Get-ChildItem -LiteralPath $Destination -File -Filter '*.cmd') 
 $project = Join-Path $Destination 'project'
 New-Item -ItemType Directory -Path (Join-Path $project 'rewrite') -Force | Out-Null
 Write-Json (Join-Path $project 'author-project.json') ([ordered]@{ id = 'my-mod'; name = '我的Mod'; version = '1.0.0' })
-Write-Json (Join-Path $project 'rewrite/extension.json') ([ordered]@{ schema = 1; apiVersion = 3 })
+# The runtime carries the complete inert interface tree and local Markdown.
+# Copy its exact files instead of forcing authors to assemble references by hand.
+if (!(Test-Path -LiteralPath (Join-Path $Destination 'data/rewrite/README.md'))) { throw 'Matching runtime lacks bundled interface templates; publish the updated runtime first.' }
+Copy-Tree (Join-Path $Destination 'data/rewrite') (Join-Path $project 'rewrite')
 New-Item -ItemType Directory -Path (Join-Path $Destination 'exports') -Force | Out-Null
 $sourceTarget = Join-Path $Destination 'source/Ew4.ModTool'
 New-Item -ItemType Directory -Path $sourceTarget -Force | Out-Null
@@ -133,11 +168,11 @@ foreach ($source in Get-ChildItem -LiteralPath (Join-Path $Root 'rewrite/Ew4.Mod
 }
 Copy-Item -LiteralPath (Join-Path $Root 'rewrite/Ew4.ModTool/Ew4.ModTool.csproj') -Destination $sourceTarget
 
-# The user explicitly requested the original signing identity in the author ZIP.
+# The user requested the verified MT-default identity in future author ZIPs.
 # Keep its source outside Git; the distribution receives a verified copy.
 $signing = Join-Path $Destination 'signing'
 New-Item -ItemType Directory -Path (Join-Path $signing 'build-tools/lib') -Force | Out-Null
-Copy-Item -LiteralPath $SigningKeyStore -Destination (Join-Path $signing 'ew4-release-debug.keystore')
+Copy-Item -LiteralPath $SigningKeyStore -Destination (Join-Path $signing 'android-signing.keystore')
 foreach ($name in @('zipalign.exe', 'libwinpthread-1.dll', 'NOTICE.txt')) {
     Copy-Item -LiteralPath (Join-Path $AndroidBuildTools $name) -Destination (Join-Path $signing 'build-tools')
 }
@@ -145,14 +180,15 @@ Copy-Item -LiteralPath (Join-Path $AndroidBuildTools 'lib/apksigner.jar') -Desti
 & (Join-Path $SigningJavaHome 'bin/jlink.exe') --add-modules java.base,java.logging,jdk.crypto.ec `
     --strip-debug --no-header-files --no-man-pages --output (Join-Path $signing 'java')
 if ($LASTEXITCODE -ne 0) { throw 'Cannot create the standalone signing Java runtime.' }
-$certificate = '82e8ba69b415d50193f7a6c2fd95d9d67f39d396bc321c1f0b03cf4bfb7c9df1'
-$keyCheck = & (Join-Path $SigningJavaHome 'bin/keytool.exe') '-J-Duser.language=en' -list -keystore $SigningKeyStore -alias androiddebugkey -storepass android 2>&1
-if ($LASTEXITCODE -ne 0 -or (($keyCheck -join '').Replace(':', '').ToLowerInvariant() -notmatch $certificate)) { throw 'Not the original EW4 release signing key.' }
+$certificate = $signingProfile.certificateSha256.ToLowerInvariant()
+$keyCheck = & (Join-Path $SigningJavaHome 'bin/keytool.exe') '-J-Duser.language=en' -list -keystore $SigningKeyStore -alias $signingProfile.alias -storepass $signingProfile.storePassword 2>&1
+if ($LASTEXITCODE -ne 0 -or (($keyCheck -join '').Replace(':', '').ToLowerInvariant() -notmatch $certificate)) { throw '密钥证书与已核对的MT默认签名指纹不一致。' }
 Write-Json (Join-Path $signing 'signing-info.json') ([ordered]@{
-    schema = 1; alias = 'androiddebugkey'; storePassword = 'android'; keyPassword = 'android';
+    schema = 1; profile = 'mt-default'; keystoreFile = 'android-signing.keystore'; alias = $signingProfile.alias;
+    storePassword = $signingProfile.storePassword; keyPassword = $signingProfile.keyPassword;
     certificateSha256 = $certificate; keystoreSha256 = Sha256 $SigningKeyStore;
     packageName = 'org.ew4.reconstruction'; buildToolsVersion = '36.0.0';
-    purpose = 'Re-sign modified EW4 reconstruction APKs with the original release identity.'
+    purpose = 'Use the verified MT Manager default signing identity for future APKs.'
 })
 [IO.File]::WriteAllText((Join-Path $signing 'THIRD_PARTY_NOTICES.md'), @'
 # Signing components
@@ -161,7 +197,7 @@ Android SDK Build Tools 36.0.0 apksigner and zipalign: Android Open Source Proje
 
 Minimal Java runtime generated with jlink from Microsoft Build of OpenJDK 17.0.14+7. Modules: java.base, java.logging, jdk.crypto.ec. GPLv2 with Classpath Exception and bundled component notices: java/legal/. Corresponding upstream source: https://github.com/microsoft/openjdk-jdk17u/tree/jdk-17.0.14-ga .
 
-The keystore is the existing EW4 reconstruction release identity, included at the owner's request. It is separate from upstream Android and Java components.
+The keystore uses the verified MT Manager default identity requested by the owner. The exact certificate SHA-256 is recorded in signing-info.json. It does not match earlier EW4 releases unless their certificate has the same fingerprint.
 '@, $utf8)
 
 $exampleReceipt = $null
@@ -212,6 +248,7 @@ Write-Json (Join-Path $Destination 'author-kit.json') ([ordered]@{
     schema = 1; authorKitVersion = $KitVersion; gameVersion = $GameVersion; ruleApi = 3; platform = 'Windows x64'; selfContained = $true;
     updatePolicy = 'Check compatibility each game release; rebuild when base assets, rule fingerprint dependencies, Mod formats or interfaces change.';
     sourceCommit = $SourceRef; repository = 'https://github.com/aztksilence111/ew4-rewrite';
+    sourceKind = $(if($snapshotHash){'working-tree-snapshot'}else{'git-commit'}); sourceSnapshotSha256 = $snapshotHash;
     baseRevision = '57c4aa3fb9627dcfb201bb168e5d1897679d0143439fa4d46e8ad58858b8426c';
     runtimeLibraries = $runtimeHashes; needsRepairExample = $exampleReceipt;
     androidSigning = [ordered]@{ bundled = $true; certificateSha256 = $certificate; entry = '03-sign-apk.cmd'; standalone = $true }

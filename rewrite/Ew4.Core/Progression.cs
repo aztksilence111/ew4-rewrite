@@ -45,14 +45,17 @@ public static class Progression
 public static class Ew4Experience
 {
     public static long CommanderGain(long amount, bool nobility, IReadOnlyCollection<string> skills,
-        int? equipmentPercent = null, bool training = false, LegacySkillParameters? skillParameters = null)
+        int? equipmentPercent = null, bool training = false, LegacySkillParameters? skillParameters = null, Combatant? source = null)
     {
         if (amount < 0 || equipmentPercent < 0) throw new RuleViolation("experience.gain", "Invalid XP gain modifier");
         if (training) return amount;
         if (equipmentPercent.HasValue) return checked(amount * equipmentPercent.Value) / 100;
         var parameters = skillParameters ?? LegacySkillParameters.Default;
-        float factor = nobility ? (skills.Contains(Ew4Combat.Skill(19)) ? parameters.Multiplier(19) : 1f)
-            : skills.Contains(Ew4Combat.Skill(21)) ? parameters.Multiplier(21) : skills.Contains(Ew4Combat.Skill(20)) ? parameters.Multiplier(20) : 1f;
+        bool Has(int id) => source?.Has(Ew4Combat.Skill(id)) ?? skills.Contains(Ew4Combat.Skill(id));
+        float Multiplier(int id) => source == null ? parameters.Multiplier(id)
+            : (float)NativeSkillComposition.Value(source, id, "multiplier", parameters.Multiplier(id));
+        float factor = nobility ? (Has(19) ? Multiplier(19) : 1f)
+            : Has(21) ? Multiplier(21) : Has(20) ? Multiplier(20) : 1f;
         return factor == 1f ? amount : checked((long)((float)amount * factor));
     }
 }

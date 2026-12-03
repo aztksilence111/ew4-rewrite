@@ -195,6 +195,9 @@ public sealed record WorldState
     public ProvocationRules? Provocations { get; init; }
     public IReadOnlyList<UnitState> Units { get; init; } = Array.Empty<UnitState>();
     public IReadOnlyList<CommanderRuntime> Commanders { get; init; } = Array.Empty<CommanderRuntime>();
+    private static readonly IReadOnlyDictionary<string, CommanderBattleRecord> NoCommanderRecords =
+        new System.Collections.ObjectModel.ReadOnlyDictionary<string, CommanderBattleRecord>(new Dictionary<string, CommanderBattleRecord>());
+    public IReadOnlyDictionary<string, CommanderBattleRecord> CommanderBattleRecords { get; init; } = NoCommanderRecords;
     public IReadOnlyList<CommanderDeploymentOffer> CommanderOffers { get; init; } = Array.Empty<CommanderDeploymentOffer>();
     public IReadOnlyList<ScenarioEvent> Events { get; init; } = Array.Empty<ScenarioEvent>();
     public string? ScenarioPlayerFaction { get; init; }
@@ -220,6 +223,10 @@ public sealed record WorldState
     internal void ValidateUncached() => ValidateCore();
     private void ValidateCore()
     {
+        using var diagnostic = RuleMetrics.Measure("world.validate");
+        using var sourceDiagnostic = RuleMetrics.MeasureAttributed("world.validate");
+        RuleMetrics.Count("world.validatedCells", Cells.Count);
+        RuleMetrics.Count("world.validatedUnits", Units.Count);
         Limits.Validate();
         ArmyCapacity?.Validate();
         UnitLayers?.Validate();
@@ -229,7 +236,7 @@ public sealed record WorldState
             throw new RuleViolation("construction.level", "Custom building level is outside its definition");
         if (ExtensionState.Count > 100_000 || ExtensionState.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Key.Length > 512))
             throw new RuleViolation("extension.state", "Invalid extension save state");
-        Jurisdictions?.Validate(this);
+        using (RuleMetrics.Measure("world.validate.jurisdictions")) Jurisdictions?.Validate(this);
         if (string.IsNullOrWhiteSpace(ScenarioId) || string.IsNullOrWhiteSpace(ContentRevision) || Round < 1 || Revision < 0
             || Width <= 0 || Height <= 0 || (long)Width * Height > int.MaxValue
             || (long)Width * Height != Cells.Count || Cells.Count > Limits.MaximumCells)
@@ -265,6 +272,9 @@ public sealed record WorldState
         Ids(Units.Select(u => u.Id));
         var eventIds = Ids(Events.Select(e => e.Id));
         var commanderIds = Ids(Commanders.Select(c => c.Id));
+        if (CommanderBattleRecords == null || CommanderBattleRecords.Any(entry => !commanderIds.Contains(entry.Key)
+            || entry.Value == null || entry.Value.DefeatedTroops < 0 || entry.Value.MaximumDamage < 0))
+            throw new RuleViolation("world.commander_records", "Invalid commander battle records");
         var commanderIndex = Commanders.ToDictionary(c => c.Id, StringComparer.Ordinal);
         Ids(CommanderOffers.Select(o => o.Id));
         foreach (var offer in CommanderOffers)
@@ -309,12 +319,18 @@ public sealed record WorldState
                 throw new RuleViolation("world.faction", "Invalid recruitment grants or turn counters");
         }
         if (Cells is FrozenWorldCells frozenCells) frozenCells.Validate(this, factionIds);
-        else foreach (var cell in Cells)
+        else
         {
-            if (ArmyCapacity != null) WorldArmyCapacity.BuildingCapacity(this, cell);
-            ValidateCellValue(cell);
-            if (cell.Owner != null && !factionIds.Contains(cell.Owner))
-                throw new RuleViolation("world.cell", "Invalid cell state or owner");
+            using var cellDiagnostic = RuleMetrics.Measure("world.validate.cells");
+            var values = CellValueValidation.For(Cells.Count);
+            for (int i = 0; i < Cells.Count; i++)
+            {
+                var cell = Cells[i];
+                if (ArmyCapacity != null) WorldArmyCapacity.BuildingCapacity(this, cell);
+                values.Validate(cell, i);
+                if (cell.Owner != null && !factionIds.Contains(cell.Owner))
+                    throw new RuleViolation("world.cell", "Invalid cell state or owner");
+            }
         }
         var commanders = new HashSet<string>(StringComparer.Ordinal);
         foreach (var unit in Units)
@@ -411,7 +427,7 @@ public sealed record WorldState
                     || (rule.Effect == EventEffectKind.EnvironmentSpread && (rule.Cell < 0 || rule.Cell >= Cells.Count)))
                     throw new RuleViolation("world.event", "Invalid scenario event rule");
         }
-        ScenarioRules.Validate(this);
+        using (RuleMetrics.Measure("world.validate.scenario")) ScenarioRules.Validate(this);
         StoryValidation.State(this);
         bool KnownDialogue(string id) => StoryPlayback.Known(this, id) || Events.Any(e => fired.Contains(e.Id) && e.DialogueId == id)
             || WorldProvocations.Dialogue(this, id) != null
@@ -431,7 +447,7 @@ public sealed record WorldState
             throw new RuleViolation("world.commander_base", "Invalid unassigned support base");
     }
 
-    private static UnitState CopyUnit(UnitState value)
+    internal static UnitState CopyUnit(UnitState value)
     {
         var combatant = FrozenCombatants.Copy(value.Combatant);
         var control = value.PlayerControl?.Goals == null ? value.PlayerControl
@@ -446,7 +462,9 @@ public sealed record WorldState
         return ReferenceEquals(combatant, value.Combatant) && ReferenceEquals(control, value.PlayerControl)
             && ReferenceEquals(commanderBase, value.CommanderBase) && value.Maneuvers.Count == 0 && value.Orders.Count == 0 && value.OrderMorale.Count == 0 ? value
             : value with { Combatant = combatant, PlayerControl = control, CommanderBase = commanderBase,
-                Maneuvers = Array.AsReadOnly(value.Maneuvers.ToArray()), Orders = Array.AsReadOnly(value.Orders.ToArray()), OrderMorale = Array.AsReadOnly(value.OrderMorale.ToArray()) };
+                Maneuvers = Array.AsReadOnly(value.Maneuvers.ToArray()),
+                Orders = Array.AsReadOnly(value.Orders.Select(o => o with { Participants = o.Participants?.ToArray(), Positions = o.Positions?.ToArray() }).ToArray()),
+                OrderMorale = Array.AsReadOnly(value.OrderMorale.ToArray()) };
     }
 
     internal static void ValidateCellValue(CellState cell)
@@ -462,7 +480,11 @@ public sealed record WorldState
             || string.IsNullOrWhiteSpace(cell.FireTerrain) || string.IsNullOrWhiteSpace(cell.DefenseTerrain))
             throw new RuleViolation("world.cell", "Invalid cell state or owner");
     }
-    public WorldState Copy() => PlanningScope.PreserveCopy(this, this with
+    public WorldState Copy()
+    {
+        RuleMetrics.Count("world.copy.calls");
+        RuleMetrics.Count(PlanningScope.FrozenSnapshots ? "world.copy.frozenCellRequests" : "world.copy.arrayCells", Cells.Count);
+        return PlanningScope.PreserveCopy(this, this with
     {
         PendingOrderAction=PendingOrderAction==null?null:PendingOrderAction with { Recipients=PendingOrderAction.Recipients?.ToArray(), Choices=PendingOrderAction.Choices?.ToArray() },
         OrderChoices=OrderChoices.ToArray(), OrderProposals=OrderProposals.ToArray(),
@@ -488,12 +510,15 @@ public sealed record WorldState
         NeutralHostilities = NeutralHostilities.ToArray(),
         DiplomaticRelations = DiplomaticRelations.ToArray(), DiplomacyNeutralCamps = DiplomacyNeutralCamps.ToArray(),
         Demands = Demands?.Copy(),
-        Units = Units.Select(CopyUnit).ToArray(),
+        Units = PlanningScope.FrozenSnapshots ? FrozenWorldUnits.Copy(Units) : Units.Select(CopyUnit).ToArray(),
         Commanders = Commanders.ToArray(), CommanderOffers = CommanderOffers.ToArray(),
+        CommanderBattleRecords = CommanderBattleRecords.Count == 0 ? NoCommanderRecords
+            : new Dictionary<string, CommanderBattleRecord>(CommanderBattleRecords, StringComparer.Ordinal),
         Events = Events.Select(e => e with { Rules = e.Rules.ToArray() }).ToArray(),
         LocalMultiplayer = LocalMultiplayer == null ? null : LocalMultiplayer with { HumanFactions = LocalMultiplayer.HumanFactions.ToArray() },
         ScenarioVictory = ScenarioVictory == null ? null : ExtensionVictory.Copy(ScenarioVictory),
-        ScenarioEvents = ScenarioEvents.Select(ScenarioRules.Copy).ToArray(), TriggeredScenarioEvents = TriggeredScenarioEvents.ToArray(),
+        ScenarioEvents = PlanningScope.FrozenSnapshots ? ScenarioEventCatalog.Copy(ScenarioEvents) : ScenarioEvents.Select(ScenarioRules.Copy).ToArray(),
+        TriggeredScenarioEvents = TriggeredScenarioEvents.ToArray(),
         Story = Story == null ? null : Story with { Runs = Story.Runs.Select(r => r with { Path = r.Path.ToArray(),
             Choices = r.Choices.ToDictionary(p => p.Key, p => p.Value), Continuation = r.Continuation.Select(ScenarioRules.CopyEffect).ToArray(),
             PendingEffects = r.PendingEffects.Select(ScenarioRules.CopyEffect).ToArray() }).ToArray() },
@@ -503,5 +528,6 @@ public sealed record WorldState
         RetiredScenarioUnits = RetiredScenarioUnits.ToArray(),
         SpawnedScenarioUnits = SpawnedScenarioUnits.ToArray(),
         TriggeredEvents = TriggeredEvents.ToArray(), QueuedDialogues = QueuedDialogues.ToArray()
-    });
+        });
+    }
 }

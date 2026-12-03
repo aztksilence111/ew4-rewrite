@@ -76,8 +76,26 @@
     this.closeHeadquartersFilter(true);
     const title=kind==='task'?'任务':'成就',key=kind==='task'?'tasks':'achievements',layout=this.catalog.extensionLayouts?.[key]||{};
     const generation=this.hqObjectiveGeneration=(this.hqObjectiveGeneration||0)+1;
+    let accountRevision=this.data.revision,accountRequest;
+    const request=command=>accountRequest=this.api.rpc('objectives',command).then(data=>{
+      accountRevision=data.revision;
+      return data;
+    });
     const body=this.api.detail(title,Math.max(280,layout.width??420),Math.max(140,layout.height??240),undefined,async()=>{
-      this.data=await this.api.rpc('headquarters');this.drawRoster();
+      if(accountRequest)await accountRequest.catch(()=>{});
+      if(accountRevision===this.data.revision)return;
+      try{
+        const previous=this.data,account=await this.api.rpc('headquarters');
+        if(this.data!==previous||document.getElementById('hq-screen').hidden)return;
+        this.data=account;
+        if(JSON.stringify(account.roster)!==JSON.stringify(previous.roster)){
+          if(document.getElementById('detail-modal').hidden)await this.transitionHeadquarters(()=>{});
+          else this.drawRoster();
+        }else{
+          this.updateHeadquartersBalance();
+          this.syncHeadquartersPresentation?.();
+        }
+      }catch(error){this.api.notice(error.message);}
     });body.className='hq-objectives';body.dataset.kind=kind;
     const status=document.createElement('div');status.className='hq-objective-empty';status.append(this.lettering('加载中','font_text_2_cn_hd','#404040'));body.append(status);
     let pending=false;
@@ -106,13 +124,13 @@
         const state=entry.claimed?'已领取':entry.completed?'领取':'未达成';
         const claim=this.api.button('',async()=>{
           if(pending)return;pending=true;for(const b of body.querySelectorAll('button'))b.disabled=true;
-          try{render(await this.api.rpc('objectives',{op:'claim',offer:entry.id,revision:data.revision}));}
-          catch(error){if(current()){this.api.notice(error.message);render(await this.api.rpc('objectives'));}}
+          try{render(await request({op:'claim',offer:entry.id,revision:data.revision}));}
+          catch(error){if(current()){this.api.notice(error.message);render(await request());}}
           finally{pending=false;}
         },row);claim.className='native-command '+(entry.completed&&!entry.claimed?'orange':'blue');claim.disabled=entry.claimed||!entry.completed;claim.setAttribute('aria-label',state+' '+entry.name);claim.append(this.lettering(state,'font_text_3_cn_hd','#ebe6e1'));
         if(!entry.completed){const progress=document.createElement('div');progress.className='hq-objective-progress';progress.textContent=entry.conditions.map(c=>Math.min(c.current,c.required)+' / '+c.required).join(' · ');row.append(progress);}
       }
     };
-    try{render(await this.api.rpc('objectives'));}catch(error){if(current()){body.replaceChildren();const retry=this.api.button('重试',()=>this.openObjectives(kind),body);retry.className='native-command blue';retry.setAttribute('aria-label','重试');this.api.notice(error.message);}}
+    try{render(await request());}catch(error){if(current()){body.replaceChildren();const retry=this.api.button('重试',()=>this.openObjectives(kind),body);retry.className='native-command blue';retry.setAttribute('aria-label','重试');this.api.notice(error.message);}}
   };
 })();

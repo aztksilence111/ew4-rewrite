@@ -32,11 +32,14 @@ public sealed partial class ClientGame
             string key = session.ContentRevision + ":" + session.World.ScenarioId + ":" + session.PlayerFaction;
             session = session with { BattleId = "legacy-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key))) };
         }
-        // Keep progression and one-time receipts without awarding single-player campaign rewards.
-        if (session.World.LocalMultiplayer != null)
-            return BattleSettlement.Settle(session, 4, "", 1, 0);
-        var presentation = content.Presentations.Values.FirstOrDefault(p => p.Id == session.World.ScenarioId || p.Alternate == session.World.ScenarioId);
         int mode = content.Scenarios.Single(s => s.Id == session.World.ScenarioId).Mode;
+        if (session.World.LocalMultiplayer is { } local)
+        {
+            string? winningCountry = mode == 2 && local.WinnerFaction is string winner && local.HumanFactions.Contains(winner)
+                ? FactionCountries(session.World).GetValueOrDefault(winner) : null;
+            return BattleSettlement.Settle(session, 4, "", 1, 0, winningCountry);
+        }
+        var presentation = content.Presentations.Values.FirstOrDefault(p => p.Id == session.World.ScenarioId || p.Alternate == session.World.ScenarioId);
         var source = RequestBattle(session.World.ScenarioId);
         var campaignAccount = CampaignProgress.Settle(content, session);
         if (!ReferenceEquals(campaignAccount, session.Account)) session = session with { Account = campaignAccount };
@@ -44,11 +47,29 @@ public sealed partial class ClientGame
         int? victoryStars = mode == 1 && session.World.Outcome == BattleOutcome.Victory
             ? ExtensionVictory.RatingStars(session.World, session.World.Factions.Single(f => f.Id == session.PlayerFaction).Camp,
                 turns.NeutralCamps, session.World.ScenarioVictory ?? turns.Victory.Custom, turns.Victory.Scripts) : null;
+        var definitions = session.World.Phase == TurnPhase.Finished && (mode is 1 or 2)
+            && !session.Account.BattleResults.ContainsKey(session.BattleId)
+            ? CommanderRecordScenarioDefinitions(session.World.ScenarioId, source) : null;
         session = BattleSettlement.Settle(session, mode, presentation?.Id ?? session.World.ScenarioId, source.Header[12], source.Header[13],
-            mode == 2 ? FactionCountries(session.World).GetValueOrDefault(session.PlayerFaction) : null, victoryStars);
+            mode == 2 ? FactionCountries(session.World).GetValueOrDefault(session.PlayerFaction) : null, victoryStars, definitions);
         if (content.Extensions.Metagame.Objectives.Count == 0) return session;
         var account = MetagameObjectives.Observe(session.Account, content.Extensions.Metagame.Objectives, ObjectiveContext(session, previous));
         return ReferenceEquals(account, session.Account) ? session : session with { Account = account };
+    }
+
+    private IReadOnlyDictionary<string, string[]> ConquestVictoryFlags(bool localMultiplayer)
+    {
+        var account = Account();
+        var victories = account.ConquestVictories.Where(victory => victory.LocalMultiplayer == localMultiplayer);
+        if (!localMultiplayer)
+            victories = victories.Concat(account.BattleResults.Values
+                .Where(result => result.Outcome == "Victory" && result.Country != null)
+                .Select(result => new ConquestVictory(result.Scenario, result.Country!, false)));
+        var scenarios = content.Scenarios.Where(scenario => scenario.Mode == 2).Select(scenario => scenario.Id).ToHashSet(StringComparer.Ordinal);
+        return victories.Where(victory => scenarios.Contains(victory.Scenario))
+            .GroupBy(victory => victory.Scenario, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Select(victory => content.Countries.Canonical(victory.Country))
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(), StringComparer.Ordinal);
     }
 
     private object? BattleResultView(GameSession session)

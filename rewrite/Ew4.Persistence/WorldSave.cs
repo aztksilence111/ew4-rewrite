@@ -2,15 +2,16 @@ using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Runtime.InteropServices;
 using Ew4.Core;
 
 namespace Ew4.Persistence;
 
-public sealed record SaveReadLimits(int MaximumBytes = 64 * 1024 * 1024, int MaximumDepth = 64);
+public sealed record SaveReadLimits(int MaximumBytes = 256 * 1024 * 1024, int MaximumDepth = 64);
 
 public static class WorldSave
 {
-    public const int Version = 8;
+    public const int Version = 9;
     private const string Format = "ew4.rewrite.save";
     internal static readonly JsonSerializerOptions Options = new()
     {
@@ -19,7 +20,11 @@ public static class WorldSave
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver {
             Modifiers = { info => {
+                if (info.Type == typeof(PlayerAccount))
+                    info.Properties.Single(p => p.Name == "commanderBases").ShouldSerialize = (_, value) => value != null;
                 if (info.Type == typeof(WorldState)) {
+                    info.Properties.Single(p => p.Name == "commanderBattleRecords").ShouldSerialize =
+                        (_, value) => value is IReadOnlyDictionary<string, CommanderBattleRecord> records && records.Count > 0;
                     info.Properties.Single(p => p.Name == "armyCapacity").ShouldSerialize = (_, value) => value != null;
                     info.Properties.Single(p => p.Name == "unitLayers").ShouldSerialize = (_, value) => value != null;
                     info.Properties.Single(p => p.Name == "construction").ShouldSerialize = (_, value) => value != null;
@@ -73,6 +78,12 @@ public static class WorldSave
                 }
                 if (info.Type == typeof(WorldState))
                     info.Properties.Single(p => p.Name == "pendingOrderAction").ShouldSerialize = (_, value) => value != null;
+                if (info.Type == typeof(PlayerAccount))
+                    info.Properties.Single(p => p.Name == "commanderRecords").ShouldSerialize =
+                        (_, value) => value is IReadOnlyDictionary<string, CommanderRecord> records && records.Count > 0;
+                if (info.Type == typeof(PlayerAccount))
+                    info.Properties.Single(p => p.Name == "conquestVictories").ShouldSerialize =
+                        (_, value) => value is IReadOnlyList<ConquestVictory> victories && victories.Count > 0;
                 if (info.Type == typeof(UnitState)) {
                     info.Properties.Single(p => p.Name == "orderOrigin").ShouldSerialize = (_, value) => value != null;
                     info.Properties.Single(p => p.Name == "movedThisTurn").ShouldSerialize = (_, value) => (bool)value!;
@@ -83,6 +94,10 @@ public static class WorldSave
                 }
                 if (info.Type == typeof(UnitProfile))
                     info.Properties.Single(p => p.Name == "commanderAbility").ShouldSerialize = (_, value) => value != null;
+                if (info.Type == typeof(UnitProfile))
+                    info.Properties.Single(p => p.Name == "typeRules").ShouldSerialize = (_, value) => value != null;
+                if (info.Type == typeof(SkillSlot))
+                    info.Properties.Single(p => p.Name == "nativeEffects").ShouldSerialize = (_, value) => value != null;
                 if (info.Type == typeof(ExtensionEffect))
                     info.Properties.Single(p => p.Name == "when").ShouldSerialize = (_, value) => value != null;
                 if (info.Type == typeof(ScenarioEffect)) {
@@ -106,16 +121,17 @@ public static class WorldSave
     internal static byte[] EncodeValidated(WorldState state)
     {
         using var output = new SaveBuffer();
-        using (var writer = new Utf8JsonWriter(output)) WriteValidated(writer, state);
+        using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Encoder = Options.Encoder }))
+            WriteValidated(writer, output, state);
+        RuleMetrics.Count("save.encode.outputBytes", output.WrittenSpan.Length);
         return output.WrittenSpan.ToArray();
     }
 
-    internal static void WriteValidated(Utf8JsonWriter writer, WorldState state)
+    internal static void WriteValidated(Utf8JsonWriter writer, SaveBuffer output, WorldState state)
     {
-        using var payload = new SaveBuffer();
-        using (var data = new Utf8JsonWriter(payload, new JsonWriterOptions { Encoder = Options.Encoder }))
-            JsonSerializer.Serialize(data, state, Options);
-        SaveBuffer.Envelope(writer, Format, Version, payload.WrittenSpan);
+        var envelope = output.BeginEnvelope(writer, Format, Version);
+        using (RuleMetrics.Measure("save.encode.world")) JsonSerializer.Serialize(writer, state, Options);
+        output.EndEnvelope(writer, envelope);
     }
 
     public static WorldState Decode(byte[] bytes, string expectedContentRevision, SaveReadLimits? limits = null)
@@ -125,13 +141,29 @@ public static class WorldSave
         if (bytes.Length > limits.MaximumBytes) throw new RuleViolation("save.size", "Save exceeds configured read budget");
         try
         {
-            using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = limits.MaximumDepth });
+            using var parse = RuleMetrics.Measure("save.decode.parse");
+            using var doc = SaveJson.ParseOwned(bytes, limits.MaximumDepth);
+            parse?.Dispose();
             CheckUnique(doc.RootElement);
-            var root = doc.RootElement;
+            return DecodeDocument(doc.RootElement, expectedContentRevision, limits);
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException
+            or FormatException or OverflowException or NullReferenceException or ArgumentException)
+        { throw new RuleViolation("save.malformed", "Malformed save: " + error.GetType().Name); }
+    }
+
+    // The owning decoder has parsed with the same depth limit and checked all
+    // property names, including this subtree. No DOM or UTF8 copy escapes it.
+    internal static WorldState DecodeDocument(JsonElement root,
+        string expectedContentRevision, SaveReadLimits limits)
+    {
+        if (JsonMarshal.GetRawUtf8Value(root).Length > limits.MaximumBytes) throw new RuleViolation("save.size", "Save exceeds configured read budget");
+        try
+        {
             if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 4
                 || root.GetProperty("format").GetString() != Format)
                 throw new RuleViolation("save.format", "Unknown save format");
-            if (root.GetProperty("version").GetInt32() is not (4 or 5 or 6 or 7 or Version))
+            if (root.GetProperty("version").GetInt32() is not (4 or 5 or 6 or 7 or 8 or Version))
                 throw new RuleViolation("save.version", "Save version requires an explicit migration");
             var payloadElement = root.GetProperty("payload");
             foreach (string key in new[] { "scenarioId", "contentRevision", "width", "height", "round", "activeFaction", "revision",
@@ -152,12 +184,15 @@ public static class WorldSave
                     foreach (string key in new[] { "trigger", "round", "unitId", "triggerCell", "requireCommander", "requireDifferentCamps", "effect", "factionId", "target", "value", "cell" })
                         Require(rule, key);
             }
-            byte[] payload = System.Text.Encoding.UTF8.GetBytes(payloadElement.GetRawText());
-            string expectedHash = Convert.ToHexStringLower(SHA256.HashData(payload));
+            var payload = SaveJson.RawBytes(payloadElement);
+            string expectedHash;
+            using (RuleMetrics.Measure("save.decode.checksum")) expectedHash = Convert.ToHexStringLower(SHA256.HashData(payload));
             if (!string.Equals(root.GetProperty("sha256").GetString(), expectedHash, StringComparison.Ordinal))
                 throw new RuleViolation("save.checksum", "Save payload checksum mismatch");
-            var state = JsonSerializer.Deserialize<WorldState>(payload, Options)
+            using var deserialize = RuleMetrics.Measure("save.decode.world");
+            var state = payloadElement.Deserialize<WorldState>(Options)
                 ?? throw new RuleViolation("save.payload", "Save has no world state");
+            deserialize?.Dispose();
             if (root.GetProperty("version").GetInt32() < 6)
                 state = state with { Units = state.Units.Select(u => state.Factions.Any(f => f.Id == u.Owner && f.Human)
                     ? u with { PlayerControl = new(u.Owner, ActionRound: state.Round) } : u).ToArray() };

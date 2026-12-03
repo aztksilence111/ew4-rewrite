@@ -90,8 +90,25 @@ internal static class ScenarioRuleChecks
         Reject(() => ScenarioRules.ValidateDefinitions([direct with { Effects = [new() { Type = "state", Key = "unit/skill/ready" }] }]), "scenario.effect");
         Reject(() => ScenarioRules.Validate(basis with { ScenarioEvents = [direct with { Condition = new() { Type = "cells_owned", Cells = [9999] } }] }, true), "scenario.reference");
         var copy = paused.Copy();
-        ((ScenarioEventChoice[])copy.ScenarioEvents[0].Popup!.Choices)[0] = new() { Text = "Changed" };
-        Check(paused.ScenarioEvents[0].Popup!.Choices[0].Text == popup.Popup!.Choices[0].Text, "snapshot owns nested choice arrays");
+        var copiedChoices = (IList<ScenarioEventChoice>)copy.ScenarioEvents[0].Popup!.Choices;
+        Check(copiedChoices.IsReadOnly, "engine snapshot has immutable nested choices");
+        try { copiedChoices[0] = new() { Text = "Changed" }; throw new Exception("Snapshot choices were writable"); }
+        catch (NotSupportedException) { checks++; }
+        Check(paused.ScenarioEvents[0].Popup!.Choices[0].Text == popup.Popup!.Choices[0].Text, "snapshot preserves nested choices");
+        var sourceCells = new[] { 8 };
+        var sourceEffects = new[] { new ScenarioEffect { Type = "cells_owner", Cells = sourceCells } };
+        var ownedDefinition = ScenarioRules.Copy(direct with { Id = "owned.definition", Effects = sourceEffects });
+        ScenarioRules.ValidateDefinitions([ownedDefinition]);
+        sourceCells[0] = 9999; sourceEffects[0] = new() { Type = "invalid" };
+        Check(ownedDefinition.Effects[0].Cells[0] == 8 && ReferenceEquals(ScenarioRules.Copy(ownedDefinition), ownedDefinition),
+            "immutable definition owns source arrays and survives repeated copies");
+        Reject(() => ScenarioRules.ValidateDefinitions([ownedDefinition with { Condition = new() { Type = "unknown" } }]),
+            "scenario.condition");
+        var prerequisite = ScenarioRules.Copy(direct with { Id = "prerequisite" });
+        var dependent = ScenarioRules.Copy(direct with { Id = "dependent", Condition = new() { Type = "event_count", Key = prerequisite.Id } });
+        ScenarioRules.ValidateDefinitions([prerequisite, dependent]);
+        Reject(() => ScenarioRules.ValidateDefinitions([dependent]), "scenario.condition");
+        Reject(() => ScenarioRules.Validate(basis with { ScenarioEvents = [ownedDefinition], Cells = basis.Cells.Take(8).ToArray() }), "scenario.reference");
         var turns = new WorldTurnRules { Buildings = [new("city", 0, new(1, 2, 3))] };
         var incomePopup = popup with { Id = "income", Condition = new() { Type = "money", Faction = "loser", Value = 101 } };
         var turnPopup = popup with { Condition = new() { Type = "round", Value = 2 } };

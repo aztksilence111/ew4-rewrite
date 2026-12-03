@@ -119,12 +119,43 @@
       motion.frameTime=time;
     }
   }
+  const movementCurves=new WeakMap();
+  function movementCurve(motion,width){
+    let curve=movementCurves.get(motion);
+    if(curve?.path===motion.path&&curve.width===width)return curve;
+    const points=motion.path.map(cell=>point(cell,width)),samples=[];
+    // Monotone tangents stay inside the neighboring cells' coordinate bounds.
+    // Arc-length lookup keeps corners smooth without slowing at every hex centre.
+    const slope=(a,b)=>a*b>0?2*a*b/(a+b):0;
+    const tangents=points.map((p,i)=>({
+      x:i===0?points[1].x-p.x:i===points.length-1?p.x-points[i-1].x:slope(p.x-points[i-1].x,points[i+1].x-p.x),
+      y:i===0?points[1].y-p.y:i===points.length-1?p.y-points[i-1].y:slope(p.y-points[i-1].y,points[i+1].y-p.y)
+    }));
+    let distance=0;
+    for(let i=0;i<points.length-1;i++)for(let j=i?1:0;j<=16;j++){
+      const t=j/16,a=points[i],b=points[i+1],m=tangents[i],n=tangents[i+1];
+      const h=t*t*(3-2*t),u=t*(1-t)*(1-t),v=t*t*(t-1);
+      const x=a.x+(b.x-a.x)*h+m.x*u+n.x*v,y=a.y+(b.y-a.y)*h+m.y*u+n.y*v;
+      const prior=samples[samples.length-1];if(prior)distance+=Math.hypot(x-prior.x,y-prior.y);
+      samples.push({x,y,distance,progress:i+t});
+    }
+    const dx=points[points.length-1].x-points[0].x;
+    const vertical=points.length>2&&points.every((p,i)=>!i||Math.sign(p.y-points[i-1].y)===Math.sign(points[points.length-1].y-points[0].y))
+      &&Math.abs(dx)<=32&&points.every(p=>Math.abs(p.x-points[0].x)<=32);
+    curve={path:motion.path,width,samples,distance,vertical,facing:dx?Math.sign(dx):points[1].x<points[0].x?-1:1};
+    movementCurves.set(motion,curve);return curve;
+  }
   function pose(motion,width,time) {
-    const progress=motion.pending?0:Math.max(0,Math.min(motion.path.length-1,(time-motion.started)/motion.stepMs));
-    const step=Math.min(motion.path.length-2,Math.floor(progress));
-    const from=point(motion.path[Math.max(0,step)],width),to=point(motion.path[Math.max(0,step)+1],width),fraction=progress-step;
-    return {x:from.x+(to.x-from.x)*fraction,y:from.y+(to.y-from.y)*fraction,
-      facing:to.x<from.x?-1:1,cell:motion.path[Math.round(progress)],moving:progress<motion.path.length-1};
+    const last=motion.path.length-1;
+    if(last<1)return {...point(motion.path[0],width),facing:1,cell:motion.path[0],moving:false};
+    const progress=motion.pending?0:Math.max(0,Math.min(last,(time-motion.started)/motion.stepMs));
+    const curve=movementCurve(motion,width),distance=curve.distance*progress/last,samples=curve.samples;
+    let low=1,high=samples.length-1;
+    while(low<high){const mid=(low+high)>>1;if(samples[mid].distance<distance)low=mid+1;else high=mid;}
+    const a=samples[low-1],b=samples[low],fraction=b.distance>a.distance?(distance-a.distance)/(b.distance-a.distance):0;
+    const pathProgress=a.progress+(b.progress-a.progress)*fraction;
+    return {x:a.x+(b.x-a.x)*fraction,y:a.y+(b.y-a.y)*fraction,
+      facing:curve.vertical?curve.facing:b.x<a.x?-1:1,cell:motion.path[Math.round(pathProgress)],moving:progress<last};
   }
   function badgeAlpha(unit,state,time) {
     if(unit.owner!==state.playerFaction || state.activeFaction!==state.playerFaction || state.phase!=='Active'
@@ -218,6 +249,20 @@
   class Renderer {
     constructor(api) {this.api=api;this.surface=new Ew4MapSurface.Surface();this.chunks=new Map();this.chunkPixels=0;this.cityLabels=new Map();this.mapLabels=new Map();this.healthArcs=new Map();this.unitFrames=new Map();this.unitFramePixels=0;this.unitLibraryIds=new WeakMap();this.nextLibraryId=1;this.resetMotions();}
     invalidateGround(){for(const c of this.chunks.values())this.gpuDraw?.release?.(c.canvas);this.chunks.clear();this.chunkPixels=0;this.staticKey=null;this.groundSignature=(this.groundSignature||0)+1;}
+    invalidateTerritory(cells){
+      const {width,height}=this.state;
+      this.territoryRevisions??=new Map();
+      this.territoryDirty??=new Set();
+      const revision=this.territoryRevision=(this.territoryRevision||0)+1;
+      const mark=cell=>{this.territoryDirty.add(cell);this.territoryRevisions.set(cell,revision);};
+      for(const cell of cells){
+        mark(cell);
+        for(let direction=0;direction<6;direction++){
+          const adjacent=neighbor(cell,direction,width,height);
+          if(adjacent>=0)mark(adjacent);
+        }
+      }
+    }
     indexMap(map){
       if(this.indexedMap===map)return;
       this.indexedMap=map;
@@ -320,20 +365,34 @@
       const mapMode=this.api.mapMode||'normal';
       if(this.mapMode!==mapMode){this.mapMode=mapMode;this.invalidateGround();}
       if(this.preparedState!==this.state){
-        if(this.preparedMap!==this.map||this.preparedWidth!==this.state.width||this.preparedHeight!==this.state.height){this.invalidateGround();this.gpuGroundRect=null;if(this.surfaceMap!==this.map)this.surface=new Ew4MapSurface.Surface();this.cityLabels.clear();this.pendingCityLabels?.clear();this.mapLabels.clear();this.unitFrames.clear();this.unitFramePixels=0;}
+        const prior=this.groundState;
+        const newMap=this.preparedMap!==this.map||this.preparedWidth!==this.state.width||this.preparedHeight!==this.state.height;
+        if(newMap){this.territoryRevisions?.clear();this.territoryDirty?.clear();this.pendingGroundImages?.clear();}
+        if(newMap){this.invalidateGround();this.gpuGroundRect=null;if(this.surfaceMap!==this.map)this.surface=new Ew4MapSurface.Surface();this.cityLabels.clear();this.pendingCityLabels?.clear();this.mapLabels.clear();this.unitFrames.clear();this.unitFramePixels=0;}
         this.preparedWidth=this.state.width;this.preparedHeight=this.state.height;
         this.preparedMap=this.map;this.preparedState=this.state;
-        this.namedSites=[];this.state.cells.forEach((site,cell)=>{if(site.active&&site.name)this.namedSites.push({cell,p:point(cell,this.state.width)});});
-        this.cityLayout=null;
+        const cellDelta=prior&&this.state.baseRevision===prior.revision?this.state.changedCells:null;
+        const labelsChanged=prior?.cells!==this.state.cells&&(!cellDelta||cellDelta.some(cell=>{
+          const previous=prior.cells[cell],next=this.state.cells[cell];
+          return (previous?.name||next?.name)&&(previous?.name!==next?.name||previous?.active!==next?.active||
+            previous?.buildingKind!==next?.buildingKind||previous?.buildingLevel!==next?.buildingLevel);
+        }));
+        if(newMap||labelsChanged||!this.namedSites){
+          this.namedSites=[];this.state.cells.forEach((site,cell)=>{if(site.active&&site.name)this.namedSites.push({cell,p:point(cell,this.state.width)});});
+          this.cityLayout=null;
+        }
         this.factions=new Map(this.state.factions.map(f=>[f.id,f]));
-        if(root.Ew4MapViews){this.projection??=new root.Ew4MapViews.Projection();if(this.projection.sync(this.state,this.map))this.invalidateGround();}
+        if(root.Ew4MapViews){
+          this.projection??=new root.Ew4MapViews.Projection();
+          if(this.projection.sync(this.state,this.map,false))this.invalidateGround();
+          else if(this.projection.changedDisplayCells.length)this.invalidateTerritory(this.projection.changedDisplayCells);
+        }
         this.stationed=new Map(this.state.units.filter(u=>!this.state.unitLayers||u.layer!=='air').map(u=>[u.cell,u]));
         this.unitById=new Map(this.state.units.map(u=>[u.id,u]));
         this.unitIds=new Set(this.unitById.keys());
         this.orderedUnits=[...this.state.units].sort((a,b)=>a.cell-b.cell);
         this.unitOrder=new Map(this.orderedUnits.map((u,i)=>[u.id,i]));
         this.unitIndex=new SpatialIndex(this.orderedUnits,u=>{const p=point(u.cell,this.state.width);return paddedBounds(p.x,p.y,120);});
-        const prior=this.groundState;
         if(!prior||prior.width!==this.state.width||prior.height!==this.state.height){
           this.siteObjectives=new Set();this.state.cells.forEach((site,cell)=>{if(site.objectiveMarker||site.objective)this.siteObjectives.add(cell);});
         }else if(prior.cells!==this.state.cells){
@@ -343,11 +402,15 @@
         this.objectiveCells=[...new Set([...this.siteObjectives,...this.state.units.filter(u=>u.objectiveMarker||u.objective).map(u=>u.cell)])].sort((a,b)=>a-b);
         this.indexMap(this.map);
         if(prior&&prior.cells!==this.state.cells){
-          const fields=['owner','active','sea','geographyType','geographySprite','buildingKind','buildingLevel','buildingImage','buildingStyle','buildingConstructionTurns','installationKind','facility','jurisdictionCenter','bridgeEdges','bridgeStyle0','bridgeStyle1','bridgeStyle2'];
+          const fields=['active','sea','geographyType','geographySprite','buildingKind','buildingLevel','buildingMaximumLevel','buildingImage','buildingStyle','buildingConstructionTurns','installationKind','facility','bridgeEdges','bridgeStyle0','bridgeStyle1','bridgeStyle2'];
           const candidates=this.state.baseRevision===prior.revision&&this.state.changedCells?this.state.changedCells:this.state.cells.map((_,i)=>i);
           const changed=candidates.filter(i=>fields.some(key=>this.state.cells[i]?.[key]!==prior.cells[i]?.[key]));
-          if(changed.length){this.staticKey=null;this.groundSignature=(this.groundSignature||0)+1;}
-          for(const cell of changed){const p=point(cell,this.state.width);for(const [key,c] of this.chunks)if(p.x>=c.x-160&&p.x<=c.x+672&&p.y>=c.y-160&&p.y<=c.y+672){this.draw.release?.(c.canvas);this.chunkPixels-=c.pixels;this.chunks.delete(key);}}
+          if(changed.length)this.invalidateGround();
+          else{
+            const territory=candidates.filter(i=>this.state.cells[i]?.owner!==prior.cells[i]?.owner||
+              (this.mapMode==='district'&&this.state.cells[i]?.jurisdictionCenter!==prior.cells[i]?.jurisdictionCenter));
+            if(territory.length)this.invalidateTerritory(territory);
+          }
         }
         if(!this.projection&&prior&&this.state.factions.some(f=>{const p=prior.factions.find(p=>p.id===f.id);return p?.color!==f.color||p?.camp!==f.camp;}))this.invalidateGround();
         this.groundState=this.state;
@@ -372,7 +435,7 @@
       this.animated=arrowActive||!!this.selection||this.visibleUnits.some(u=>badgeAlpha(u,this.state,300)!==1||!this.badgeOnly&&(this.api.effects?.motion(this.api.effects.profile(u.profile,this.factions.get(u.owner)),'ready',1)?.loop===true||this.moraleTransitions.has(u.id)||this.unitMotions.get(u.id)?.playing||u.burning>0||u.category==='fort'&&u.health>0&&u.maxHealth-u.health>=80||flagAnimated(u,this.state)&&this.factions.get(u.owner)?.flag&&!this.factions.get(u.owner)?.flagImage))||
         this.visibleCells.some(({site,cell})=>site.active&&(objectiveMarker(site,this.stationed.get(cell))||!this.badgeOnly&&facilityFlagAnimated(site,this.state)&&this.factions.get(site.owner)?.flag&&!this.factions.get(site.owner)?.flagImage&&!this.stationed.has(cell)));
       // Grid covers the ground/buildings, while units, flags and portraits stay above it.
-      this.staticGround();this.grid();this.objectives();this.units();this.flags();this.unitMarkers();this.labels();this.highlights();this.playerOrders();this.tutorialArrow();this.scheduleCityLabels();
+      this.staticGround();this.grid();this.objectives();this.units();this.flags();this.unitMarkers();this.labels();this.highlights();this.playerOrders();this.tutorialArrow();this.scheduleCityLabels();this.scheduleUnitMarkers();
     }
     async prewarm(state,map,rect){
       const surface=new Ew4MapSurface.Surface(),factions=new Map(state.factions.map(f=>[f.id,f]));
@@ -398,26 +461,63 @@
       return cells;
     }
     staticGround(){
+      for(const bitmap of this.pendingGroundImages||[]){
+        if(!bitmap.complete||!bitmap.naturalWidth)continue;
+        this.pendingGroundImages.clear();
+        this.groundImageRevision=(this.groundImageRevision||0)+1;
+        break;
+      }
+      const imageRevision=this.api.capturePendingGroundImages?this.groundImageRevision||0:this.api.imageRevision||0;
+      const paint=callback=>{
+        if(this.api.capturePendingGroundImages){
+          this.pendingGroundImages??=new Set();
+          for(const image of this.api.capturePendingGroundImages(callback))this.pendingGroundImages.add(image);
+        }else callback();
+      };
       if(this.draw.gpu){
+        const terrainDetail=this.zoom>=(this.map.terrainDetailZoom??0);
         const waterDetail=!!this.map.waterDetailZoom&&this.zoom>=this.map.waterDetailZoom;
-        const key=[this.groundSignature,this.api.imageRevision||0,this.api.geographicLanguage||'en',Ew4OriginalUI.revision,this.map.terrainDetailZoom?this.zoom>=this.map.terrainDetailZoom:'',waterDetail].join(':');
-        const r=this.visibleRect,rangeMode=waterDetail?'water':'standard';
-        if(this.gpuGroundRangeMode!==rangeMode){this.gpuGroundRect=null;this.gpuGroundRangeMode=rangeMode;}
-        const prior=this.gpuGroundRect;
-        const far=Ew4Camera.constrain({x:r.left+r.width/2,y:r.top+r.height/2,zoom:waterDetail?this.zoom*.85:Math.min(this.zoom,this.detailScale*.28)},
-          {w:r.width*this.zoom,h:r.height*this.zoom},cameraBounds(this.state,this.map)),ratio=this.zoom/far.zoom;
-        const left=Math.min(r.left,far.x-r.width*ratio/2),top=Math.min(r.top,far.y-r.height*ratio/2);
-        const right=Math.max(r.left+r.width,far.x+r.width*ratio/2),bottom=Math.max(r.top+r.height,far.y+r.height*ratio/2);
-        if(!prior||left<prior.left||top<prior.top||right>prior.left+prior.width||bottom>prior.top+prior.height){
-          this.gpuGroundRect={left:Math.floor(left/512)*512-512,top:Math.floor(top/512)*512-512,width:Math.ceil((right-left)/512)*512+1536,height:Math.ceil((bottom-top)/512)*512+1536};
+        if(!this.api.cameraActive||this.groundDetailMap!==this.map){
+          this.groundTerrainDetail=terrainDetail;
+          this.groundWaterDetail=waterDetail;
+          this.groundDetailMap=this.map;
+        }else if(this.groundTerrainDetail!==terrainDetail||this.groundWaterDetail!==waterDetail){
+          this.scheduleGroundDetail();
         }
-        this.draw.cachedLayer(key,this.gpuGroundRect,()=>{
+        const key=[this.groundSignature,imageRevision,this.api.geographicLanguage||'en',Ew4OriginalUI.revision,this.groundTerrainDetail,this.groundWaterDetail].join(':');
+        const r=this.visibleRect;
+        const prior=this.gpuGroundRect;
+        if(!prior||r.left<prior.left||r.top<prior.top||r.left+r.width>prior.left+prior.width||r.top+r.height>prior.top+prior.height){
+          const far=Ew4Camera.constrain({x:r.left+r.width/2,y:r.top+r.height/2,zoom:this.groundWaterDetail?this.zoom*.85:Math.min(this.zoom,this.detailScale*.28)},
+            {w:r.width*this.zoom,h:r.height*this.zoom},cameraBounds(this.state,this.map)),ratio=this.zoom/far.zoom;
+          const left=Math.floor(Math.min(r.left,far.x-r.width*ratio/2)/512)*512-512;
+          const top=Math.floor(Math.min(r.top,far.y-r.height*ratio/2)/512)*512-512;
+          const right=Math.ceil(Math.max(r.left+r.width,far.x+r.width*ratio/2)/512)*512+512;
+          const bottom=Math.ceil(Math.max(r.top+r.height,far.y+r.height*ratio/2)/512)*512+512;
+          this.gpuGroundRect={left,top,width:right-left,height:bottom-top};
+        }
+        this.draw.cachedLayer(key+':'+(this.territoryRevision||0),this.gpuGroundRect,()=>{
           const cells=this.visibleCells;this.visibleRect=this.gpuGroundRect;this.visibleCells=this.cellsInRect(this.visibleRect);
-          try{this.groundLayers();}finally{this.visibleRect=r;this.visibleCells=cells;}
+          try{paint(()=>this.groundLayers((pass,draw,revision=0)=>{
+            this.draw.cachedLayer(key+':'+pass+':'+revision,this.visibleRect,draw);
+          }));}finally{this.visibleRect=r;this.visibleCells=cells;}
+          this.territoryDirty?.clear();
         });return;
       }
       const target=this.draw,matrix=target.getTransform(),size=target.canvas;
-      const key=[matrix.a,matrix.b,matrix.c,matrix.d,size.width,size.height,this.api.imageRevision||0,this.api.geographicLanguage||'en',Ew4OriginalUI.revision].join(',');
+      const key=[matrix.a,matrix.b,matrix.c,matrix.d,size.width,size.height,imageRevision,this.api.geographicLanguage||'en',Ew4OriginalUI.revision].join(',');
+      const contentKey=[imageRevision,this.api.geographicLanguage||'en',Ew4OriginalUI.revision].join(',');
+      const prior=this.staticMatrix,axisAligned=matrix.b===0&&matrix.c===0&&matrix.a>0&&matrix.d>0;
+      // A gesture changes the camera, not the terrain. Resample the retained
+      // bitmap while it covers the view, then restore exact density when idle.
+      if(this.api.cameraActive&&axisAligned&&prior&&this.staticContentKey===contentKey&&this.staticMap===this.map&&this.staticSignature===this.groundSignature&&!this.territoryDirty?.size){
+        const sx=-matrix.e/matrix.a*prior.a+this.staticX,sy=-matrix.f/matrix.d*prior.d+this.staticY;
+        const sw=size.width/matrix.a*prior.a,sh=size.height/matrix.d*prior.d;
+        if(sx>=0&&sy>=0&&sx+sw<=this.staticCanvas.width&&sy+sh<=this.staticCanvas.height){
+          target.save();target.resetTransform();target.drawImage(this.staticCanvas,sx,sy,sw,sh,0,0,size.width,size.height);target.restore();
+          if(this.staticKey!==key)this.scheduleGroundDetail();return;
+        }
+      }
       const dx=matrix.e-this.staticX,dy=matrix.f-this.staticY;
       if(this.staticKey!==key||this.staticSignature!==this.groundSignature||this.staticMap!==this.map||
         !(dx<=0&&dy<=0&&dx+this.staticCanvas.width>=size.width&&dy+this.staticCanvas.height>=size.height)){
@@ -432,18 +532,82 @@
         this.visibleCells=this.cellsInRect(this.visibleRect);
         this.draw=canvas.getContext('2d');this.draw.setTransform(matrix.a,matrix.b,matrix.c,matrix.d,this.staticX,this.staticY);
         try{
-          this.groundLayers();
+          paint(()=>this.groundLayers());
         }finally{this.draw=target;this.visibleRect=rect;this.visibleCells=cells;}
-        this.staticKey=key;this.staticSignature=this.groundSignature;this.staticMap=this.map;
+        this.staticKey=key;this.staticSignature=this.groundSignature;this.staticMap=this.map;this.staticContentKey=contentKey;this.staticMatrix={a:matrix.a,d:matrix.d};
         this.staticBuilds=(this.staticBuilds||0)+1;
+      }else if(this.territoryDirty?.size){
+        paint(()=>this.patchStaticTerritory(matrix));
       }
+      this.territoryDirty?.clear();
       this.staticState=this.state;
       target.save();target.resetTransform();
       target.drawImage(this.staticCanvas,this.staticX-matrix.e,this.staticY-matrix.f,size.width,size.height,0,0,size.width,size.height);target.restore();
     }
-    groundLayers(){
-      const r=this.visibleRect;this.draw.fillStyle='#688e91';this.draw.fillRect(r.left,r.top,r.width,r.height);
-      this.ground();this.facilities(true);this.terrain(false);this.ownership();this.mapTiles();this.terrain(false,true);this.geography();this.mapText();this.borders();this.districtBorders();this.terrain(true);this.facilities(false);this.bridges();
+    scheduleGroundDetail(){
+      if(this.groundDetailTimer)return;
+      this.groundDetailTimer=setTimeout(()=>{
+        this.groundDetailTimer=0;
+        if(this.api.cameraActive)this.scheduleGroundDetail();
+        else this.api.requestFrame?.();
+      },120);
+    }
+    patchStaticTerritory(matrix){
+      const {width,height}=this.staticCanvas,target=this.draw,rect=this.visibleRect,cells=this.visibleCells;
+      const {width:columns,height:rows}=this.state;
+      const extend=this.map.territoryEdgeExtension?.includes(this.state.scenario);
+      // Include the neighboring shore and border tiles. Include the retained
+      // extent along map edges, where territory polygons can extend beyond a hex.
+      let left=width,top=height,right=0,bottom=0;
+      for(const cell of this.territoryDirty){
+        const p=point(cell,columns),x=p.x*matrix.a+this.staticX,y=p.y*matrix.d+this.staticY;
+        const padX=160*matrix.a,padY=160*matrix.d;
+        left=Math.min(left,extend&&cell%columns===0?0:Math.floor(x-padX));
+        right=Math.max(right,extend&&cell%columns===columns-1?width:Math.ceil(x+padX));
+        top=Math.min(top,extend&&cell<columns?0:Math.floor(y-padY));
+        bottom=Math.max(bottom,extend&&cell>=columns*(rows-1)?height:Math.ceil(y+padY));
+      }
+      left=Math.max(0,left);top=Math.max(0,top);right=Math.min(width,right);bottom=Math.min(height,bottom);
+      if(left>=right||top>=bottom)return;
+      const draw=this.staticCanvas.getContext('2d');
+      draw.save();draw.resetTransform();draw.beginPath();draw.rect(left,top,right-left,bottom-top);draw.clip();
+      draw.setTransform(matrix.a,0,0,matrix.d,this.staticX,this.staticY);
+      this.visibleRect={left:(left-this.staticX)/matrix.a,top:(top-this.staticY)/matrix.d,width:(right-left)/matrix.a,height:(bottom-top)/matrix.d};
+      this.visibleCells=this.cellsInRect(this.visibleRect);this.draw=draw;
+      try{this.groundLayers();}
+      finally{draw.restore();this.draw=target;this.visibleRect=rect;this.visibleCells=cells;}
+    }
+    groundLayers(cache=(_pass,draw)=>draw()){
+      const cells=this.visibleCells;
+      const territory=(pass,draw)=>this.groundBatches(cache,pass,cells,batch=>{
+        this.visibleCells=batch;
+        try{draw();}finally{this.visibleCells=cells;}
+      });
+      cache('base',()=>{
+        const r=this.visibleRect;this.draw.fillStyle='#688e91';this.draw.fillRect(r.left,r.top,r.width,r.height);
+        this.ground();this.facilities(true);this.terrain(false);
+      });
+      if(this.draw.gpu)territory('ownership',()=>this.ownership());else this.ownership();
+      cache('map',()=>this.mapTiles());
+      if(this.draw.gpu&&this.map.terrainOwnershipTint){
+        const relief=this.overlayIndex.query(this.visibleRect).filter(overlay=>overlay.relief&&overlay.relief!=='hill'&&!overlay.seaForeground);
+        this.groundBatches(cache,'relief',relief,batch=>this.terrain(false,true,batch));
+      }else cache('relief',()=>this.terrain(false,true));
+      cache('geography',()=>{this.geography();this.mapText();});
+      if(this.draw.gpu)territory('borders',()=>this.borders());else this.borders();
+      if(this.mapMode==='district'){
+        if(this.draw.gpu)territory('districts',()=>this.districtBorders());else this.districtBorders();
+      }
+      cache('facilities',()=>{this.terrain(true);this.facilities(false);this.bridges();});
+    }
+    groundBatches(cache,pass,items,draw){
+      // Preserve cell order for overlapping shoreline and border pixels.
+      for(let start=0;start<items.length;start+=64){
+        const batch=items.slice(start,start+64);
+        let revision=0;
+        for(const {cell} of batch)revision=Math.max(revision,this.territoryRevisions?.get(cell)||0);
+        cache(pass+':'+start,()=>draw(batch),revision);
+      }
     }
     scheduleCityLabels(){
       if(this.warmTimer||!this.pendingCityLabels?.size||!this.draw||this.api.warmingPaused||this.draw.lost||document.hidden||this.api.visible===false)return;
@@ -459,6 +623,32 @@
         this.api.requestFrame?.();this.scheduleCityLabels();
       };
       this.warmTimer=setTimeout(run,32);
+    }
+    scheduleUnitMarkers(){
+      if(this.markerWarmTimer||!this.draw?.gpu||this.draw.lost||this.api.warmingPaused||this.api.cameraActive||this.motions?.size||document.hidden||this.api.visible===false)return;
+      if(this.markerWarmState!==this.state||this.markerWarmRevision!==(this.api.imageRevision||0)){
+        this.markerWarmState=this.state;this.markerWarmRevision=this.api.imageRevision||0;
+        const r=this.visibleRect,cx=r.left+r.width/2,cy=r.top+r.height/2;
+        this.markerWarmQueue=[...this.orderedUnits].sort((a,b)=>{const p=point(a.cell,this.state.width),q=point(b.cell,this.state.width);return Math.hypot(p.x-cx,p.y-cy)-Math.hypot(q.x-cx,q.y-cy);});
+      }
+      if(!this.markerWarmQueue?.length)return;
+      this.markerWarmTimer=setTimeout(()=>{
+        this.markerWarmTimer=0;
+        if(this.api.cameraActive||this.api.warmingPaused||this.motions?.size||this.draw.lost||document.hidden||this.api.visible===false)return;
+        const unit=this.markerWarmQueue.shift();if(!unit)return;
+        const canvases=[this.healthArc(unit.health,unit.maxHealth)];
+        if(unit.commanderImage){
+          // Compose without submitting an offscreen GPU draw, then upload in idle slices.
+          const target=this.draw,canvas=document.createElement('canvas');canvas.width=canvas.height=1;
+          this.draw=canvas.getContext('2d');
+          try{this.commanderMarker(unit.commanderImage+'.png',0,0);}finally{this.draw=target;}
+          canvases.push(this.commanderMarkers?.get(unit.commanderImage+'.png'));
+        }
+        for(const canvas of canvases)if(canvas&&!this.draw.sources.has(canvas)){
+          this.draw.warmSource(canvas);
+        }
+        this.scheduleUnitMarkers();
+      },0);
     }
     bridges() {
       for(const {site,p} of this.visibleCells){
@@ -478,25 +668,32 @@
     }
     ownership(preview=false) {
       const {draw}=this;
+      const hexes=draw.fillTerrainHexes?[]:null;
+      const flush=()=>{if(hexes?.length){draw.fillTerrainHexes(hexes,corners);hexes.length=0;}};
+      const extendEdges=this.map.territoryEdgeExtension?.includes(this.state.scenario);
       // Land in the original texture is transparent. Ownership belongs BELOW coast/river tiles.
       for(const {site,cell:i,p} of this.visibleCells){
         const c=this.projection?.display(site,i)??site;
         if(c.owner&&!c.sea){const color=Ew4MapSurface.rgba(this.projection?.color(c,this.mapMode)??this.factions.get(c.owner)?.color??0);
-          hex(draw,p.x,p.y);draw.fillStyle=`rgba(${color[0]},${color[1]},${color[2]},${color[3]/255})`;draw.fill();
-          if(this.map.territoryEdgeExtension?.includes(this.state.scenario)){
+          if(hexes){hexes.push({x:p.x,y:p.y,color});if(hexes.length===2048)flush();}
+          else if(draw.fillTerrainHex)draw.fillTerrainHex(p.x,p.y,corners,color);
+          else{hex(draw,p.x,p.y);draw.fillStyle=`rgba(${color[0]},${color[1]},${color[2]},${color[3]/255})`;draw.fill();}
+          if(extendEdges){
             const edges=Ew4MapSurface.edgeFill(i,this.state.width,this.map.cameraBounds||{left:0,top:0,width:this.map.width,height:this.map.height},this.state.height);
+            if(edges.length){flush();draw.fillStyle=`rgba(${color[0]},${color[1]},${color[2]},${color[3]/255})`;}
             for(const edge of edges){draw.beginPath();edge.forEach(([x,y],index)=>index?draw.lineTo(x,y):draw.moveTo(x,y));draw.closePath();draw.fill();}
           }
         }
-        else if(!preview){const neighbors=this.neighbors(i);if(neighbors.some(n=>n?.active&&!n.sea&&n.color))draw.drawImage(this.surface.coast(neighbors),p.x-32,p.y-36,64,72);}
+        else if(!preview){const neighbors=this.neighbors(i);if(neighbors.some(n=>n?.active&&!n.sea&&n.color)){flush();draw.drawImage(this.surface.coast(neighbors),p.x-32,p.y-36,64,72);}}
         // A smooth custom shoreline can expose land in the outside half of a
         // border water hex. Extend its nearest land colour beneath the opaque
         // water tile too, so a clipped coast never reveals the neutral ground.
-        if(!preview&&c.sea&&this.map.territoryEdgeExtension?.includes(this.state.scenario)){
+        if(!preview&&c.sea&&extendEdges){
           const row=Math.floor(i/this.state.width),col=i%this.state.width;
           if(col!==0&&col!==this.state.width-1&&row!==0&&row!==this.state.height-1)continue;
           const nearby=this.neighbors(i).find(n=>n?.active&&!n.sea&&n.color);
           if(!nearby)continue;
+          flush();
           const color=Ew4MapSurface.rgba(nearby.color??this.factions.get(nearby.owner)?.color??0),bounds=this.map.cameraBounds||{left:0,top:0,width:this.map.width,height:this.map.height};
           draw.fillStyle=`rgba(${color[0]},${color[1]},${color[2]},${color[3]/255})`;
           const left=col===0?bounds.left:p.x-32,right=col===this.state.width-1?bounds.left+bounds.width:p.x+32;
@@ -504,11 +701,12 @@
           draw.fillRect(left,top,right-left,bottom-top);
         }
       }
+      flush();
     }
     neighbors(index){return Array.from({length:6},(_,d)=>{const i=neighbor(index,d,this.state.width,this.state.height),site=this.state.cells[i],cell=this.projection?.display(site,i)??site;
-      return cell?{...cell,owner:this.projection?.borderOwner(cell,this.mapMode)??cell.owner,color:this.projection?.color(cell,this.mapMode)??this.factions.get(cell.owner)?.color??0}:null;});}
+      return cell?{active:cell.active,sea:cell.sea,owner:this.projection?.borderOwner(cell,this.mapMode)??cell.owner,color:this.projection?.color(cell,this.mapMode)??this.factions.get(cell.owner)?.color??0}:null;});}
     mapTiles() {
-      if(this.map.waterDetailZoom&&this.zoom>=this.map.waterDetailZoom){
+      if(this.draw.gpu?this.groundWaterDetail:this.map.waterDetailZoom&&this.zoom>=this.map.waterDetailZoom){
         for(const tile of this.waterTileIndex.query(this.visibleRect)){
           const r=this.visibleRect;if(tile.x>r.left+r.width||tile.y>r.top+r.height||tile.x+tile.width<r.left||tile.y+tile.height<r.top)continue;
           const image=this.api.image(tile.file);
@@ -533,10 +731,17 @@
     }
     borders() {
       const {draw,state}=this,rules=this.api.manifest.mapDrawing;if(!rules)return;
-      const texture=this.api.image(rules.borderTexture);
-      for(const {site,cell:i,p} of this.visibleCells){const c=this.projection?.display(site,i)??site;if(!c.active||c.sea||!c.owner)continue;
-        const display={...c,owner:this.projection?.borderOwner(c,this.mapMode)??c.owner};
-        const mask=Ew4MapSurface.borderMask(display,this.neighbors(i));if(!mask)continue;
+      const texture=this.api.image(rules.borderTexture),{width,height,cells}=state,projection=this.projection,mode=this.mapMode;
+      for(const {site,cell,p} of this.visibleCells){
+        const current=projection?.display(site,cell)??site;
+        if(!current.active||current.sea||!current.owner)continue;
+        const owner=projection?.borderOwner(current,mode)??current.owner;
+        let mask=0;
+        for(let direction=0;direction<6;direction++){
+          const index=neighbor(cell,direction,width,height),raw=cells[index],adjacent=projection?.display(raw,index)??raw;
+          if(adjacent?.active&&!adjacent.sea&&(projection?.borderOwner(adjacent,mode)??adjacent.owner)!==owner)mask|=1<<direction;
+        }
+        if(!mask)continue;
         const bitmap=this.surface.border(mask,rules,texture);if(bitmap)draw.drawImage(bitmap,p.x-32,p.y-36,64,72);
       }
     }
@@ -563,12 +768,13 @@
         this.draw.drawImage(this.districtCanvases.get(mask),p.x-36,p.y-40,72,80);
       }
     }
-    terrain(seaForeground,reliefForeground=false) {
+    terrain(seaForeground,reliefForeground=false,overlays=this.overlayIndex.query(this.visibleRect)) {
       // Relief mountains share the snow ridge's natural sprite alpha above rivers.
-      for(const overlay of this.overlayIndex.query(this.visibleRect)){
+      for(const overlay of overlays){
         if(!!overlay.seaForeground!==seaForeground||!!(overlay.relief&&overlay.relief!=='hill'&&!overlay.seaForeground)!==reliefForeground||!this.state.cells[overlay.cell]?.active||this.state.cells[overlay.cell]?.geographySprite||!this.visible(overlay))continue;
-        if(overlay.overview===false&&this.zoom<(this.map.terrainDetailZoom??0))continue;
-        const scale=this.zoom<(this.map.terrainDetailZoom??0)?(overlay.overviewScale??1):1;
+        const detail=this.draw.gpu?this.groundTerrainDetail:this.zoom>=(this.map.terrainDetailZoom??0);
+        if(overlay.overview===false&&!detail)continue;
+        const scale=detail?1:(overlay.overviewScale??1);
         this.draw.save();this.draw.translate(overlay.x,overlay.y);
         this.draw.scale((overlay.scaleX??1)*scale,(overlay.scaleY??1)*scale);
         this.draw.globalAlpha=overlay.opacity??1;
@@ -738,7 +944,11 @@
     units() {
       const {draw,state,time}=this;
       this.visibleUnitMarkers=[];
-      if(this.badgeOnly){this.farBadgeUses=new Map();this.farBadgeBuilds=0;this.farBadgeBuildPixels=0;}
+      this.batchFarBadges=this.badgeOnly&&this.visibleUnits.length>=128;
+      if(this.batchFarBadges){
+        this.farBadgeUses=new Map();this.farBadgeBuilds=0;this.farBadgeBuildPixels=0;
+        this.buildFarBadges=!this.api.cameraActive;
+      }
       // Native movement emitters render behind the unit bodies, using HD-to-map scale.
       const activeTrails=new Set();
       if(!this.badgeOnly)for(const [id,motion] of this.motions){const unit=this.unitById.get(id);if(!unit)continue;
@@ -817,7 +1027,7 @@
     }
     unitBadge(unit,p,profile,death,scale=1){
       const {draw,state,time}=this,color=badgeColor(state,unit.owner);
-      if(this.badgeOnly&&!death&&!unit.aiControlled&&draw.globalAlpha===1){
+      if(this.batchFarBadges&&!death&&!unit.aiControlled&&draw.globalAlpha===1){
         const badge=this.farBadge(unit,profile,color,badgeAlpha(unit,state,time));
         if(badge){draw.drawImage(badge.canvas,p.x+badge.left*scale,p.y+badge.top*scale,badge.width*scale,badge.height*scale);return;}
       }
@@ -841,6 +1051,7 @@
       if(this.farBadgeRevision!==revision||this.farBadgeManifest!==this.api.manifest){for(const badge of this.farBadges?.values()||[])this.draw.release?.(badge.canvas);this.farBadges=new Map();this.farBadgePixels=0;this.farBadgeRevision=revision;this.farBadgeManifest=this.api.manifest;}
       const key=[color,profile.mapMarkerAtlas||'buildings',profile.mapMarker||profile.unitIndex,unit.health,unit.maxHealth,alpha].join(':');
       if(this.farBadges.has(key))return this.farBadges.get(key);
+      if(!this.buildFarBadges)return null;
       const uses=(this.farBadgeUses?.get(key)||0)+1;this.farBadgeUses?.set(key,uses);
       if(uses<2||this.farBadgeBuilds>=8)return null;
       const layers=[{atlas:'buildings',name:'hpbar_'+color+'.png'},{atlas:profile.mapMarkerAtlas||'buildings',name:profile.mapMarker||'mark_unit_'+profile.unitIndex+'.png'}];
@@ -874,6 +1085,22 @@
     }
     playerOrders(){
       const overlay=this.aiOverlay,config=this.state.aiPresentation||{};
+      if(overlay?.skillTargets){
+        const {cells,selected}=overlay.skillTargets,draw=this.draw;
+        draw.save();
+        for(const {cell,p} of this.visibleCells){
+          const chosen=selected.has(cell);
+          if(!chosen&&!cells.has(cell))continue;
+          hex(draw,p.x,p.y);
+          draw.fillStyle=chosen?'#25a8ff77':'#34d3ff50';
+          draw.strokeStyle=chosen?'#ddf7ff':'#57ddff';
+          draw.lineWidth=(chosen?3:2)/this.zoom;
+          draw.fill();
+          draw.stroke();
+        }
+        draw.restore();
+        return;
+      }
       if(overlay?.tasks){for(const task of overlay.tasks)this.playerTask(task,config);return;}
       this.playerTask({units:overlay?.units||[],goals:overlay?(overlay.goals||[overlay.goal]):this.selected?.aiControlled?(this.selected.aiGoals||[this.selected.aiGoal]):[],current:true},config);
     }
@@ -1057,6 +1284,10 @@
       if(this.cityMetricsKey!==metricsKey||this.cityMetricsMap!==this.map){this.cityMetrics=new Map();this.cityMetricsKey=metricsKey;this.cityMetricsMap=this.map;this.cityLayout=null;}
       const key=[zoom,this.detailScale,this.selection?.cell??''].join(':');
       if(this.cityLayout?.key===key)return this.cityLayout;
+      if(this.api.cameraActive&&this.cityLayout?.selection===this.selection?.cell&&this.cityLayout?.detailScale===this.detailScale){
+        this.scheduleGroundDetail();
+        return this.cityLayout;
+      }
       const bounds=cameraBounds(this.state,this.map),bins=new Map(),rows=[],step=128*scale;
       const priority=cell=>{const c=this.state.cells[cell];return (this.selection?.cell===cell?10000:0)+(c.buildingKind==='city'?100+Number(c.buildingLevel||1)*10:0);};
       const ordered=[...this.namedSites].sort((a,b)=>priority(b.cell)-priority(a.cell)||a.cell-b.cell);
@@ -1076,7 +1307,7 @@
         rows.push({cell,p,box});
         for(const k of keys){if(!bins.has(k))bins.set(k,[]);bins.get(k).push(box);}
       }
-      this.cityLayout={key,rows,index:new SpatialIndex(rows,row=>row.box)};
+      this.cityLayout={key,rows,index:new SpatialIndex(rows,row=>row.box),selection:this.selection?.cell,detailScale:this.detailScale};
       return this.cityLayout;
     }
     labels() {
@@ -1132,8 +1363,10 @@
         if(targets.has(i)&&!this.state.unitLayers)this.api.sprite('buildings','attack.png',p.x,p.y);
       }
       if(this.state.unitLayers)for(const id of this.selection?.targetUnits||[]){const unit=this.unitById.get(id);if(unit){const p=interactionPoint(this.state,unit);this.api.sprite('buildings','attack.png',p.x,p.y);}}
-      if(this.selection){const p=this.state.unitLayers&&this.selected?interactionPoint(this.state,this.selected):point(this.selection.cell,this.state.width);let lib=this.api.libraries.get('choose');
-        if(lib&&selectionHostile(this.state,this.selection.cell,this.state.unitLayers?this.selected?.id:null)){
+      const preview=this.pendingSelection;
+      const highlight=preview||this.selection,unit=preview?preview.unit:this.selected;
+      if(highlight){const p=this.state.unitLayers&&unit?interactionPoint(this.state,unit):point(highlight.cell,this.state.width);let lib=this.api.libraries.get('choose');
+        if(lib&&selectionHostile(this.state,highlight.cell,this.state.unitLayers?unit?.id:null)){
           if(this.redChoose?.source!==lib.texture){
             const texture=document.createElement('canvas');texture.width=lib.texture.naturalWidth;texture.height=lib.texture.naturalHeight;
             const d=texture.getContext('2d');d.drawImage(lib.texture,0,0);d.globalCompositeOperation='multiply';d.fillStyle='#ff0000';d.fillRect(0,0,texture.width,texture.height);d.globalCompositeOperation='destination-in';d.drawImage(lib.texture,0,0);

@@ -86,7 +86,7 @@
     if(command==='main'){this.api.main();return;}
     if(command==='roster'){this.hqPage=null;this.recruiting=false;this.drawRoster();return;}
     if(command==='page'){this.hqPage=action.page;this.recruiting=false;this.drawRoster();return;}
-    if(command==='academy'){this.hqPage=null;this.recruiting=true;this.rating=action.section??0;this.offer=null;this.drawRoster();return;}
+    if(command==='academy')return this.openRecruitment(action.section??0);
     if(command==='filter'){this.rosterRating=action.section??null;document.getElementById('hq-roster').scrollLeft=0;this.drawRoster();return;}
     if(command==='shop')return this.shop();
     if(command==='princesses')return this.princesses();

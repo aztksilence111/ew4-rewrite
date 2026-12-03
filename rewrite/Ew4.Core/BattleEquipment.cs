@@ -14,7 +14,7 @@ public static class BattleEquipment
             var runtime = world.Commanders.FirstOrDefault(c => c.Id == owned.Id);
             if (saved == null || runtime == null || saved.Items.SequenceEqual(owned.Items)) continue;
             var definition = AccountCommanders.Resolve(saved with { Items = owned.Items }, rules.Account);
-            int? Percent(int effect) => definition.Items.Where(i => i.Effect == Ew4Commander.Effect(effect)).Select(i => (int?)i.Value).FirstOrDefault();
+            int? Percent(int effect) => definition.Items.Where(i => i.HasEffect(Ew4Commander.Effect(effect))).Select(i => (int?)i.EffectValue(Ew4Commander.Effect(effect))).FirstOrDefault();
             world = world with { Commanders = world.Commanders.Select(c => c.Id != owned.Id ? c
                 : c with { RankExperiencePercent = Percent(1), TitleExperiencePercent = Percent(2) }).ToArray() };
             var unit = world.Units.FirstOrDefault(u => u.CommanderId == owned.Id);
@@ -44,7 +44,7 @@ public static class BattleEquipment
         var account = equip ? AccountCommanders.Equip(state.Account, state.Account.Revision, commanderId, itemId, rules.Account)
             : AccountCommanders.Unequip(state.Account, state.Account.Revision, commanderId, itemId, rules.Account);
         var definition = AccountCommanders.Resolve(account.Roster.Single(c => c.Id == commanderId), rules.Account);
-        int? Percent(int effect) => definition.Items.Where(i => i.Effect == Ew4Commander.Effect(effect)).Select(i => (int?)i.Value).FirstOrDefault();
+        int? Percent(int effect) => definition.Items.Where(i => i.HasEffect(Ew4Commander.Effect(effect))).Select(i => (int?)i.EffectValue(Ew4Commander.Effect(effect))).FirstOrDefault();
         var world = state.World with { Commanders = state.World.Commanders.Select(c => c.Id != commanderId ? c
             : c with { RankExperiencePercent = Percent(1), TitleExperiencePercent = Percent(2) }).ToArray() };
         var definitions = rules.Assignment.Definitions.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);

@@ -76,6 +76,25 @@ internal static class AiWorldProductionChecks
         var recruit = new WorldProductionRules { Offers = new Dictionary<string, RecruitmentOffer> { [offer.Id] = offer },
             Groups = [new("infantry", [offer.Id])], Tasks = [new("recruit", 1)],
             Recruit = new() { Pressure = [new(0, 0)], LowValueSkipChance = 0 } };
+        var configuration = new ModConstructionRules { Enabled = true,
+            Recruitment = [new() { Id = offer.Id, Profile = template.Profile.Id, BuildingKinds = ["city"], MinimumLevel = 2 }] };
+        var indexedWorld = world with { Construction = configuration, Units = [enemy] };
+        var constructionIndex = new RecruitmentConstructionIndex(configuration);
+        foreach (int level in new[] { 0, 1, 2, 3 })
+        foreach (string? kind in new string?[] { null, "city", "port" })
+        {
+            var candidate = indexedWorld with { Cells = indexedWorld.Cells.Select((c,i) => i == 0
+                ? c with { BuildingKind = kind, BuildingLevel = level } : c).ToArray() };
+            var faction = candidate.Factions.Single(f => f.Id == candidate.ActiveFaction);
+            Check(WorldActions.CanRecruitValidated(candidate, faction, 0, offer, 0, constructionIndex)
+                == WorldActions.CanRecruitValidated(candidate, faction, 0, offer, 0),
+                "Construction recruitment index changed site/profile/level eligibility");
+        }
+        var replaced = indexedWorld with { Construction = configuration with { Recruitment = [] } };
+        var replacedFaction = replaced.Factions.Single(f => f.Id == replaced.ActiveFaction);
+        Check(WorldActions.CanRecruitValidated(replaced, replacedFaction, 0, offer, 0, constructionIndex)
+            == WorldActions.CanRecruitValidated(replaced, replacedFaction, 0, offer, 0),
+            "Construction index survived a different projected rules object");
         WorldChange Direct(WorldState source, WorldProductionCommand command, WorldProductionRules rules) => command switch
         {
             AiRecruitCommand c when c.RelocateUnitId != null => WorldActions.RelocateAndRecruit(source, source.Revision, c.RelocateUnitId,
@@ -94,6 +113,22 @@ internal static class AiWorldProductionChecks
                 var sample = source with { AiRandomState = seed };
                 byte[] before = WorldSave.Encode(sample);
                 var plan = WorldAi.PlanProduction(sample, ai, rules, turns);
+                if (seed < 4)
+                {
+                    using var pending = new WorldAi.StepWork(sample, ai, rules, turns);
+                    int slices = 0;
+                    while (pending.Result == null)
+                    {
+                        using (PlanningScope.Begin(ai, rules, turns)) pending.Advance();
+                        Check(before.SequenceEqual(WorldSave.Encode(sample)), "Production continuation mutated durable state or RNG");
+                        Check(++slices < 10000, "Production continuation failed to complete");
+                    }
+                    Check(pending.Result.Production == plan, "Production continuation changed command or random draws");
+                }
+                var conservative = ai with { Movement = ai.Movement with {
+                    Extensions = new RuleEventBus(new Dictionary<string, ExtensionSkill>(), new OpaqueRuntime()) } };
+                Check(plan == WorldAi.PlanProduction(sample, conservative, rules, turns),
+                    "Shared production shortcuts changed candidates, selection or RNG versus unknown-runtime fallback");
                 using (PlanningScope.Begin(ai, rules, turns))
                 {
                     var indexed = WorldAi.PlanProduction(sample, ai, rules, turns);
@@ -299,5 +334,10 @@ internal static class AiWorldProductionChecks
             scope = "Single production planning sample on desktop; no rendering, Android runtime, or complete AI turn benchmark."
         }, new JsonSerializerOptions { WriteIndented = true }) + "\n");
         return checks;
+    }
+    private sealed class OpaqueRuntime : IRuleScriptRuntime
+    {
+        public RuleScriptResult Run(string file, string function, RuleScriptContext context, Ew4Random random)
+            => throw new InvalidOperationException("An empty extension bus must not run a script");
     }
 }

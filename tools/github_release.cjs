@@ -115,12 +115,14 @@ async function publish(){
 async function audit(){
   const head=git('rev-parse','HEAD').toString().trim();
   const manifest=JSON.parse(fs.readFileSync(path.join(build,'assets/release-manifest.json'))),source=manifest.source;
-  git('merge-base','--is-ancestor',source,head);
+  const snapshot=manifest.sourceKind==='working-tree-snapshot';
+  if(!snapshot)git('merge-base','--is-ancestor',source,head);
+  else if(crypto.createHash('sha256').update(fs.readFileSync(path.join(build,'source-inventory.json'))).digest('hex')!==manifest.sourceSnapshotSha256)throw Error('Snapshot inventory mismatch');
   const remote=await request('/repos/'+repo+'/git/ref/heads/main');
   const tagged=await request('/repos/'+repo+'/git/ref/tags/'+tag);
-  if(remote.object.sha!==head||tagged.object.sha!==source)throw Error('Remote source or tag mismatch');
+  if((!snapshot&&remote.object.sha!==head)||tagged.object.sha!==source)throw Error('Remote source or tag mismatch');
   const release=await request('/repos/'+repo+'/releases/tags/'+tag);
-  if(release.draft)throw Error('Release not published');
+  if(release.draft||release.prerelease)throw Error('Release not formally published');
   const files=releaseFiles(manifest);
   if(release.assets.length!==files.length)throw Error('Unexpected release assets');
   for(const asset of release.assets){
@@ -128,7 +130,7 @@ async function audit(){
     const file=path.join(build,'assets',asset.name),sha=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     if(asset.digest!=='sha256:'+sha||asset.size!==fs.statSync(file).size)throw Error('Remote checksum mismatch '+asset.name);
   }
-  const report={source,repositoryHead:head,tag,url:release.html_url,assets:release.assets.map(a=>({name:a.name,bytes:a.size,digest:a.digest})),errors:0};
+  const report={source,sourceKind:manifest.sourceKind,sourceSnapshotSha256:manifest.sourceSnapshotSha256,repositoryHead:remote.object.sha,localHead:head,tag,url:release.html_url,draft:release.draft,prerelease:release.prerelease,assets:release.assets.map(a=>({name:a.name,bytes:a.size,digest:a.digest})),errors:0};
   fs.writeFileSync(path.join(build,'remote-audit.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
 }
 async function replace(){

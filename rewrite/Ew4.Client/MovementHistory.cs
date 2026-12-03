@@ -31,17 +31,27 @@ public sealed class MovementHistory
     {
         Observe(before);
         if (EventTriggered(before, after, notices)) { Invalidate(after); return; }
-        if (before.Cells.Where((c, i) => c.Owner != after.Cells[i].Owner && after.Cells[i].Owner == before.ActiveFaction)
-            .Any(c => c.Objective || c.BlocksTerritoryExpansion))
+        List<MovementOwnerChange> owners = [];
+        if (!ReferenceEquals(before.Cells, after.Cells))
         {
-            moves.RemoveAll(m => m.Unit == unitId);
-            return;
+            for (int cell = 0; cell < before.Cells.Count; cell++)
+            {
+                var source = before.Cells[cell];
+                string? owner = after.Cells[cell].Owner;
+                if (source.Owner == owner) continue;
+                if (owner == before.ActiveFaction && (source.Objective || source.BlocksTerritoryExpansion))
+                {
+                    moves.RemoveAll(m => m.Unit == unitId);
+                    return;
+                }
+                owners.Add(new(cell, source.Owner, owner));
+            }
         }
         var unit = before.Units.Single(u => u.Id == unitId);
         var moved = after.Units.Single(u => u.Id == unitId);
-        moves.Add(new(unitId, unit.Cell, moved.Cell, unit.RemainingMovement, path,
-            before.Cells.Select((c,i) => new MovementOwnerChange(i,c.Owner,after.Cells[i].Owner)).Where(c => c.Before != c.After).ToArray(),
-            before.Units.Where(u => !after.Units.Any(n => n.Id == u.Id)).ToArray(),
+        var remainingUnits = after.Units.Select(candidate => candidate.Id).ToHashSet(StringComparer.Ordinal);
+        moves.Add(new(unitId, unit.Cell, moved.Cell, unit.RemainingMovement, path, owners.ToArray(),
+            before.Units.Where(candidate => !remainingUnits.Contains(candidate.Id)).ToArray(),
             before.Factions.Where(f => !f.Defeated && after.Factions.Single(n => n.Id == f.Id).Defeated).Select(f => f.Id).ToArray(),
             before.Commanders.Where(c => !c.Withdrawn && after.Commanders.Single(n => n.Id == c.Id).Withdrawn).Select(c => c.Id).ToArray(), PlayerAi.Order(unit).ActionRound));
     }

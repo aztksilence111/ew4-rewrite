@@ -58,7 +58,7 @@ internal static class UnitLayerModChecks
                 Health = content.Catalogs.Runtime.Profiles["ew4.unit.fra.light_infantry.0"].Profile.MaxHealth } };
         var session = start.Session with { World = w with { Units = w.Units.Append(plane).ToArray() } };
         session.Validate();
-        string profile = Path.Combine(run, "saves/mods", installed.Id, installed.LogicRevision);
+        string profile = Path.Combine(run, "saves/mods", installed.Id, "progress");
         File.WriteAllBytes(Path.Combine(profile, "slot-1.json"), JsonSerializer.SerializeToUtf8Bytes(new ClientSlot("conquest1", "fra", SessionSave.Encode(session)), ClientGame.Json));
         File.WriteAllBytes(Path.Combine(run, "fixture.json"), JsonSerializer.SerializeToUtf8Bytes(new {
             key = installed.Key, ground = ground.Id, air = plane.Id, cell = ground.Cell, profile,

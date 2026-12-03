@@ -7,6 +7,8 @@ namespace Ew4.Core;
 public sealed record BattleResult(string Id, string Scenario, string Outcome, int Round, int Stars,
     int MinimumRatingRound, int HighestRatingRound, long AwardMedals, long CollectedMedals, string? Country = null);
 
+public sealed record ConquestVictory(string Scenario, string Country, bool LocalMultiplayer);
+
 public static class BattleSettlement
 {
     private static readonly int[] CampaignAwards = [0, 25, 50, 75, 100, 150];
@@ -42,27 +44,40 @@ public static class BattleSettlement
     }
 
     public static GameSession Settle(GameSession session, int mode, string campaignKey, int minimumRound, int highestRound, string? conquestCountry = null,
-        int? victoryStars = null)
+        int? victoryStars = null, IReadOnlyDictionary<string, string>? scenarioDefinitions = null)
     {
         var world = session.World;
         if (world.Phase != TurnPhase.Finished || world.Outcome == BattleOutcome.Continue || world.PendingDialogue != null
             || StoryPlayback.BlocksSettlement(world)) return session;
         if (string.IsNullOrWhiteSpace(session.BattleId)) throw new RuleViolation("settlement.identity", "Battle identity is missing");
         bool won = world.Outcome == BattleOutcome.Victory;
-        string? country = mode == 2 && won ? conquestCountry : null;
+        string? country = mode == 2 && won && world.LocalMultiplayer == null ? conquestCountry : null;
+        bool localConquest = mode == 4 && world.LocalMultiplayer is { WinnerFaction: string winner } local
+            && local.HumanFactions.Contains(winner);
+        string? flagCountry = localConquest && won ? conquestCountry : country;
+        var victories = session.Account.ConquestVictories;
+        if (flagCountry != null)
+        {
+            var victory = new ConquestVictory(world.ScenarioId, flagCountry, localConquest);
+            if (!victories.Contains(victory)) victories = [.. victories, victory];
+        }
         if (victoryStars is < 1 or > 5) throw new RuleViolation("settlement.stars", "Victory stars must be between one and five");
         int stars = won && mode != 4 ? mode == 1 && victoryStars.HasValue ? victoryStars.Value : Stars(world.Round, minimumRound, highestRound) : 0;
         if (session.Account.BattleResults.TryGetValue(session.BattleId, out var receipt))
         {
+            var battleResults = session.Account.BattleResults;
             // A finished old save can recover its country without paying the reward again.
             if (receipt.Country == null && receipt.Outcome == "Victory" && country != null)
             {
                 receipt = receipt with { Country = country };
-                var updated = session.Account.BattleResults.ToDictionary(p => p.Key, p => p.Value);
+                var updated = battleResults.ToDictionary(p => p.Key, p => p.Value);
                 updated[receipt.Id] = receipt;
-                session = session with { Account = session.Account with {
-                    Revision = checked(session.Account.Revision + 1), BattleResults = updated } };
+                battleResults = updated;
             }
+            if (!ReferenceEquals(battleResults, session.Account.BattleResults)
+                || !ReferenceEquals(victories, session.Account.ConquestVictories))
+                session = session with { Account = session.Account with {
+                    Revision = checked(session.Account.Revision + 1), BattleResults = battleResults, ConquestVictories = victories } };
             return session with { BattleResult = receipt.Round == world.Round && receipt.Outcome == world.Outcome.ToString()
                 ? receipt : new(session.BattleId, world.ScenarioId, world.Outcome.ToString(), world.Round, stars,
                     minimumRound, highestRound, 0, session.CollectedMedals, country) };
@@ -84,6 +99,7 @@ public static class BattleSettlement
         return session with { BattleResult = result, Account = session.Account with {
             Revision = checked(session.Account.Revision + 1), Medals = checked(session.Account.Medals + award),
             TechnologyStars = mode == 1 && won ? CampaignTechnologyStars.Award(session.Account, stars, best) : session.Account.TechnologyStars,
-            CampaignStars = scores, BattleResults = receipts } };
+            CampaignStars = scores, BattleResults = receipts, ConquestVictories = victories,
+            CommanderRecords = CommanderRecords.Settle(session, mode, scenarioDefinitions) } };
     }
 }

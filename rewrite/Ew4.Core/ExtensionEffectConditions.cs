@@ -30,13 +30,16 @@ public sealed record ExtensionEffectCondition
             throw new RuleViolation("extension.condition", "Invalid category, terrain, building or distance condition");
     }
 
-    public bool Matches(Combatant source, Combatant? target, int? distance, RuleUnitLocation? targetCell = null)
+    public bool Matches(Combatant source, Combatant? target, int? distance, RuleUnitLocation? targetCell = null,
+        string? sourceType = null, string? targetType = null)
     {
         bool In(IReadOnlyList<string> values, string? value) => values.Count == 0 || value != null && values.Contains(value);
         bool Building(bool? expected, RuleUnitLocation? location) => !expected.HasValue
             || location != null && expected.Value == (location.Building != null);
         var targetSite = targetCell ?? target?.RuleLocation;
-        return In(SourceCategories, source.Profile.Category) && In(TargetCategories, target?.Profile.Category)
+        bool Category(IReadOnlyList<string> values, Combatant? unit, string? branch) => values.Count == 0
+            || unit != null && (branch == null ? UnitTypes.Any(unit.Profile, values) : values.Contains(branch));
+        return Category(SourceCategories, source, sourceType) && Category(TargetCategories, target, targetType)
             && In(SourceTerrains, source.RuleLocation?.Terrain) && In(TargetTerrains, targetSite?.Terrain)
             && In(SourceBuildings, source.RuleLocation?.Building) && In(TargetBuildings, targetSite?.Building)
             && Building(SourceInBuilding, source.RuleLocation) && Building(TargetInBuilding, targetSite)

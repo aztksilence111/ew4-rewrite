@@ -1,0 +1,10 @@
+[
+  {
+    "target": "ew4.commander.1",
+    "mode": "append",
+    "skills": [
+      {"id": "example.siege_logistics", "instanceId": "example.siege"},
+      {"id": "example.steadfast_training", "instanceId": "example.training"}
+    ]
+  }
+]

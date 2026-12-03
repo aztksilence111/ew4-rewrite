@@ -10,28 +10,40 @@ public sealed record ClientCommand(string Op = "", long Revision = -1, string? S
     IReadOnlyList<string>? LocalPlayers = null, string? Tag = null, IReadOnlyList<string>? TaggedCommanders = null, bool Delta = false,
     string? KnownVersion = null, string[]? Units = null, string? Policy = null, bool? AutoBattle = null, int[]? Goals = null,
     int? TaskId = null, string? Kind = null, int? Radius = null, int[]? Line = null, bool? DeployFirst = null, bool Compact = false, string? SecondaryTarget = null,
-    string? Portrait = null, string? Marker = null, string? Texture = null);
-public sealed record ClientSlot(string Scenario, string? Country, byte[] Session, MovementHistoryState? MovementHistory = null, JsonElement? Tutorial = null,
+    string? Portrait = null, string? Marker = null, string? Texture = null, bool DeferMoveNavigation = false, ClientAidAmounts? Aid = null,
+    string? ViewToken = null, int? AutoBattleTurns = null);
+public sealed record ClientSlot(string Scenario, string? Country,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(SlotSessionJsonConverter))] byte[] Session, MovementHistoryState? MovementHistory = null, JsonElement? Tutorial = null,
     int Round = 0, DateTimeOffset? SavedAt = null, IReadOnlyList<string>? LocalPlayers = null, string? DisplayCountry = null,
-    IReadOnlyList<int>? TechnologySnapshot = null, string? ModName = null, string? SaveIdentity = null);
+    IReadOnlyList<int>? TechnologySnapshot = null, string? ModName = null, string? SaveIdentity = null,
+    IReadOnlyDictionary<string, UnitProfile>? RuleProfiles = null);
 
 // Both hosts serialize commands here, so rendering cannot bypass turn ownership or stale-state checks.
 public sealed partial class ClientGame(ClientContent content, string saveDirectory, Func<DateTimeOffset>? clock = null,
     string modName = "原版", string? saveIdentity = null)
 {
-    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    // The inline slot adds an envelope around the session, which still applies
+    // its own original 64-level read limit during checksum/rule validation.
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { MaxDepth = 128 };
     private readonly object gate = new();
     private LegacyScenarioStart? game;
     private string? country;
     private JsonElement? tutorialCheckpoint;
     private bool storyRestored;
+    private IReadOnlyDictionary<string, UnitProfile>? savedRuleProfiles;
     private readonly MovementHistory movementHistory = new();
     private WorldState? deliveredWorld, deltaBase;
+    private IReadOnlyList<CellState>? deliveredCells;
     private long deliveredRevision = -1;
-    private Dictionary<string, JsonElement> deliveredUnits = new();
-    private Dictionary<string, JsonElement>? pendingUnits;
+    private string? deliveredViewToken, pendingViewToken;
+    private readonly record struct UnitViewFlags(string? Layer, bool Managed, bool CanAttack, bool? CanNavigateMove,
+        int ObjectiveMarker, int Facing, string? CommanderDefinitionId, string? CommanderImage);
+    private sealed record UnitView(UnitState Unit, UnitViewFlags Flags, IReadOnlyList<string>? OccupiedLayers, JsonElement Data);
+    private Dictionary<string, UnitView> deliveredUnits = new(StringComparer.Ordinal);
+    private Dictionary<string, UnitView>? pendingUnits;
     private bool viewBuilt;
     private WorldState? movementBase;
+    private (WorldState World, string Unit, WorldMoveRules Rules, IReadOnlyDictionary<int, ReachableCell> Range)? movementPreview;
     private IReadOnlyList<WorldMovement> executedMovements = [];
     private readonly Dictionary<string, LegacyBattle> requestBattles = new(StringComparer.Ordinal);
     private LegacyBattle RequestBattle(string scenario)
@@ -43,20 +55,26 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
     private string Slot => Path.Combine(saveDirectory, "session.json");
     public string Dispatch(string path, string body)
     {
+        using var queue = ClientRequestMetrics.Measure("clientQueue");
         lock (gate)
         {
+            queue?.Dispose();
+            using var execution = new WorldExecutionContext();
             try
             {
-                deltaBase = null; pendingUnits = null; viewBuilt = false;
+                deltaBase = null; pendingUnits = null; pendingViewToken = null; viewBuilt = false;
                 if (path == "/api/action")
                 {
                     var request = Command(body);
-                    if (request.Op != "ai_batch" || !request.Compact) pendingAiStep = null;
-                    if (request.Delta && request.Op != "state" && request.Revision == deliveredRevision
+                    if (request.Op != "ai_batch" || !request.Compact) ClearPendingAiStep();
+                    if (request.Delta && request.Op != "state"
+                        && (request.ViewToken != null ? request.ViewToken == deliveredViewToken : request.Revision == deliveredRevision)
                         && game?.Session.World.ScenarioId == deliveredWorld?.ScenarioId) deltaBase = deliveredWorld;
                 }
-                else pendingAiStep = null;
-                object result = path switch
+                else if (path != "/api/unit-navigation") ClearPendingAiStep();
+                object result;
+                using (ClientRequestMetrics.Measure("command"))
+                result = path switch
                 {
                     "/api/catalog" => new { build = typeof(ClientGame).Assembly.ManifestModule.ModuleVersionId.ToString("N"),
                         buildVariant = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "Ew4.Android")
@@ -68,10 +86,8 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
                         presentations = content.Presentations.ToDictionary(p => p.Key, p => p.Value with {
                             Countries = p.Value.Countries.Select(content.Countries.Canonical).ToArray() }),
                         unlockedCampaigns = Account().UnlockedCampaigns, campaignStars = Account().CampaignStars,
-                        conquestVictories = Account().BattleResults.Values.Where(r => r.Outcome == "Victory" && r.Country != null
-                            && content.Scenarios.Any(s => s.Id == r.Scenario && s.Mode == 2))
-                            .GroupBy(r => r.Scenario).ToDictionary(g => g.Key,
-                                g => g.Select(r => content.Countries.Canonical(r.Country!)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()),
+                        conquestVictories = ConquestVictoryFlags(localMultiplayer: false),
+                        localMultiplayerConquestVictories = ConquestVictoryFlags(localMultiplayer: true),
                         hasSave = File.Exists(Slot), extensionLayouts = content.Extensions.Layouts,
                         headquartersPresentation = content.Extensions.HeadquartersPresentation,
                         diplomacyPresentation = content.Diplomacy.Presentation,
@@ -81,6 +97,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
                     "/api/countries" => Countries(Command(body)),
                     "/api/local-players" => LocalPlayers(Command(body)),
                     "/api/headquarters" => Headquarters(),
+                    "/api/commander-records" => CommanderRecordsView(),
                     "/api/portraits" => PortraitGallery(Command(body)),
                     "/api/item-textures" => ItemTextureGallery(Command(body)),
                     "/api/technology" => Technology(Command(body)),
@@ -96,18 +113,30 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
                     "/api/start" => Start(Command(body)),
                     "/api/leave" => Leave(Command(body)),
                     "/api/action" => Action(Command(body)),
+                    "/api/unit-navigation" => UnitNavigation(Command(body).Revision),
                     "/api/save" => Save(JsonSerializer.Deserialize<ClientCommand>(body, Json) ?? new()),
                     "/api/saves" => Saves(Command(body)),
                     "/api/load" => Load(JsonSerializer.Deserialize<ClientCommand>(body, Json) ?? new()),
                     _ => throw new RuleViolation("client.route", "Unknown command")
                 };
-                string response = JsonSerializer.Serialize(new { ok = true, data = result }, Json);
-                if (viewBuilt) { deliveredWorld = Require().Session.World; deliveredRevision = Require().Session.Revision; deliveredUnits = pendingUnits!; }
+                string response;
+                using (ClientRequestMetrics.Measure("serialize"))
+                    response = JsonSerializer.Serialize(new { ok = true, data = result, viewToken = viewBuilt ? pendingViewToken : null }, Json);
+                if (viewBuilt)
+                {
+                    var presentedCells = WorldExecutionContext.CaptureCells(Require().Session.World.Cells);
+                    deliveredWorld = Require().Session.World;
+                    deliveredCells = presentedCells;
+                    deliveredRevision = Require().Session.Revision;
+                    deliveredViewToken = pendingViewToken;
+                    deliveredUnits = pendingUnits!;
+                    if (!ReferenceEquals(movementPreview?.World, deliveredWorld)) movementPreview = null;
+                }
                 return response;
             }
             catch (Exception error) when (error is RuleViolation or IOException or JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException or OverflowException)
             {
-                pendingAiStep = null;
+                if (path != "/api/unit-navigation") ClearPendingAiStep();
                 return JsonSerializer.Serialize(new { ok = false, code = error is RuleViolation rule ? rule.Code : "client.failure", message = error.Message }, Json);
             }
             finally { requestBattles.Clear(); }
@@ -137,6 +166,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
         next = next with { Session = SettleBattle(next.Session with { BattleId = Guid.NewGuid().ToString("N") }, turnRules: next.Rules.Turns) };
         StoreAccount(next.Session.Account);
         game = next; country = command.Country;
+        savedRuleProfiles = RuleProfiles(next.Session.World);
         storyRestored = false;
         tutorialCheckpoint = null;
         movementHistory.Reset(next.Session.World);
@@ -145,12 +175,16 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
     }
     private object Load(ClientCommand command)
     {
-        var slot = ReadSlot(SavePath(command.Slot, command.Mode, true));
+        ClientSlot slot;
+        using (ClientRequestMetrics.Measure("load.readSlot")) slot = ReadSlot(SavePath(command.Slot, command.Mode, true));
         if (slot.SaveIdentity != null && slot.SaveIdentity != saveIdentity)
             throw new RuleViolation("save.mod", "此存档属于其他Mod或逻辑版本，请先切换对应Mod");
-        var start = content.Start(slot.Scenario, slot.Country, localPlayers: slot.LocalPlayers, technologySnapshot: slot.TechnologySnapshot);
+        LegacyScenarioStart start;
+        using (ClientRequestMetrics.Measure("load.prepareScenario"))
+            start = content.Start(slot.Scenario, slot.Country, localPlayers: slot.LocalPlayers, technologySnapshot: slot.TechnologySnapshot);
         GameSession state;
         bool migratedContent = false;
+        using var decodeDiagnostic = ClientRequestMetrics.Measure("load.decodeSession");
         try
         {
             state = SessionSave.Decode(slot.Session, new(start.Session.ContentRevision, start.Session.World.ContentRevision, start.Session.Account.ContentRevision));
@@ -160,6 +194,10 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             state = ReadCompatibleSession(slot, start);
             migratedContent = true;
         }
+        decodeDiagnostic?.Dispose();
+        using var restoreDiagnostic = ClientRequestMetrics.Measure("load.restoreRules");
+        state = RefreshSavedProfiles(state, slot.RuleProfiles);
+        savedRuleProfiles = slot.RuleProfiles == null && migratedContent ? null : RuleProfiles(state.World);
         bool upgradedCapacity = JsonSerializer.Serialize(state.World.ArmyCapacity, Json)
             != JsonSerializer.Serialize(start.Session.World.ArmyCapacity, Json);
         if (JsonSerializer.Serialize(state.World.UnitLayers, Json) != JsonSerializer.Serialize(start.Session.World.UnitLayers, Json))
@@ -200,15 +238,16 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
         if (!state.Account.UnlockedCampaigns.SequenceEqual(unlocks))
             state = state with { Account = state.Account with { Revision = checked(Math.Max(profile.Revision, state.Account.Revision) + 1), UnlockedCampaigns = unlocks } };
         state = SettleBattle(state, turnRules: start.Rules.Turns);
-        state.Validate();
-        StoreAccount(state.Account);
+        restoreDiagnostic?.Dispose();
+        using (ClientRequestMetrics.Measure("load.validate")) state.Validate();
+        using (ClientRequestMetrics.Measure("load.storeAccount")) StoreAccount(state.Account);
         game = start with { Session = state, Notices = (recovered ? recovery.Notices : start.Notices).Concat(installationRepair.Notices).ToArray() }; country = slot.Country;
         storyRestored = StoryPlayback.Current(state.World) != null;
         tutorialCheckpoint = slot.Tutorial;
         if (migratedContent || recovered || upgradedCapacity || repairedInstallations) movementHistory.Reset(state.World);
         else movementHistory.Load(slot.MovementHistory, state.World);
-        AutoSave();
-        return View();
+        using (ClientRequestMetrics.Measure("load.autoSave")) AutoSave();
+        using (ClientRequestMetrics.Measure("load.view")) return View();
     }
     private object Save(ClientCommand command)
     {
@@ -218,20 +257,32 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             throw new RuleViolation("save.mode", "Save mode does not match the current game");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         tutorialCheckpoint = command.Tutorial;
-        var slot = new ClientSlot(current.Session.World.ScenarioId, country, SessionSave.Encode(current.Session), movementHistory.Save(), tutorialCheckpoint,
+        SessionSave.Prepared prepared;
+        using (ClientRequestMetrics.Measure("save.encodeSession")) prepared = SessionSave.Prepare(current.Session);
+        using var encoded = prepared;
+        var slot = new ClientSlot(current.Session.World.ScenarioId, country, [], movementHistory.Save(), tutorialCheckpoint,
             current.Session.World.Round, DateTimeOffset.Now, current.Session.World.LocalMultiplayer?.HumanFactions,
-            FactionCountries(current.Session.World).GetValueOrDefault(current.Session.PlayerFaction), current.TechnologySnapshot, modName, saveIdentity);
+            FactionCountries(current.Session.World).GetValueOrDefault(current.Session.PlayerFaction), current.TechnologySnapshot, modName, saveIdentity,
+            savedRuleProfiles == null ? null : RuleProfiles(current.Session.World));
         string temporary = path + ".tmp";
-        using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None)) { JsonSerializer.Serialize(stream, slot, Json); stream.Flush(true); }
-        if (File.Exists(path)) File.Replace(temporary, path, path + ".bak"); else File.Move(temporary, path);
+        using (ClientRequestMetrics.Measure("save.writeAndFlush"))
+        using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None)) { WriteGeneratedSlot(stream, slot, encoded.WriteTo); stream.Flush(true); }
+        using (ClientRequestMetrics.Measure("save.replace"))
+        { if (File.Exists(path)) File.Replace(temporary, path, path + ".bak"); else File.Move(temporary, path); }
         return new { saved = true };
     }
     private LegacyScenarioStart Require() => game ?? throw new RuleViolation("client.no_session", "No game is open");
     private object Action(ClientCommand command)
     {
         var current = Require(); var session = current.Session; var world = session.World; var rules = current.Rules;
+        using var isolated = PlanningScope.BeginIsolatedExecution(world, content.Extensions.Bus, rules.Ai,
+            rules.Production[world.ActiveFaction], rules.Turns, rules.Battle);
         if (command.Op == "state") return View();
         if (command.Revision != session.Revision) throw new RuleViolation("client.stale", "State changed; refresh the command");
+        // Story/event confirmation can resume a turn and reconcile conditions
+        // during Commit. Include branches returning before ordinary unit actions.
+        using var actionConditions = content.Extensions.Bus.Scripts is ExtensionScriptRuntime
+            ? content.Extensions.Bus.Scripts.BeginScenarioConditionBatch() : null;
         if (command.Op is "story_next" or "story_choice" or "story_skip")
         {
             var advanced = StoryPlayback.Advance(world, command.Offer!, command.Tag!, command.Op == "story_choice" ? command.Target : null,
@@ -253,7 +304,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
         if (StoryPlayback.Current(world) != null) throw new RuleViolation("story.pending", "请先完成当前剧情");
         if (command.Op == "order_response")
         {
-            Commit(CommandOrders.Respond(world, command.Revision, command.Mode == 1, content.Extensions.Bus, rules.Movement, rules.Battle));
+            Commit(CommandOrders.Respond(world, world.Revision, command.Mode == 1, content.Extensions.Bus, rules.Movement, rules.Battle));
             AutoSave(); return View();
         }
         if (world.PendingOrderAction != null && command.Op != "select") throw new RuleViolation("orders.reaction", "请先决定是否发动被动技能");
@@ -288,13 +339,15 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             }
             if (active.Human || world.PendingDialogue != null) throw new RuleViolation("client.ai_turn", "AI does not own the active turn");
             var production = rules.Production[active.Id];
+            using var transaction = PlanningScope.BeginContentStep(content.Extensions.Bus,
+                rules.Ai, production, rules.Turns, rules.Battle);
             var plan = WorldAi.PlanStep(world, rules.Ai, production, rules.Turns);
             var combat = AiCombat(world, plan);
             Commit(WorldAi.ExecuteStep(world, plan, rules.Ai, production, rules.Turns, rules.Battle)); return View(world, combat: combat);
         }
         if (active.Id != session.PlayerFaction || !active.Human) throw new RuleViolation("client.player_turn", "Player does not own the active turn");
         if (PlayerAi.Pending(world)) throw new RuleViolation("player_ai.ending", "请先停止执行再操作单位");
-        if (command.Op is "declare_war" or "demand_surrender" or "purchase_surrender") return DiplomacyAction(command);
+        if (command.Op is "declare_war" or "demand_surrender" or "purchase_surrender" or "send_aid") return DiplomacyAction(command);
         if (command.Op is "equip" or "unequip")
         {
             CommitSession(BattleEquipment.Change(session, session.Revision, command.Unit!, command.Commander!, command.Item!, command.Op == "equip", rules.Roster));
@@ -332,12 +385,31 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             AutoSave();
             return View();
         }
-        var preview = command.Op == "attack" ? WorldBattle.Preview(world, world.Revision, command.Unit!, command.Target!, rules.Battle) : null;
-        WorldChange action = command.Op switch
+        // The built-in Lua runtime reads snapshots and returns effects as data.
+        using var validation = command.Op is "move" or "attack" or "skill" or "end" ? PlanningScope.BeginValidation(
+            content.Extensions.Bus.Scripts is null or ExtensionScriptRuntime
+            && rules.Movement.Extensions?.Scripts is null or ExtensionScriptRuntime
+            && rules.Movement.Victory.Scripts is null or ExtensionScriptRuntime
+            && rules.Turns.Extensions?.Scripts is null or ExtensionScriptRuntime
+            && rules.Turns.Victory.Scripts is null or ExtensionScriptRuntime
+            && rules.Battle.Combat.Extensions?.Scripts is null or ExtensionScriptRuntime
+            && rules.Battle.Victory.Scripts is null or ExtensionScriptRuntime
+            && PlanningScope.CanQueryWorld(world)) : null;
+        BattlePreview? preview = null;
+        if (command.Op == "attack")
+        {
+            using var phase = ClientRequestMetrics.Measure("attackPreview");
+            preview = WorldBattle.Preview(world, world.Revision, command.Unit!, command.Target!, rules.Battle);
+        }
+        WorldChange action;
+        using (ClientRequestMetrics.Measure("execute"))
+        action = command.Op switch
         {
             "skill" => WorldSkillActions.Execute(world, world.Revision, command.Unit!, command.Offer!, command.Target, content.Extensions.Bus, rules.Movement,
                 command.Cell < 0 ? null : command.Cell, command.Units, command.SecondaryTarget,rules.Battle),
-            "move" => WorldActions.Move(world, world.Revision, command.Unit!, command.Cell, rules.Movement),
+            "move" => WorldActions.MoveWithRange(world, world.Revision, command.Unit!, command.Cell, rules.Movement,
+                movementPreview is { } previewRange && ReferenceEquals(previewRange.World, world) && previewRange.Unit == command.Unit
+                    && ReferenceEquals(previewRange.Rules, rules.Movement) ? previewRange.Range : null),
             "disband" => WorldDisband.Execute(world, world.Revision, command.Unit!, DisbandConfiguration()),
             "attack" => WorldBattle.Attack(world, world.Revision, command.Unit!, command.Target!, rules.Battle),
             "end" => PlayerAi.BeginEnd(world, world.Revision, rules.Turns, rules.Ai),
@@ -350,9 +422,13 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             _ => throw new RuleViolation("client.command", "Unknown action")
         };
         int[]? movedPath = command.Op == "move" ? action.Movements.Single(m => m.Unit == command.Unit).Path.ToArray() : null;
+        // Revision and the player-control action stamp are outside the script's query API.
+        bool scenarioChecked = movedPath != null && ReferenceEquals(action.ScenarioCheckedState, action.State)
+            && content.Extensions.Bus.Scripts is null or ExtensionScriptRuntime
+            && ReferenceEquals(rules.Movement.Extensions?.Scripts, content.Extensions.Bus.Scripts);
         if (command.Op != "end") action = action with { State = PlayerAi.MarkAction(action.State,
             command.Unit ?? world.Units.FirstOrDefault(u => u.Owner == active.Id && u.Cell == command.Cell)?.Id) };
-        Commit(action);
+        Commit(action, scenarioChecked: scenarioChecked);
         if (movedPath != null)
             movementHistory.Record(world, game!.Session.World, command.Unit!, movedPath, game.Notices);
         if (command.Op == "attack") movementHistory.Attack(command.Unit!);
@@ -363,12 +439,17 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             counterLayer = WorldUnitLayers.AttackLayer(world, world.Units.Single(u => u.Id == preview.Defender), world.Units.Single(u => u.Id == preview.Attacker), true),
             damage = preview.Main.DefenderDamage, counterDamage = preview.Main.AttackerDamage,
             critical = preview.Main.OffensiveProc && !preview.Main.DefensiveProc, counterCritical = false,
-            splashTarget = preview.SplashTarget, splashDamage = preview.SplashDamage });
+            splashTarget = preview.SplashTarget, splashDamage = preview.SplashDamage },
+            deferMoveNavigation: movedPath != null && command.DeferMoveNavigation);
     }
-    private WorldChange PrepareChange(WorldChange change)
+    private WorldChange PrepareChange(WorldChange change, bool scenarioChecked = false)
     {
+        using var phase = ClientRequestMetrics.Measure("eventsAndReconcile");
         var current = Require();
-        var scenarioChange = ScenarioRules.Evaluate(change.State, content.Extensions.Bus.Scripts);
+        var scripts = content.Extensions.Bus.Scripts;
+        var scenarioChange = scenarioChecked
+            ? new WorldChange(change.State, Array.Empty<WorldNotice>())
+            : ScenarioRules.Evaluate(change.State, scripts);
         change = new(scenarioChange.State, change.Notices.Concat(scenarioChange.Notices).ToArray());
         bool dispatchEvents = content.Extensions.Bus.Skills.Count > 0 || content.Extensions.Bus.Statuses.Count > 0;
         bool changedDiplomacy = change.Notices.Any(n => n.Kind is "diplomacy.war" or "diplomacy.accepted" or "diplomacy.refused");
@@ -385,9 +466,12 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
                         world = content.Extensions.Bus.Dispatch(world, notice.Kind == "unit.destroyed" ? "unit.destroyed" : "unit.damaged",
                             before.Id, new Ew4Random(world.RandomState), eventSource: before);
             }
-            var scenarioEvents = ScenarioRules.Evaluate(world, content.Extensions.Bus.Scripts);
+            bool needsScenarioCheck = !ReferenceEquals(world, scenarioChange.State) || scenarioChange.Notices.Count != 0
+                || scripts is not (null or ExtensionScriptRuntime);
+            var scenarioEvents = needsScenarioCheck ? ScenarioRules.Evaluate(world, scripts) : scenarioChange;
             world = scenarioEvents.State;
-            change = change with { Notices = change.Notices.Concat(scenarioEvents.Notices).ToArray() };
+            if (scenarioEvents.Notices.Count != 0)
+                change = change with { Notices = change.Notices.Concat(scenarioEvents.Notices).ToArray() };
             if ((changedDiplomacy || current.Rules.Turns.Victory.Custom != null || world.ScenarioEvents.Count > 0) && world.Outcome == BattleOutcome.Continue && world.PendingDialogue == null)
             {
                 var outcome = WorldVictory.Evaluate(world, current.Rules.Turns.PlayerCamp!, current.Rules.Turns.Victory, current.Rules.Turns.NeutralCamps);
@@ -404,11 +488,13 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
         return change with { State = PlanningScope.WithRevision(DemandDiplomacy.Initialize(PlayerAi.Reconcile(
             LocalMultiplayerGame.Resolve(change.State, current.Rules.Turns.Victory))), checked(current.Session.World.Revision + 1)) };
     }
-    private void Commit(WorldChange change, bool autoSave = true)
+    private void Commit(WorldChange change, bool autoSave = true, bool scenarioChecked = false)
     {
+        using var phase = ClientRequestMetrics.Measure("commit");
+        using var attribution = RuleMetrics.Attribute("commit");
         var current = Require();
         movementBase = current.Session.World; executedMovements = change.Movements;
-        change = PrepareChange(change);
+        change = PrepareChange(change, scenarioChecked);
         var session = SessionActions.CommitWorld(current.Session, current.Session.Revision, change);
         InstallSession(current, session.State, change.Notices, autoSave);
     }
@@ -423,6 +509,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
     }
     private void InstallSession(LegacyScenarioStart current, GameSession next, IReadOnlyList<WorldNotice> notices, bool autoSave = true)
     {
+        using var phase = ClientRequestMetrics.Measure("sessionInstall");
         var settled = SettleBattle(next, current.Session.World);
         StoreAccount(settled.Account);
         game = current with { Session = settled, Notices = notices };
@@ -439,19 +526,30 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
     private object Selection(int cell, string? unitId = null)
     {
         var current = Require(); var world = current.Session.World;
+        using var validation = PlanningScope.BeginValidation(content.Extensions.Bus.Scripts is null or ExtensionScriptRuntime
+            && current.Rules.Movement.Extensions?.Scripts is null or ExtensionScriptRuntime);
         if (cell < 0 || cell >= world.Cells.Count) throw new RuleViolation("map.cell", "Cell outside map");
         bool ready = world.Phase == TurnPhase.Active && world.PendingDialogue == null && world.ActiveFaction == current.Session.PlayerFaction;
         var occupants = world.Units.Where(u => u.Cell == cell).ToArray();
         var unit = unitId != null ? occupants.SingleOrDefault(u => u.Id == unitId)
             ?? throw new RuleViolation("selection.unit", "Selected unit is not at this cell")
             : WorldUnitLayers.Enabled(world) ? occupants.OrderBy(u => WorldUnitLayers.Air(world, u)).FirstOrDefault() : occupants.FirstOrDefault();
-        var offers = ready ? current.Rules.Recruitment[world.ActiveFaction].Values.Where(o => WorldActions.CanRecruit(world, cell, o))
+        var offers = ready ? WorldActions.AvailableRecruitment(world, cell, current.Rules.Recruitment[world.ActiveFaction].Values.ToArray())
             .Select(o => new { o.Id, profile = o.Template?.Profile.Id, Cost=WorldActions.RecruitmentCost(world,cell,o,content.Extensions.Bus) }).ToArray() : [];
         var occupied = world.Units.Select(u => u.Cell).ToHashSet();
-        var range = ready && unit?.Owner == world.ActiveFaction
-            ? WorldActions.Reachable(world, unit.Id, current.Rules.Movement).Keys.Where(c => c != unit.Cell && (WorldUnitLayers.Enabled(world)
-                ? WorldUnitLayers.HasSpace(world, unit.Combatant.Profile, unit.Owner, c, unit.Id) : !occupied.Contains(c))).ToArray() : [];
-        var targets = ready && unit?.Owner == world.ActiveFaction ? AttackTargets(world, unit).Select(u => u.Cell).ToArray() : [];
+        int[] range = [];
+        movementPreview = null;
+        if (ready && unit?.Owner == world.ActiveFaction)
+        {
+            var rules = current.Rules.Movement;
+            var reachable = WorldActions.Reachable(world, unit.Id, rules);
+            if (rules.Extensions?.Scripts is null or ExtensionScriptRuntime)
+                movementPreview = (world, unit.Id, rules, reachable);
+            range = reachable.Keys.Where(c => c != unit.Cell && (WorldUnitLayers.Enabled(world)
+                ? WorldUnitLayers.HasSpace(world, unit.Combatant.Profile, unit.Owner, c, unit.Id) : !occupied.Contains(c))).ToArray();
+        }
+        var attackTargets = ready && unit?.Owner == world.ActiveFaction ? AttackTargets(world, unit).ToArray() : [];
+        var targets = attackTargets.Select(u => u.Cell).ToArray();
         var disbandRules = DisbandConfiguration();
         var refund = ready && unit != null && WorldDisband.CanDisband(world, unit.Id, disbandRules)
             ? WorldDisband.Refund(unit, disbandRules.RecruitmentCosts[unit.Combatant.Profile.Id]) : null;
@@ -479,7 +577,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             ? "解散后本回合内不能再建造要塞。" : null;
         return new { cell, range, targets, offers, disband = refund, disbandWarning,
             occupants = WorldUnitLayers.Enabled(world) ? occupants.Select(u => new { u.Id, layer = WorldUnitLayers.Layer(world, u.Combatant.Profile) }).ToArray() : [],
-            targetUnits = ready && unit?.Owner == world.ActiveFaction ? AttackTargets(world, unit).Select(u => u.Id).ToArray() : [],
+            targetUnits = attackTargets.Select(u => u.Id).ToArray(),
             actionQuotes = new { train = trainingQuote, upgrade = upgradeQuote, transport = transportQuote },
             items = ready && unit?.Owner == world.ActiveFaction && unit.Combatant.ConstructionTurns == 0,
             skills = ready && unit?.Owner == world.ActiveFaction ? ActiveSkills(world, unit) : [],
@@ -500,8 +598,23 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             && AttackLegality.Check(true, true, unit.Combatant.ConstructionTurns, unit.Acted, unit.Morale.Effective,
                 map.Distance(unit.Cell, target.Cell), unit.Combatant.Profile.MinimumRange, unit.Combatant.MaximumRange) == AttackBlock.None);
     }
-    private object View(WorldState? previous = null, object? movementOverride = null, object? combat = null, WorldState? cellDeltaFrom = null, string? suppliedUnit = null)
+    private static bool CanNavigate(GameSession session) => session.World.Phase == TurnPhase.Active
+        && session.World.ActiveFaction == session.PlayerFaction && session.World.PendingDialogue == null;
+
+    private object UnitNavigation(long revision)
     {
+        var current = Require();
+        var session = current.Session;
+        if (revision != session.Revision) throw new RuleViolation("client.stale", "State changed; refresh the command");
+        IReadOnlyCollection<string> units = CanNavigate(session)
+            ? WorldActions.MovableUnits(session.World, session.PlayerFaction, current.Rules.Movement) : [];
+        return new { revision, units };
+    }
+
+    private object View(WorldState? previous = null, object? movementOverride = null, object? combat = null, WorldState? cellDeltaFrom = null,
+        string? suppliedUnit = null, bool deferMoveNavigation = false)
+    {
+        using var phase = ClientRequestMetrics.Measure("view");
         var current = Require(); var session = current.Session; var world = session.World;
         cellDeltaFrom ??= deltaBase;
         var battle = RequestBattle(world.ScenarioId);
@@ -575,8 +688,10 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             return new { income, defense = current.Rules.Battle.Context.Buildings.FirstOrDefault(b => b.Kind == cell.BuildingKind && b.Level == cell.BuildingLevel)?.Percent ?? level?.DefensePercent ?? 0, penalties,
                 armyCapacity = WorldArmyCapacity.BuildingCapacity(world, cell) };
         }
-        var navigationMoves = world.Phase == TurnPhase.Active && world.ActiveFaction == session.PlayerFaction
-            && world.PendingDialogue == null
+        bool canNavigate = CanNavigate(session);
+        bool navigationPending = canNavigate && deferMoveNavigation
+            && current.Rules.Movement.Extensions?.Scripts is null or ExtensionScriptRuntime;
+        var navigationMoves = canNavigate && !navigationPending
             ? WorldActions.MovableUnits(world, session.PlayerFaction, current.Rules.Movement).ToHashSet()
             : new HashSet<string>();
         var unitsAt = world.Units.ToLookup(u => u.Cell);
@@ -627,29 +742,50 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             buildingImage = BuildingImage(i, c), c.BuildingConstructionTurns, c.BuildingRecruitsThisTurn,
             buildingMaximumLevel = c.BuildingKind != null && world.Construction?.Buildings.TryGetValue(c.BuildingKind, out var customBuilding) == true ? customBuilding.Levels.Count : (int?)null,
             buildingStyle = sites.TryGetValue(i, out var site) ? site.State7 : 1 };
-        var unitViews = world.Units.Select(u => JsonSerializer.SerializeToElement(new { u.Id, u.Owner, u.Cell, profile = u.Combatant.Profile.Id, category = u.Combatant.Profile.Category,
-            layer = WorldUnitLayers.Enabled(world) ? WorldUnitLayers.Layer(world, u.Combatant.Profile) : null,
-            occupiedLayers = WorldUnitLayers.Enabled(world) ? WorldUnitLayers.Occupies(world, u.Combatant.Profile) : null,
+        UnitView PresentUnit(UnitState u)
+        {
+            var profile = u.Combatant.Profile;
+            bool layered = WorldUnitLayers.Enabled(world);
+            var occupiedLayers = layered ? WorldUnitLayers.Occupies(world, profile) : null;
+            var flags = new UnitViewFlags(layered ? WorldUnitLayers.Layer(world, profile) : null, PlayerAi.Managed(world, u), CanAttack(u),
+                navigationPending && u.Owner == session.PlayerFaction ? (bool?)null : navigationMoves.Contains(u.Id),
+                u.Objective ? 1 : originalUnits.TryGetValue(u.Id, out var markedUnit) && markedUnit.Objective == 2 ? 2 : 0,
+                originalUnits.TryGetValue(u.Id, out var source) ? source.Facing : 1, CommanderDefinitionId(u),
+                session.Account.Roster.FirstOrDefault(c => c.Id == u.CommanderId) is OwnedCommander owned
+                    ? content.Catalogs.Accounts.Rules().Definitions[owned.DefinitionId].DisplayName
+                    : u.CommanderId == u.Id + ".commander" && originalUnits.TryGetValue(u.Id, out var commanded)
+                    && content.Catalogs.Runtime.Commanders.TryGetValue(commanded.Commander, out var commander) ? commander.Definition.DisplayName
+                    : tavernCommanders.GetValueOrDefault(u.CommanderId ?? "")?.Definition.DisplayName
+                        ?? world.Commanders.FirstOrDefault(c => c.Id == u.CommanderId)?.DisplayName);
+            // Maneuver descriptions read other units. All other unit fields either come
+            // from the immutable unit snapshot or are compared explicitly above.
+            if (deltaBase != null && u.Maneuvers.Count == 0 && deliveredUnits.TryGetValue(u.Id, out var prior)
+                && ReferenceEquals(prior.Unit, u) && prior.Flags == flags
+                && (occupiedLayers == null ? prior.OccupiedLayers == null
+                    : prior.OccupiedLayers != null && occupiedLayers.SequenceEqual(prior.OccupiedLayers)))
+                return prior;
+            var data = JsonSerializer.SerializeToElement(new { u.Id, u.Owner, u.Cell, profile = profile.Id, category = profile.Category,
+            primaryType = profile.TypeRules?.PrimaryType ?? profile.Category,
+            primaryTypes = profile.TypeRules?.PrimaryTypes ?? new[] { profile.TypeRules?.PrimaryType ?? profile.Category }, types = UnitTypes.Ids(profile).ToArray(),
+            unitTypes = profile.TypeRules?.Types.Select(t => new { id = t.Id, name = content.Label(t.NameKey), primary = profile.TypeRules.IsPrimary(t.Id) }).ToArray(),
+            flags.Layer, occupiedLayers,
             skills = SkillViews(u.Combatant), statuses = StatusViews(u.Combatant).Concat(ManeuverViews(world, u)).ToArray(), traits = u.Combatant.Profile.Traits.Where(content.Extensions.Bus.Skills.ContainsKey)
                 .Select(id => SkillView(new SkillSlot(id, "trait." + id))).ToArray(),
             attack = AttackView(u.Combatant),
             health = u.Combatant.Health, maxHealth = u.Combatant.MaximumHealth, maximumRange = u.Combatant.MaximumRange,
             movement = u.ExtensionMovementLimit ?? u.Combatant.Profile.Movement,
             u.Combatant.ConstructionTurns, u.RemainingMovement, u.Acted, u.CommanderId, u.Transport, u.Burning, u.Objective,
-            aiControlled = PlayerAi.Managed(world, u), aiPolicy = PlayerAi.Order(u).Policy, aiGoal = PlayerAi.Order(u).Goal, aiGoals = PlayerAi.Targets(PlayerAi.Order(u)), aiTask = PlayerAi.Order(u).TaskId,
-            objectiveMarker = u.Objective ? 1 : originalUnits.TryGetValue(u.Id, out var markedUnit) && markedUnit.Objective == 2 ? 2 : 0,
+            aiControlled = flags.Managed, aiPolicy = PlayerAi.Order(u).Policy, aiGoal = PlayerAi.Order(u).Goal, aiGoals = PlayerAi.Targets(PlayerAi.Order(u)), aiTask = PlayerAi.Order(u).TaskId,
+            flags.ObjectiveMarker,
             canMove = (u.Combatant.Profile.Category != "fort" || WorldUnitLayers.Air(world, u)) && u.RemainingMovement > 0 && u.Morale.Effective != -3 && u.Combatant.ConstructionTurns == 0,
-            canAttack = CanAttack(u), canNavigateMove = navigationMoves.Contains(u.Id), veterancy = u.Veterancy, morale = u.Morale.Effective,
-            facing = originalUnits.TryGetValue(u.Id, out var source) ? source.Facing : 1,
-            commanderDefinitionId = CommanderDefinitionId(u),
-            commanderImage = session.Account.Roster.FirstOrDefault(c => c.Id == u.CommanderId) is OwnedCommander owned
-                ? content.Catalogs.Accounts.Rules().Definitions[owned.DefinitionId].DisplayName
-                : u.CommanderId == u.Id + ".commander" && originalUnits.TryGetValue(u.Id, out var commanded)
-                && content.Catalogs.Runtime.Commanders.TryGetValue(commanded.Commander, out var commander) ? commander.Definition.DisplayName
-                : tavernCommanders.GetValueOrDefault(u.CommanderId ?? "")?.Definition.DisplayName
-                    ?? world.Commanders.FirstOrDefault(c => c.Id == u.CommanderId)?.DisplayName }, Json)).ToArray();
-        pendingUnits = unitViews.ToDictionary(u => u.GetProperty("id").GetString()!, StringComparer.Ordinal);
+            flags.CanAttack, flags.CanNavigateMove, veterancy = u.Veterancy, morale = u.Morale.Effective,
+            flags.Facing, flags.CommanderDefinitionId, flags.CommanderImage }, Json);
+            return new(u, flags, occupiedLayers, data);
+        }
+        var unitViews = world.Units.Select(PresentUnit).ToArray();
+        pendingUnits = unitViews.ToDictionary(u => u.Unit.Id, StringComparer.Ordinal);
         viewBuilt = true;
+        pendingViewToken = Guid.NewGuid().ToString("N");
         return new
         {
             session.Revision, scenario = world.ScenarioId, map = content.MapNames[battle.MapId], world.Width, world.Height,
@@ -692,13 +828,21 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
                 flagImage = f.Appearance?.FlagImage ?? (f.Appearance?.Flag == null ? content.Country(countryIds[f.Id])?.FlagImage : null),
                 color = (f.Appearance?.Color ?? content.Country(countryIds[f.Id])?.Color) is string color ? ScenarioFactions.PackedColor(color) : factionColors.GetValueOrDefault(f.Id) }),
             baseRevision = deltaBase == null ? (long?)null : deliveredRevision,
+            baseViewToken = deltaBase == null ? null : deliveredViewToken,
+            navigationPending,
             cells = cellDeltaFrom == null ? world.Cells.Select(CellView).ToArray() : null,
-            cellUpdates = cellDeltaFrom == null ? null : world.Cells.Select((c, i) => (c, i))
-                .Where(p => p.c != cellDeltaFrom.Cells[p.i] || world.Jurisdictions?.CellCenters[p.i] != cellDeltaFrom.Jurisdictions?.CellCenters[p.i]
-                    || (economicCommanders.GetValueOrDefault(p.i)?.Support.IncomeMultiplier ?? 1f) != previousEconomics!.GetValueOrDefault(p.i, 1f))
-                .Select(p => new { cell = p.i, value = CellView(p.c, p.i) }).ToArray(),
-            units = deltaBase == null ? unitViews : null,
-            unitUpdates = deltaBase == null ? null : unitViews.Where(u => !deliveredUnits.TryGetValue(u.GetProperty("id").GetString()!, out var prior) || !JsonElement.DeepEquals(prior, u)).ToArray(),
+            cellUpdates = cellDeltaFrom == null ? null : WorldExecutionContext.ChangedCells(
+                ReferenceEquals(cellDeltaFrom, deliveredWorld) ? deliveredCells! : cellDeltaFrom.Cells, world.Cells)
+                .Concat(world.Jurisdictions == null && cellDeltaFrom.Jurisdictions == null ? Array.Empty<int>()
+                    : Enumerable.Range(0, world.Cells.Count).Where(i => world.Jurisdictions?.CellCenters[i] != cellDeltaFrom.Jurisdictions?.CellCenters[i]))
+                .Concat(economicCommanders.Keys.Concat(previousEconomics!.Keys).Distinct().Where(i =>
+                    (economicCommanders.GetValueOrDefault(i)?.Support.IncomeMultiplier ?? 1f) != previousEconomics.GetValueOrDefault(i, 1f)))
+                .Distinct().OrderBy(i => i).Select(i => new { cell = i, value = CellView(world.Cells[i], i) }).ToArray(),
+            units = deltaBase == null ? unitViews.Select(u => u.Data).ToArray() : null,
+            unitUpdates = deltaBase == null ? null : unitViews
+                .Where(u => !deliveredUnits.TryGetValue(u.Unit.Id, out var prior)
+                    || !ReferenceEquals(prior, u) && !JsonElement.DeepEquals(prior.Data, u.Data))
+                .Select(u => u.Data).ToArray(),
             removedUnits = deltaBase == null ? null : deliveredUnits.Keys.Where(id => !pendingUnits.ContainsKey(id)).ToArray(),
             unitOrder = deltaBase == null ? null : world.Units.Select(u => u.Id).ToArray(),
             notices = current.Notices

@@ -15,6 +15,56 @@ internal static class ValidationReuseChecks
             throw new InvalidOperationException("Expected " + code);
         }
         var fixture = WorldChecks.Example();
+        var cellValues = fixture.Cells.ToArray();
+        var changingCells = fixture with { Cells = cellValues };
+        changingCells.Validate();
+        var validCell = cellValues[1];
+        cellValues[1] = validCell with { Environment = -1 };
+        Reject(changingCells.Validate, "world.cell");
+        cellValues[1] = validCell with { Terrain = validCell.Terrain with { TerrainCost = 0 } };
+        Reject(changingCells.Validate, "world.cell");
+        cellValues[1] = validCell with { IncomeOverride = new(-1, 0, 0) };
+        Reject(changingCells.Validate, "resources.negative");
+        cellValues[1] = validCell with { Owner = "missing" };
+        Reject(changingCells.Validate, "world.cell");
+        cellValues[1] = validCell;
+        changingCells.Validate();
+        Check(WorldSave.Encode(changingCells).SequenceEqual(WorldSave.Encode(fixture)), "cell value cache preserves saved bytes");
+
+        var centers = Enumerable.Repeat(0, fixture.Cells.Count).ToArray();
+        var jurisdiction = new TerritorialJurisdictions { CenterCaptureVersion = 2, CellCenters = centers };
+        var fixedCells = fixture.Cells.Select((c, i) => i == 0 ? c with { BuildingKind = "city", BuildingLevel = 1 } : c).ToArray();
+        var originalJurisdictionWorld = fixture with { Cells = fixedCells, Jurisdictions = jurisdiction };
+        originalJurisdictionWorld.Validate();
+        var ownedJurisdiction = jurisdiction.Copy();
+        var fixedWorld = originalJurisdictionWorld with { Jurisdictions = ownedJurisdiction };
+        fixedWorld.Validate(); fixedWorld.Validate();
+        centers[1] = 999;
+        Reject(originalJurisdictionWorld.Validate, "territory.jurisdictions");
+        fixedWorld.Validate();
+        var copiedJurisdiction = ownedJurisdiction.Copy();
+        ((int[])copiedJurisdiction.CellCenters)[1] = 999;
+        Reject(() => copiedJurisdiction.Validate(fixedWorld), "territory.jurisdictions");
+        fixedWorld.Validate();
+        Check(ownedJurisdiction.CellCenters[1] == 0, "jurisdiction structural snapshots retain copy isolation");
+        fixedCells[0] = fixedCells[0] with { BuildingKind = null };
+        Reject(fixedWorld.Validate, "territory.jurisdictions");
+        fixedCells[0] = fixedCells[0] with { BuildingKind = "city", Terrain = fixedCells[0].Terrain with { Active = false } };
+        Reject(fixedWorld.Validate, "territory.jurisdictions");
+        Reject(() => (ownedJurisdiction with { CellCenters = centers }).Validate(fixture), "territory.jurisdictions");
+
+        var firstDefinition = ScenarioRules.Copy(new ScriptedScenarioEvent { Id = "first" });
+        var dependentDefinition = ScenarioRules.Copy(new ScriptedScenarioEvent { Id = "second",
+            Condition = new() { Type = "event_completed", Key = "first" } });
+        var definitions = new[] { firstDefinition, dependentDefinition };
+        ScenarioRules.ValidateDefinitions(definitions);
+        ScenarioRules.ValidateDefinitions(definitions);
+        definitions[0] = ScenarioRules.Copy(firstDefinition with { Id = "other" });
+        Reject(() => ScenarioRules.ValidateDefinitions(definitions), "scenario.condition");
+        definitions[0] = firstDefinition;
+        ScenarioRules.ValidateDefinitions(definitions);
+        definitions[1] = dependentDefinition with { Condition = new() { Type = "unknown" } };
+        Reject(() => ScenarioRules.ValidateDefinitions(definitions), "scenario.condition");
         var bands = new[] { new AttackBand(0, 5) };
         var slots = new[] { new SkillSlot("skill", "template") };
         var traits = new[] { "trait" };

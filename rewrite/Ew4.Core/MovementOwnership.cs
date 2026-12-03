@@ -7,20 +7,40 @@ namespace Ew4.Core;
 // The only mutation capability is SetOwner; sealing revokes it before a proof escapes.
 internal sealed class OwnershipBuffer
 {
-    private readonly CellState[] cells;
+    private readonly IReadOnlyList<CellState> source;
+    private CellState[]? cells;
     private readonly HashSet<int> touched = new();
     private bool sealedBuffer;
-    internal OwnershipBuffer(IReadOnlyList<CellState> source) { cells = source.ToArray(); }
-    internal CellState this[int index] => cells[index];
+    internal OwnershipBuffer(IReadOnlyList<CellState> source)
+    {
+        this.source = source;
+        // Only engine-owned immutable input can defer the copy. A caller wrapper
+        // still snapshots immediately, before the caller could replace its entries.
+        if (source is not FrozenWorldCells || !PlanningScope.FrozenSnapshots) CopyCells();
+    }
+    private void CopyCells()
+    {
+        cells = source.ToArray();
+        RuleMetrics.Count("ownership.arraysCreated");
+        RuleMetrics.Count("ownership.copiedCells", source.Count);
+    }
+    internal CellState this[int index] => cells == null ? source[index] : cells[index];
     internal IEnumerable<int> Touched => touched;
     internal void SetOwner(int index, string? owner)
     {
         if (sealedBuffer) throw new InvalidOperationException("Ownership buffer is sealed");
-        if (cells[index].Owner == owner) return;
-        cells[index] = cells[index] with { Owner = owner };
+        if (this[index].Owner == owner) return;
+        if (cells == null) CopyCells();
+        cells![index] = cells[index] with { Owner = owner };
         touched.Add(index);
     }
-    internal IReadOnlyList<CellState> Seal() { sealedBuffer = true; return Array.AsReadOnly(cells); }
+    internal IReadOnlyList<CellState> Seal()
+    {
+        if (sealedBuffer) throw new InvalidOperationException("Ownership buffer is sealed");
+        sealedBuffer = true;
+        if (cells == null) { RuleMetrics.Count("ownership.sharedUnchanged"); return source; }
+        return PlanningScope.FrozenSnapshots ? FrozenWorldCells.TakeOwnership(cells, source, touched) : Array.AsReadOnly(cells);
+    }
 }
 
 internal sealed class MovementOwnership

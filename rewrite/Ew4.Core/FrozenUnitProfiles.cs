@@ -18,7 +18,8 @@ internal static class FrozenUnitProfiles
         if (certificates.TryGetValue(source, out _)) return source;
         var copy = source with
         {
-            SkillSlots = System.Array.AsReadOnly(source.SkillSlots.ToArray()),
+            TypeRules = source.TypeRules?.Copy(),
+            SkillSlots = NativeSkillComposition.FreezeSlots(source.SkillSlots),
             LegacySkillOverrides = System.Array.AsReadOnly(source.LegacySkillOverrides.ToArray()),
             AttackBands = System.Array.AsReadOnly(source.AttackBands.ToArray()),
             Traits = System.Array.AsReadOnly(source.Traits.ToArray()),

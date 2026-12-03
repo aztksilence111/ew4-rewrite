@@ -5,8 +5,9 @@ using System.Runtime.CompilerServices;
 
 namespace Ew4.Core;
 
-// Only synchronous, built-in operations can reuse validated objects. No dynamic
-// proof survives the call, and untrusted nested calls suspend the outer scope.
+// Validation/query proofs and immutable snapshot ownership are independent.
+// Only synchronous built-in operations reuse proofs. Certified script adapters
+// may share owned cells while retaining full validation and callback isolation.
 internal sealed class PlanningScope : IDisposable
 {
     [ThreadStatic] private static PlanningScope? current;
@@ -15,38 +16,117 @@ internal sealed class PlanningScope : IDisposable
     private readonly ConditionalWeakTable<WorldState, PlanningQueries>? queries;
     private readonly HashSet<object>? projections;
     private readonly bool snapshots;
-    private PlanningScope(bool enabled, bool snapshots = false)
+    private readonly HashSet<WorldState>? isolatedWorlds;
+    private PlanningScope(bool enabled, bool snapshots = false, bool reuseQueries = true, bool inheritSnapshots = true,
+        bool readQueries = false, bool ownedCandidate = false, bool isolatedExecution = false)
     {
         previous = current;
-        validated = enabled && (previous == null || previous.validated != null)
-            ? previous?.validated ?? new(IdentityComparer.Instance) : null;
-        queries = validated == null ? null : previous?.queries ?? new();
-        projections = validated == null ? null : previous?.projections ?? new(IdentityComparer.Instance);
-        this.snapshots = validated != null && (snapshots || previous?.snapshots == true);
+        validated = enabled && (ownedCandidate || previous == null || previous.validated != null)
+            ? ownedCandidate ? new(IdentityComparer.Instance) : previous?.validated ?? new(IdentityComparer.Instance) : null;
+        queries = !reuseQueries || !(enabled || readQueries) || previous != null && previous.queries == null
+            ? null : previous?.queries ?? new();
+        projections = validated == null ? null : ownedCandidate ? new(IdentityComparer.Instance) : previous?.projections ?? new(IdentityComparer.Instance);
+        this.snapshots = snapshots || inheritSnapshots && previous?.snapshots == true;
+        isolatedWorlds = isolatedExecution ? new(IdentityComparer.Instance) : enabled || readQueries ? previous?.isolatedWorlds : null;
+        RuleMetrics.Count(validated == null ? "planning.scope.fullValidation" : "planning.scope.reuseValidation");
+        RuleMetrics.Count(this.snapshots ? "planning.scope.frozenSnapshots" : "planning.scope.arraySnapshots");
         // A disabled subtree may invoke caller code that mutates shared input.
         // Invalidate ancestor proofs before entry, including exceptional exits.
         if (validated == null)
             for (var ancestor = previous; ancestor != null; ancestor = ancestor.previous)
-            { ancestor.validated?.Clear(); ancestor.queries?.Clear(); ancestor.projections?.Clear(); }
+            {
+                ancestor.validated?.Clear();
+                if (queries == null) ancestor.queries?.Clear();
+                if (isolatedWorlds == null) ancestor.isolatedWorlds?.Clear();
+                ancestor.projections?.Clear();
+            }
         current = this;
     }
     private static bool CanTrust(RuleEventBus? extensions) => extensions == null
         || extensions.Scripts == null && extensions.Skills.Count == 0 && extensions.Statuses.Count == 0;
     internal static bool CanTrust(WorldMoveRules rules) => CanTrust(rules.Extensions) && rules.Victory.Scripts == null;
-    internal static PlanningScope Begin(WorldAiRules rules) => new(CanTrust(rules.Movement));
-    internal static PlanningScope Suspend() => new(false);
-    internal static PlanningQueries? Queries(WorldState state) => current?.validated?.Contains(state) == true
-        ? current.queries?.GetValue(state, value => new(value)) : null;
+    internal static bool CanSnapshot(RuleEventBus? bus) => bus?.Scripts == null || bus.Scripts.SupportsImmutableWorldCells;
+    private static bool CanSnapshot(WorldMoveRules rules) => CanSnapshot(rules.Extensions)
+        && (rules.Victory.Scripts == null || rules.Victory.Scripts.SupportsImmutableWorldCells);
+    private static bool CanQuery(RuleEventBus? bus) => bus?.Scripts == null || bus.Scripts.SupportsPlanningQueries;
+    internal static bool CanQuery(WorldMoveRules rules) => CanQuery(rules.Extensions)
+        && (rules.Victory.Scripts == null || rules.Victory.Scripts.SupportsPlanningQueries);
+    internal static bool CanQueryWorld(WorldState state) => ScenarioArmies.Effects(state)
+        .All(e => CanQuery(e.CommanderTemplate?.Extensions));
+    internal static bool CanQueryStep(WorldAiRules ai, WorldProductionRules production, WorldTurnRules turns,
+        WorldBattleRules? battle = null) => CanQuery(ai.Movement) && CanQuery(production.Commanders?.Extensions)
+        && CanQuery(turns.Extensions) && (turns.Victory.Scripts == null || turns.Victory.Scripts.SupportsPlanningQueries)
+        && (battle == null || CanQuery(battle.Combat.Extensions)
+            && (battle.Victory.Scripts == null || battle.Victory.Scripts.SupportsPlanningQueries));
+    internal static bool CanReuseMovementRange(WorldMoveRules rules, Combatant actor) => CanSnapshot(rules)
+        && rules.Extensions?.HasScriptedMovementBudget(actor) != true;
+    internal static bool CanSnapshotStep(WorldAiRules ai, WorldProductionRules production, WorldTurnRules turns,
+        WorldBattleRules? battle = null) => CanSnapshot(ai.Movement) && CanSnapshot(production.Commanders?.Extensions)
+            && CanSnapshot(turns.Extensions) && (turns.Victory.Scripts == null || turns.Victory.Scripts.SupportsImmutableWorldCells)
+            && (battle == null || CanSnapshot(battle.Combat.Extensions)
+                && (battle.Victory.Scripts == null || battle.Victory.Scripts.SupportsImmutableWorldCells));
+    internal static PlanningScope Begin(WorldAiRules rules) => new(CanTrust(rules.Movement), inheritSnapshots: CanSnapshot(rules.Movement),
+        readQueries: CanQuery(rules.Movement));
+    internal static PlanningScope BeginValidation(bool trusted) => new(trusted, reuseQueries: false, inheritSnapshots: trusted);
+    internal static PlanningScope BeginSnapshots(bool supported) => new(false, snapshots: supported, inheritSnapshots: false);
+    internal static PlanningScope BeginContentStep(RuleEventBus content, WorldAiRules ai, WorldProductionRules production,
+        WorldTurnRules turns, WorldBattleRules battle) => new(CanTrust(content) && CanTrustStep(ai, production, turns, battle),
+            snapshots: CanSnapshot(content) && CanSnapshotStep(ai, production, turns, battle), inheritSnapshots: false,
+            readQueries: CanQuery(content) && CanQueryStep(ai, production, turns, battle));
+    internal static PlanningScope Suspend() => new(false, inheritSnapshots: false);
+    // ClientGame owns its live world and serializes requests. Only adapters that
+    // receive detached tables may use this per-request exact-object memo. It is
+    // separate from validation trust used to simplify candidate projections.
+    internal static PlanningScope BeginIsolatedExecution(WorldState world, RuleEventBus content, WorldAiRules ai,
+        WorldProductionRules production, WorldTurnRules turns, WorldBattleRules battle)
+    {
+        bool supported = CanQuery(content) && CanQueryStep(ai, production, turns, battle) && CanQueryWorld(world);
+        bool trusted = supported && CanTrust(content) && CanTrustStep(ai, production, turns, battle);
+        // Keep the pre-existing pure built-in validation scope available. An
+        // isolated Mod memo must not disable that faster original-content path.
+        return new(trusted, readQueries: supported, isolatedExecution: supported && !trusted);
+    }
+    internal static PlanningScope BeginOwnedCandidate(WorldActions.MoveCandidateSnapshot snapshot)
+    {
+        var scope = new PlanningScope(true, snapshots: true, readQueries: true, ownedCandidate: true);
+        scope.validated!.Add(snapshot.State);
+        return scope;
+    }
+    internal static PlanningQueries? Queries(WorldState state)
+    {
+        var scope = current;
+        if (scope?.queries == null)
+        { RuleMetrics.Count("planning.queries.unavailable"); return null; }
+        if (scope.queries.TryGetValue(state, out var value))
+        { RuleMetrics.Count("planning.queries.reuse"); return value.Supported ? value : null; }
+        RuleMetrics.Count("planning.queries.create");
+        value = scope.queries.GetValue(state, value => new(value));
+        return value.Supported ? value : null;
+    }
     internal static bool IsMovementProjection(WorldState state) => current?.projections?.Contains(state) == true;
+    internal static void ReadyForPlanning(WorldState state)
+    {
+        var query = Queries(state);
+        if (query == null) WorldActions.Ready(state, state.Revision);
+        else query.ValidateReadSource();
+    }
     internal static bool FrozenSnapshots => current?.snapshots == true;
     internal static bool IsValidated(object value) => current?.validated?.Contains(value) == true;
     internal static T PreserveCopy<T>(T source, T copy) where T : class
     {
         if (IsValidated(source)) current!.validated!.Add(copy);
+        // Copy detached every mutable container without changing its values.
+        // Keep the isolated proof within this request, including for Mod worlds
+        // that deliberately cannot use the pure built-in validation scope.
+        if (source is WorldState world && copy is WorldState next
+            && current?.isolatedWorlds?.Contains(world) == true)
+            current.isolatedWorlds.Add(next);
         return copy;
     }
     internal static PlanningScope Begin(WorldAiRules ai, WorldProductionRules production, WorldTurnRules turns,
-        WorldBattleRules? battle = null, bool snapshots = false) => new(CanTrustStep(ai, production, turns, battle), snapshots);
+        WorldBattleRules? battle = null, bool snapshots = false) => new(CanTrustStep(ai, production, turns, battle),
+            snapshots && CanSnapshotStep(ai, production, turns, battle), inheritSnapshots: CanSnapshotStep(ai, production, turns, battle),
+            readQueries: CanQueryStep(ai, production, turns, battle));
     internal static bool CanTrustStep(WorldAiRules ai, WorldProductionRules production, WorldTurnRules turns,
         WorldBattleRules? battle = null) => CanTrust(ai.Movement) && CanTrust(production.Commanders?.Extensions)
             && CanTrust(turns.Extensions) && turns.Victory.Scripts == null
@@ -62,8 +142,9 @@ internal sealed class PlanningScope : IDisposable
         {
             current.validated.Add(next);
             // Spatial and scoring queries contain no RNG or command state.
-            if (current.queries!.TryGetValue(state, out var queries)) current.queries.Add(next, queries);
         }
+        if (current?.isolatedWorlds?.Contains(state) == true) current.isolatedWorlds.Add(next);
+        if (current?.queries?.TryGetValue(state, out var queries) == true) current.queries.Add(next, queries);
         return next;
     }
     internal static WorldState WithRevision(WorldState state, long revision)
@@ -71,6 +152,7 @@ internal sealed class PlanningScope : IDisposable
         if (revision == state.Revision) return state;
         var next = state with { Revision = revision };
         if (revision >= 0 && current?.validated?.Contains(state) == true) current.validated.Add(next);
+        if (revision >= 0 && current?.isolatedWorlds?.Contains(state) == true) current.isolatedWorlds.Add(next);
         if (revision >= 0 && IsMovementProjection(state)) current!.projections!.Add(next);
         return next;
     }
@@ -85,12 +167,16 @@ internal sealed class PlanningScope : IDisposable
         var moved = unit with { Cell = destination, MovedThisTurn = true, RemainingMovement = remaining,
             Combatant = unit.Combatant with { AtSea = !WorldUnitLayers.Air(state, unit) && cells[destination].Terrain.Sea,
                 BuildingKind = WorldUnitLayers.GroundAt(state, unit.Combatant.Profile, destination) ? cells[destination].BuildingKind : null } };
-        var next = state with { Cells = cells, Units = Array.AsReadOnly(state.Units.Select(u => ReferenceEquals(u, unit) ? moved : u).ToArray()),
+        var next = state with { Cells = cells, Units = FrozenWorldUnits.Replace(state.Units, unit.Id, moved),
             Revision = checked(state.Revision + 1) };
         var proofs = current?.validated;
         if (WorldUnitLayers.Enabled(state) || proofs == null || !proofs.Contains(state) || !state.Units.Any(u => ReferenceEquals(u, unit))
             || cells.Count != state.Cells.Count)
-        { next.Validate(); return next; }
+        {
+            RuleMetrics.Count(WorldUnitLayers.Enabled(state) ? "planning.projection.fallback.layers"
+                : proofs == null ? "planning.projection.fallback.scope" : "planning.projection.fallback.state");
+            next.Validate(); return next;
+        }
 
         bool controlled = ownership != null && ReferenceEquals(ownership.Source, state) && ReferenceEquals(ownership.Cells, cells);
         foreach (int i in controlled ? ownership!.Changed : Enumerable.Range(0, cells.Count))
@@ -122,9 +208,14 @@ internal sealed class PlanningScope : IDisposable
     internal static void Validate(object value, Action validate)
     {
         var scope = current;
-        if (scope?.validated?.Contains(value) == true) return;
+        if (value is WorldState world && scope?.isolatedWorlds?.Contains(world) == true)
+        { RuleMetrics.Count("planning.isolatedWorldValidationReuse"); return; }
+        if (scope?.validated?.Contains(value) == true)
+        { RuleMetrics.Count("planning.validation.reuse"); return; }
+        RuleMetrics.Count("planning.validation.full");
         validate();
         scope?.validated?.Add(value);
+        if (value is WorldState completed) scope?.isolatedWorlds?.Add(completed);
     }
     public void Dispose() { current = previous; }
     private sealed class IdentityComparer : IEqualityComparer<object>

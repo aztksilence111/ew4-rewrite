@@ -41,6 +41,7 @@
     }
     source(path){return path?.startsWith('rewrite/')?'/content/extensions/'+path.slice(8).split('/').map(encodeURIComponent).join('/') : path?'/content/'+path:null;}
     url(name){return this.byImage.get(name)?.portraitUrl;}
+    commanderPanel(id){return this.entries.find(entry=>entry.id===id)?.activePanel??null;}
     marker(name){
       const row=this.byImage.get(name);if(!row?.markerUrl)return null;
       if(!this.bitmaps.has(row.markerUrl)){
@@ -62,6 +63,7 @@
         }
         this.api.changed();
       }else for(const e of this.entries){e.portraitUrl=this.source(e.portrait);e.markerUrl=this.source(e.marker);}
+      this.api.panelChanged?.();
       return data;
     }
     schedule(){

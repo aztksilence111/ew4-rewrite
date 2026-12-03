@@ -108,6 +108,19 @@ internal static class BattleEquipmentChecks
         Check(consumables.GetProperty("items").EnumerateArray().Where(i => i.GetProperty("id").GetString() is "ew4.item.13" or "ew4.item.14" or "ew4.item.15")
             .All(i => i.GetProperty("description").GetString()!.Contains("当前部队实际恢复1点", StringComparison.Ordinal)), "context healing obeys missing health cap");
         File.WriteAllText(Path.Combine(root, "build/battle-equipment-20261111/fixture.json"), JsonSerializer.Serialize(new { target.Id, target.Cell, commander = owned.Id, checks }, ClientGame.Json));
+        view = Call("action", new { op = "equip", unit = target.Id, commander = owned.Id, item = "ew4.item.20", revision = view.GetProperty("revision").GetInt64() });
+        client = new ClientGame(content, folder); view = Call("load", new { mode = 2 });
+        info = Call("unit-info", new { unit = target.Id, revision = view.GetProperty("revision").GetInt64() });
+        Check(info.GetProperty("commander").GetProperty("items").EnumerateArray().Count(i => i.GetString() == "ew4.item.20") == 2,
+            "duplicate copies survive client autosave and reload");
+        view = Call("action", new { op = "unequip", unit = target.Id, commander = owned.Id, item = "ew4.item.20", revision = view.GetProperty("revision").GetInt64() });
+        info = Call("unit-info", new { unit = target.Id, revision = view.GetProperty("revision").GetInt64() });
+        Check(info.GetProperty("commander").GetProperty("items").EnumerateArray().Count(i => i.GetString() == "ew4.item.20") == 1,
+            "client removes exactly one duplicate");
+        hq = Call("headquarters", new { });
+        Check(hq.GetProperty("equipmentPolicy").GetProperty("allowDuplicates").GetBoolean()
+            && hq.GetProperty("equipmentPolicy").GetProperty("maximumCopiesPerCommander").ValueKind == JsonValueKind.Null,
+            "headquarters exposes effective default equipment policy");
         return checks;
     }
 }

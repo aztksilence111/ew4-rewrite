@@ -2,6 +2,7 @@
 (function(root){
   const node=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el;};
   const format=(text,values)=>String(text||'').replace(/\{(\w+)\}/g,(match,key)=>values[key]??match);
+  const resources=[['money','金币'],['industry','工业'],['food','粮食']];
   class Panel {
     constructor(api){
       this.api=api;this.opened=false;this.serial=0;this.order=[];this.context=null;this.revision=null;
@@ -12,13 +13,22 @@
       this.header=node('header','menu-bar');this.title=node('h2','','外交');this.title.id='diplomacy-title';this.closeButton=node('button','close-icon');this.closeButton.type='button';this.closeButton.title=this.closeButton.ariaLabel='关闭';this.closeButton.onclick=()=>this.close();this.header.append(this.title,this.closeButton);
       this.player=node('div','diplomacy-player');this.list=node('div','diplomacy-list');this.list.tabIndex=0;this.list.ariaLabel='国家列表';
       this.confirm=node('section','diplomacy-confirm');this.confirm.hidden=true;this.confirmCopy=node('p','');this.confirmStats=node('p','');
+      this.aidFields=node('fieldset','diplomacy-aid-fields');this.aidFields.ariaLabel='援助数量';this.aidFields.hidden=true;
+      this.aidInputs=resources.map(([key,label])=>{
+        const field=node('label','diplomacy-aid-field'),limit=node('span','diplomacy-aid-limit'),input=node('input','');
+        input.type='text';input.inputMode='numeric';input.autocomplete='off';input.maxLength=19;input.placeholder='0';
+        input.setAttribute('aria-label',label);limit.id='diplomacy-aid-limit-'+key;input.setAttribute('aria-describedby',limit.id);
+        input.addEventListener('input',()=>this.updateAid());
+        field.append(node('span','',label),input,limit);this.aidFields.append(field);
+        return {key,input,limit};
+      });
       this.confirmActions=node('div','diplomacy-confirm-actions');this.cancel=node('button','native-command blue','取消');this.submit=node('button','native-command','确认');this.cancel.type=this.submit.type='button';
-      this.cancel.onclick=()=>this.cancelConfirmation();this.submit.onclick=()=>this.execute();this.confirmActions.append(this.cancel,this.submit);this.confirm.append(this.confirmCopy,this.confirmStats,this.confirmActions);
+      this.cancel.onclick=()=>this.cancelConfirmation();this.submit.onclick=()=>this.execute();this.confirmActions.append(this.cancel,this.submit);this.confirm.append(this.confirmCopy,this.confirmStats,this.aidFields,this.confirmActions);
       this.result=node('p','diplomacy-result');this.result.hidden=true;this.result.setAttribute('role','status');this.result.setAttribute('aria-live','polite');
       this.dialog.append(this.header,this.player,this.list,this.confirm,this.result);this.modal.append(this.dialog);
       document.getElementById('play').append(this.entry,this.modal);
       this.modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.back();}else if(e.key==='Tab'){
-        const controls=[...this.dialog.querySelectorAll('button:not(:disabled),[tabindex="0"]')].filter(el=>el.getClientRects().length),first=controls[0],last=controls[controls.length-1];
+        const controls=[...this.dialog.querySelectorAll('button:not(:disabled),input:not(:disabled),[tabindex="0"]')].filter(el=>el.getClientRects().length),first=controls[0],last=controls[controls.length-1];
         if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}
       }});
       addEventListener('resize',()=>this.fit());addEventListener('ew4uiscale',()=>this.fit());
@@ -63,7 +73,7 @@
       this.title.textContent=p.title;this.cancel.textContent=p.cancelText;this.submit.textContent=p.confirmText;
     }
     identity(f){const el=node('div','diplomacy-identity'),flag=this.icon(this.api.flag(f)),name=node('span','diplomacy-name',f.name);flag.alt=f.name;el.append(flag,name);return el;}
-    resources(f){const el=node('div','diplomacy-resources');if(f.id!==this.state.playerFaction&&f.relation!=='allied'){el.hidden=true;return el;}for(const [key,label] of [['money','金币'],['industry','工业'],['food','粮食']]){
+    resources(f){const el=node('div','diplomacy-resources');if(f.id!==this.state.playerFaction&&f.relation!=='allied'){el.hidden=true;return el;}for(const [key,label] of resources){
       const item=node('span','diplomacy-resource'),image=this.icon('client/ui/image_ui_hd/marker_'+key+'.png');item.ariaLabel=label+' '+f.resources[key];item.append(image,node('span','',f.resources[key]));el.append(item);
     }return el;}
     capitalText(data,q){const p=this.presentation;return format(p.capitalText,{name:data?.capitalName||p.noCapitalText,percent:q?.lootPercent??0,used:data?.capital?.treasuryCaptured?p.capturedText:''});}
@@ -106,7 +116,16 @@
           details.append(node('div','diplomacy-stats','招降：金币 '+data.purchase.cost.money+' / 工业 '+data.purchase.cost.industry+(data.purchase.blocked==='resources'?'（资源不足）':data.purchase.blocked==='unpriced'?'（部队缺少造价）':'')));
           action.title=action.ariaLabel=p.demandText+'（概率）';
         }
-        actions.append(action);row.append(identity,details,actions);rows.push(row);
+        actions.append(action);
+        if(data.aid){
+          row.classList.add('diplomacy-row-with-aid');
+          const aid=node('button','diplomacy-action');aid.type='button';aid.dataset.op='send_aid';aid.dataset.target=id;
+          aid.disabled=this.submitting||resources.every(([key])=>data.aid[key]==='0');
+          aid.title=aid.ariaLabel=aid.disabled?'援助资源（暂无可转出的资源）':'援助资源';
+          aid.append(node('span','native-command diplomacy-action-face diplomacy-aid-face','援助'));
+          aid.onclick=()=>this.ask(f,data.aid,'send_aid');actions.append(aid);
+        }
+        row.append(identity,details,actions);rows.push(row);
       }
       this.list.replaceChildren(...rows);this.fit();this.list.scrollTop=scroll;
     }
@@ -114,6 +133,17 @@
       if(this.submitting||this.revision!==this.state.revision)return;
       const p=this.presentation;this.pending={id:f.id,op,revision:this.revision};this.result.hidden=true;
       this.submit.disabled=false;
+      this.aidFields.hidden=op!=='send_aid';
+      if(op==='send_aid'){
+        this.pending.limit=q;
+        this.confirmCopy.textContent='向 '+f.name+' 援助资源';
+        this.confirmStats.hidden=true;
+        for(const {key,input,limit} of this.aidInputs){
+          input.value='';input.disabled=q[key]==='0';limit.textContent='最多 '+q[key];
+        }
+        this.updateAid();
+        this.list.hidden=true;this.confirm.hidden=false;this.cancel.focus();this.fit();return;
+      }
       if(op==='purchase_surrender'){
         this.submit.disabled=!!q.blocked;
         const percent=n=>(n>=0?'+':'')+n+'%';this.confirmCopy.textContent='招降 '+f.name+'？';
@@ -131,27 +161,45 @@
       }
       this.confirmStats.hidden=op==='declare_war';this.list.hidden=true;this.confirm.hidden=false;this.cancel.focus();this.fit();
     }
+    updateAid(){
+      if(this.pending?.op!=='send_aid')return;
+      const aid={};let valid=true;
+      for(const {key,input} of this.aidInputs){
+        const raw=input.value.trim(),value=raw.replace(/^0+/,'')||'0',limit=this.pending.limit[key];
+        const fits=/^\d*$/.test(raw)&&(value.length<limit.length||value.length===limit.length&&value<=limit);
+        input.setAttribute('aria-invalid',String(!fits));valid=valid&&fits;aid[key]=value;
+      }
+      this.pending.aid=valid&&resources.some(([key])=>aid[key]!=='0')?aid:null;
+      this.submit.disabled=this.submitting||!this.pending.aid;
+    }
     cancelConfirmation(){if(this.submitting)return;this.pending=null;this.confirm.hidden=true;this.list.hidden=false;this.closeButton.focus();this.fit();}
     async execute(){
       if(this.submitting||this.submit.disabled||!this.pending||this.api.busy())return;
       if(this.pending.revision!==this.state.revision){this.cancelConfirmation();await this.refresh();return;}
       this.submitting=true;this.submit.disabled=this.cancel.disabled=this.closeButton.disabled=true;
       const pending=this.pending,name=this.state.factions.find(f=>f.id===pending.id)?.name||pending.id;
+      const sendingAid=pending.op==='send_aid';
+      if(sendingAid)this.aidFields.disabled=true;
       try{
-        await this.api.action(pending.op,{target:pending.id});
+        await this.api.action(pending.op,sendingAid?{target:pending.id,aid:pending.aid}:{target:pending.id});
         const notice=this.state.notices?.find(n=>['diplomacy.war','diplomacy.accepted','diplomacy.refused'].includes(n.kind));
         this.pending=null;this.confirm.hidden=true;this.list.hidden=false;
         if(this.state.phase==='Finished'){this.reset();return;}
         await this.refresh();
-        if(this.opened){this.result.textContent=format(notice?.kind==='diplomacy.war'?this.presentation.declaredText:notice?.kind==='diplomacy.accepted'?this.presentation.acceptedText:this.presentation.refusedText,{name});this.result.hidden=false;this.closeButton.focus();this.fit();}
+        if(this.opened){
+          this.result.textContent=sendingAid
+            ? '已援助 '+name+'　'+resources.filter(([key])=>pending.aid[key]!=='0').map(([key,label])=>label+' '+pending.aid[key]).join('、')
+            : format(notice?.kind==='diplomacy.war'?this.presentation.declaredText:notice?.kind==='diplomacy.accepted'?this.presentation.acceptedText:this.presentation.refusedText,{name});
+          this.result.hidden=false;this.closeButton.focus();this.fit();
+        }
       }catch(e){this.api.notice(e.message);this.pending=null;this.confirm.hidden=true;this.list.hidden=false;try{await this.refresh();}catch(_){} }
-      finally{this.submitting=false;this.submit.disabled=this.cancel.disabled=this.closeButton.disabled=false;if(this.snapshot&&this.opened)this.render();}
+      finally{this.submitting=false;this.aidFields.disabled=false;this.submit.disabled=this.cancel.disabled=this.closeButton.disabled=false;if(this.snapshot&&this.opened)this.render();}
     }
     fit(){
       const p=this.presentation,rootStyle=getComputedStyle(document.documentElement),scale=Number(rootStyle.getPropertyValue('--battle-scale'))||1;
       const anchor=['undo-move','skip-ai'].map(id=>document.getElementById(id)).find(el=>!el.hidden),rect=anchor?.getBoundingClientRect();
       // Match the cropped undo face; compact HUD controls use a different scale.
-      const size=(rect?.width||20*scale)*(p?.entrySize||27)/27,hit=Math.max(44,size),left=rect?.left??(parseFloat(rootStyle.getPropertyValue('--screen-corner-inset'))||2);
+      const size=(rect?.width||20*scale)*(p?.entrySize||27)/27,hit=Math.max(44,size),left=parseFloat(rootStyle.getPropertyValue('--screen-corner-inset'))||2;
       this.entry.style.width=this.entry.style.height=hit+'px';this.entryFace.style.width=this.entryFace.style.height=size+'px';this.entry.style.left=left+'px';
       this.entry.style.bottom=(rect?innerHeight-rect.top+Math.max(4,(p?.entryGap||8)-(hit-size)/2):size+12)+'px';
       if(!this.opened||!p)return;

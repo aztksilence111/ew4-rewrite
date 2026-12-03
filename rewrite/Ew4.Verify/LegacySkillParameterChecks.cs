@@ -17,6 +17,15 @@ internal static class LegacySkillParameterChecks
             try { action(); } catch (Exception e) when (e is RuleViolation or JsonException) { checks++; return; }
             throw new InvalidOperationException("Original skill parameters accepted " + label);
         }
+        var mutableParameters = new Dictionary<string, Dictionary<string, double>> { ["ew4.skill.4"] = new() { ["multiplier"] = 2 } };
+        var firstParameters = LegacySkillParameters.FromOverrides(mutableParameters);
+        var clonedParameters = mutableParameters.ToDictionary(p => p.Key, p => new Dictionary<string, double>(p.Value));
+        Check(ReferenceEquals(firstParameters, LegacySkillParameters.FromOverrides(clonedParameters)), "owned values reuse across template clones");
+        mutableParameters["ew4.skill.4"]["multiplier"] = 3;
+        Check(LegacySkillParameters.FromOverrides(mutableParameters).Multiplier(4) == 3 && firstParameters.Multiplier(4) == 2,
+            "nested dictionary mutation invalidates the value cache and preserves earlier result");
+        mutableParameters["ew4.skill.4"]["multiplier"] = double.NaN;
+        Reject(() => LegacySkillParameters.FromOverrides(mutableParameters), "cached dictionary still rejects invalid mutation");
         string example = Path.Combine(root, "rewrite/mod-kit/examples/legacy-skill-parameters");
         const string parameterPath = "rewrite/definitions/legacy-skill-parameters.json";
         var files = Directory.EnumerateFiles(Path.Combine(example, "rewrite"), "*", SearchOption.AllDirectories)

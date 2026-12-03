@@ -11,6 +11,7 @@ internal static class WorldDeaths
     internal static WorldDeathResult Remove(WorldState state, string unitId, string? successor = null, bool checkSurvival = true)
     {
         var unit = state.Units.Single(u => u.Id == unitId);
+        state = CommanderRecords.Observe(state, unit);
         state = ScenarioBattleFacts.Destroyed(state, unit);
         var notices = new List<WorldNotice> { new("unit.destroyed", unitId) };
         var next = state with

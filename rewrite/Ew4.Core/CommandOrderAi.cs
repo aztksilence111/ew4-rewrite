@@ -7,10 +7,13 @@ namespace Ew4.Core;
 public static partial class CommandOrders
 {
     public static WorldChange? AiAction(WorldState w,RuleEventBus bus,WorldMoveRules move,WorldBattleRules? battle=null)
+        => AiAction(w, bus, move, battle, WorldAi.SkillCandidates(w, bus).Where(p => p.Skill.Order != null));
+
+    internal static WorldChange? AiAction(WorldState w, RuleEventBus bus, WorldMoveRules move, WorldBattleRules? battle,
+        IEnumerable<(UnitState Source, ExtensionSkill Skill, SkillSlot Slot)> candidates)
     {
         if (!bus.OrdersEnabled || w.PendingOrderAction!=null || w.PendingDialogue!=null) return null;
-        foreach(var source in w.Units.Where(u=>u.Owner==w.ActiveFaction).OrderBy(u=>u.Id,StringComparer.Ordinal))
-        foreach(var (skill,slot) in bus.Bound(source.Combatant).Where(p=>p.Skill.Order!=null))
+        foreach(var (source,skill,slot) in candidates)
         {
             var r=skill.Order!; bool pending=HasPending(w,source,skill);
             if ((!pending && skill.Kind!="active") || !pending && w.ExtensionState.GetValueOrDefault(TacticalSkills.CooldownKey(source,skill,slot.InstanceId))>w.Round
@@ -20,21 +23,21 @@ public static partial class CommandOrders
             if(LegalSelections(w,source,skill) is {} legal)
             {
                 foreach(var choice in legal)
-                    try { return WorldSkillActions.Execute(w,w.Revision,source.Id,slot.InstanceId,choice.Enemy,bus,move,targets:choice.Targets,battle:battle); }
-                    catch(RuleViolation) { }
+                    try { RuleMetrics.Count("ai.orderAttempts"); return WorldSkillActions.Execute(w,w.Revision,source.Id,slot.InstanceId,choice.Enemy,bus,move,targets:choice.Targets,battle:battle); }
+                    catch(RuleViolation) { RuleMetrics.Count("ai.orderRejected"); }
                 continue;
             }
-            var candidates=Candidates(w,source,skill,bus).Take(10).ToArray();
+            var recipients=Candidates(w,source,skill,bus).Take(10).ToArray();
             var enemies=EnemyTargets(w,source,skill).Take(10).Cast<string?>().ToList();
             if(r.Enemy==null || r.EnemyOptional || pending) enemies.Insert(0,null);
             var secondary=r.SecondaryEnemy==null?null:w.Units.Where(t=>Matches(w,source,t,r.SecondaryEnemy)
                 && Distance(w,source.Cell,t.Cell)<=r.SecondaryEnemy.Radius).OrderBy(t=>t.Combatant.Health).FirstOrDefault()?.Id;
-            int count=pending?1:r.Mode=="summon"?r.Profiles.Length:r.Mode=="swap"?r.IncludesSelf?1:2:r.SelectSelf?0:Math.Min(r.Recipients.Count,candidates.Length);
-            foreach(var selection in Choices(candidates,count))
+            int count=pending?1:r.Mode=="summon"?r.Profiles.Length:r.Mode=="swap"?r.IncludesSelf?1:2:r.SelectSelf?0:Math.Min(r.Recipients.Count,recipients.Length);
+            foreach(var selection in Choices(recipients,count))
             foreach(var enemy in enemies)
             {
-                try { return WorldSkillActions.Execute(w,w.Revision,source.Id,slot.InstanceId,enemy,bus,move,targets:selection,secondaryTarget:secondary,battle:battle); }
-                catch(RuleViolation) { /* A combination may fail a plan's joint weapon/terrain constraints. */ }
+                try { RuleMetrics.Count("ai.orderAttempts"); return WorldSkillActions.Execute(w,w.Revision,source.Id,slot.InstanceId,enemy,bus,move,targets:selection,secondaryTarget:secondary,battle:battle); }
+                catch(RuleViolation) { RuleMetrics.Count("ai.orderRejected"); /* A combination may fail a plan's joint weapon/terrain constraints. */ }
             }
         }
         return null;

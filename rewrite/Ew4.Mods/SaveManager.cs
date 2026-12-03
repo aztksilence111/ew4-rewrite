@@ -44,7 +44,7 @@ public sealed partial class ModStore
         var request = JsonNode.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body)!;
         string op = (string?)request["op"] ?? "list";
         int slot = (int?)request["slot"] ?? 0;
-        if (op != "list" && op != "clear" && slot is < 1 or > 8) throw new InvalidDataException("无效备份槽位");
+        if (op is not ("list" or "clear" or "inherit") && slot is < 1 or > 8) throw new InvalidDataException("无效备份槽位");
         if (op == "save")
         {
             var files = CurrentSaveFiles();
@@ -61,9 +61,9 @@ public sealed partial class ModStore
                 }
             }
             catch (Exception e) when (Recoverable(e)) { }
-            byte[] snapshot = JsonSerializer.SerializeToUtf8Bytes(new RetainedSave(SaveIdentity(activeManifest), activeManifest?.Name ?? "原版",
+            byte[] snapshot = JsonSerializer.SerializeToUtf8Bytes(new RetainedSave(SaveIdentity(activeManifest), ContentName(activeManifest),
                 DateTimeOffset.Now, medals, battles, commanders, files), ModFiles.Json);
-            if (snapshot.Length > SaveFileLimit) throw new InvalidDataException("备份超过64MiB");
+            if (snapshot.Length > SaveFileLimit) throw new InvalidDataException("备份超过256MiB");
             string name = Path.GetRelativePath(saves, RetentionPath(slot)).Replace('\\', '/');
             ApplySaveFiles(new(StringComparer.OrdinalIgnoreCase) { [name] = snapshot });
         }
@@ -81,13 +81,24 @@ public sealed partial class ModStore
             string name = Path.GetRelativePath(saves, RetentionPath(slot)).Replace('\\', '/');
             ApplySaveFiles(new(StringComparer.OrdinalIgnoreCase), [name]);
         }
+        else if (op == "inherit")
+        {
+            string source = (string?)request["sourceIdentity"] ?? "";
+            if (!LegacyProgressIdentities(activeManifest).Contains(source)) throw new InvalidDataException("请选择当前Mod的一份旧进度");
+            var migrated = PrepareProgress(ReadProgress(source), source, CreateGame(activeKey, activeManifest), (bool?)request["accountOnly"] == true);
+            ApplySaveFiles(migrated.Files.ToDictionary(p => ProgressPrefix + p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase));
+            progressNotice = "旧进度已迁入，原存档保留。" + string.Join("", migrated.Warnings);
+            game = null;
+        }
         else if (op != "list") throw new InvalidDataException("未知存档操作");
-        return new { modName = activeManifest?.Name ?? "原版", identity = SaveIdentity(activeManifest), slots = Enumerable.Range(1, 8).Select(index =>
+        var legacy = LegacyProgressIdentities(activeManifest).SelectMany(p => ProgressGroups(ReadProgress(p))).ToArray();
+        return new { modName = ContentName(activeManifest), identity = SaveIdentity(activeManifest), notice = progressNotice, legacy,
+            slots = Enumerable.Range(1, 8).Select(index =>
         {
             RetainedSave? saved = null; bool corrupt = false;
             try { if (File.Exists(RetentionPath(index))) saved = ReadRetention(index); }
             catch (Exception e) when (Recoverable(e)) { corrupt = true; }
-            return new { slot = index, exists = saved != null || corrupt, corrupt, modName = saved?.ModName ?? activeManifest?.Name ?? "原版",
+            return new { slot = index, exists = saved != null || corrupt, corrupt, modName = saved?.ModName ?? ContentName(activeManifest),
                 savedAt = saved?.SavedAt, medals = saved?.Medals, battles = saved?.Battles, commanders = saved?.Commanders };
         }).ToArray() };
     }

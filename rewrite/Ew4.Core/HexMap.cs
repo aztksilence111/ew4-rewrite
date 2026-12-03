@@ -360,12 +360,15 @@ public static class Movement
         if (actor.FreeRiverCrossings > 0) return ReachableWithRiver(map, cells, origin, actor, rules);
         var remaining = new Dictionary<int, int> { [origin] = actor.Remaining };
         var parents = new Dictionary<int, int>();
-        var queue = new SortedSet<(int NegativeRemaining, int Cell)> { (-actor.Remaining, origin) };
+        // Use the same ordered heap as long-route searches. Strict budget
+        // improvements prevent duplicate (budget, cell) entries; stale entries
+        // are rejected below, preserving the old tree's tie and parent order.
+        using var queue = new DistanceQueue();
+        queue.Add((-actor.Remaining, origin));
         while (queue.Count > 0)
         {
-            var current = queue.Min;
-            queue.Remove(current);
-            int budget = -current.NegativeRemaining;
+            var current = queue.RemoveMin();
+            int budget = checked((int)-current.Cost);
             if (remaining[current.Cell] != budget || budget <= 0) continue;
             for (int direction = 0; direction < 6; direction++)
             {

@@ -144,7 +144,8 @@ internal static class PlayerAiChecks
             if (policy == "retreat") Check(completed.Units.Single(u => u.Id == unit).Cell > 4, "retreat moves away from enemy without deleting unit");
         }
         var automatic = Configure(world, "hold");automatic = PlayerAi.Configure(automatic, automatic.Revision, "auto", autoBattle:true).State;
-        Check(!PlayerAi.Automatic(automatic), "auto option alone never starts");
+        Check(PlayerAi.Automatic(automatic) && !PlayerAi.Control(automatic).Enabled,
+            "global auto can start before a planned task is enabled");
         automatic = PlayerAi.Start(automatic, automatic.Revision).State;
         Check(PlayerAi.Automatic(automatic) && PlayerAi.Order(automatic.Units[1]).Policy == "hold", "auto preserves explicit policy");
         var manualAuto = Configure(world, "manual", 4);
@@ -174,6 +175,14 @@ internal static class PlayerAiChecks
         view=Call("action",new{op="state"});string player=view.GetProperty("playerFaction").GetString()!;
         var own=view.GetProperty("units").EnumerateArray().First(u=>u.GetProperty("owner").GetString()==player);
         Check(!own.GetProperty("aiControlled").GetBoolean(),"real opening units are manual");
+        view=Call("action",new{op="player_ai_auto_start",autoBattleTurns=2,revision=Revision()});
+        Check(view.GetProperty("playerAi").GetProperty("autoBattle").GetBoolean()
+            && !view.GetProperty("playerAi").GetProperty("enabled").GetBoolean(),"real API starts automatic battle without creating tasks");
+        view=Call("action",new{op="ai",revision=Revision()});
+        Check(view.GetProperty("playerAi").GetProperty("endingTurn").GetBoolean(),"real API begins unplanned player automation");
+        view=Call("action",new{op="player_ai_auto_stop",revision=Revision()});
+        Check(!view.GetProperty("playerAi").GetProperty("autoBattle").GetBoolean()
+            && !view.GetProperty("playerAi").GetProperty("endingTurn").GetBoolean(),"real API stops unplanned automatic queue");
         string ownId=own.GetProperty("id").GetString()!;int ownCell=own.GetProperty("cell").GetInt32();
         Check(Call("action",new{op="player_ai_start",revision=Revision()},false).GetString()=="player_ai.incomplete","real API rejects missing steps");
         view=Call("action",new{op="player_ai_config",offer="units",units=new[]{ownId},revision=Revision()});

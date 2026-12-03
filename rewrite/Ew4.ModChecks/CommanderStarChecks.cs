@@ -65,7 +65,7 @@ internal static class CommanderStarChecks
             Check(Damage(6) - Damage(5) == Math.Min(rolls, 5), "sixth star affects combat at " + rolls + " rolls");
         }
         var account = new PlayerAccount { Id = "local", ContentRevision = content.Catalogs.Accounts.SourceRevision, Roster = [owned] };
-        string accountPath = Path.Combine(run, "saves/mods", imported.Id, imported.LogicRevision, "account.json");
+        string accountPath = Path.Combine(run, "saves/mods", imported.Id, "progress", "account.json");
         Directory.CreateDirectory(Path.GetDirectoryName(accountPath)!); File.WriteAllBytes(accountPath, JsonSerializer.SerializeToUtf8Bytes(account, json));
         JsonElement Call(ModStore host, string route, object body)
         {

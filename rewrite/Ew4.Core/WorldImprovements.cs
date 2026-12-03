@@ -51,8 +51,10 @@ public static class WorldImprovements
 
     private static Resources UpgradePrice(WorldState state, int cellId, BuildingUpgradeStep step, BuildingUpgradeRules rules)
     {
-        bool discount = WorldUnitLayers.Surface(state).Any(u => u.Cell == cellId && u.CommanderId != null && u.Combatant.Has(rules.DiscountSkill));
-        long Discount(long value) => checked(value / 100 * rules.DiscountPercent + value % 100 * rules.DiscountPercent / 100);
+        var source = WorldUnitLayers.Surface(state).FirstOrDefault(u => u.Cell == cellId && u.CommanderId != null && u.Combatant.Has(rules.DiscountSkill));
+        bool discount = source != null;
+        int percent = source == null ? rules.DiscountPercent : NativeSkillComposition.CostPercent(source.Combatant, rules.DiscountSkill, rules.DiscountPercent);
+        long Discount(long value) => checked(value / 100 * percent + value % 100 * percent / 100);
         var cost = discount ? step.Cost with { Money = Discount(step.Cost.Money), Industry = Discount(step.Cost.Industry) } : step.Cost;
         var target = WorldUnitLayers.Surface(state).FirstOrDefault(u => u.Cell == cellId && u.Owner == state.Cells[cellId].Owner);
         return target == null ? cost : CommandOrders.Discount(state, target, "building_upgrade", step.Cost, cost, rules.Extensions);

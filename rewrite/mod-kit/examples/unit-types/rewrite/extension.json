@@ -1,0 +1,6 @@
+{
+  "schema":1,
+  "apiVersion":3,
+  "commanderAbilities":"rewrite/commander-abilities.json",
+  "unitTypes":"rewrite/unit-types.json"
+}

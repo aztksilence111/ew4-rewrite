@@ -127,11 +127,12 @@ app.MapPost("/api/save-import", async (HttpRequest request) =>
     {
         var form = await request.ReadFormAsync();
         var file = form.Files.GetFile("file") ?? throw new InvalidDataException("请选择存档ZIP");
-        if (file.Length > 256L * 1024 * 1024) throw new InvalidDataException("存档包超过256MiB");
+        if (file.Length > ModStore.MaximumSaveArchiveBytes) throw new InvalidDataException("存档ZIP超过512MiB");
         using var input = file.OpenReadStream();
-        return Results.Json(store.ImportSaves(input, form["overwrite"] == "true"));
+        return Results.Json(store.ImportSaves(input, form["overwrite"] == "true", form["mode"].FirstOrDefault() ?? "restore",
+            form["sourceIdentity"].FirstOrDefault(), form["preview"] == "true", form["accountOnly"] == "true"));
     }
-    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException or KeyNotFoundException or OverflowException)
+    catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException or KeyNotFoundException or OverflowException or Ew4.Core.RuleViolation)
     { return Results.Json(new { error = "存档导入失败：" + error.Message }, statusCode: 400); }
 }).DisableAntiforgery();
 app.MapPost("/api/save-export", (HttpResponse response) =>

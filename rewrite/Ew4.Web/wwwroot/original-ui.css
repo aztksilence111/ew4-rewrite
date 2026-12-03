@@ -328,8 +328,6 @@ body:has(#play:not([hidden])>#pause:not([hidden])) :is(#pause,#settings,#detail-
 .unit-skill-row>img{flex:none;object-fit:contain;width:var(--skill-icon,19px);height:var(--skill-icon,19px)}
 .unit-skill-row>.original-text{max-width:calc(100% - var(--skill-icon,19px) - 5px)}
 #actions{max-width:94vw;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
-#actions .active-skill-button{flex:none;display:grid;place-items:center;background:url("content/ui/image_recruit_hd/button_info.png") center/100% 100% no-repeat}
-#actions .active-skill-button>img{width:23px;height:23px;object-fit:contain}
 .layer-targets{display:flex;flex-direction:column;gap:4px;padding:6px;overflow-y:auto}
 .layer-targets>button{flex:none;min-height:36px;padding:4px 8px;white-space:normal;overflow-wrap:anywhere}
 .defense-cards.has-buildings{overflow-x:auto;overflow-y:hidden;max-width:100%;box-sizing:border-box;height:76px;touch-action:pan-x}
@@ -337,15 +335,6 @@ body:has(#play:not([hidden])>#pause:not([hidden])) :is(#pause,#settings,#detail-
 .defense-cards.has-buildings>button{width:70px;flex:0 0 70px}
 .defense-cards.has-buildings>button>img,.defense-cards.has-buildings canvas{width:70px!important;height:48px!important;object-fit:contain}
 .skill-action-description{position:absolute;inset:7px 8px 25px;display:flex;flex-direction:column;gap:7px;overflow:auto}
-.skill-action-cost{display:flex;justify-content:center;gap:14px}
-.skill-action-cost>span{display:flex;align-items:center;gap:3px}
-.skill-targets{display:flex;flex-direction:column;gap:3px;overflow:auto}
-.skill-targets>button{min-height:26px;background:#d5d5d2;border:1px solid #999;color:#404040;padding:3px}
-.skill-targets>button[aria-pressed=true]{outline:2px solid #438b39;outline-offset:-2px}
-.skill-action-description.multi-target>.skill-action-text{max-height:74px;overflow:auto;flex-shrink:0;touch-action:pan-y}
-.skill-action-description.multi-target{overflow:hidden}
-.skill-action-description.multi-target>.original-text,.skill-action-description.multi-target>.skill-target-summary{flex-shrink:0}
-.skill-action-description.multi-target>.skill-targets{flex:1 0 84px;min-height:84px;touch-action:pan-y}
 .loading-stage{position:absolute;left:50%;top:50%;width:568px;height:320px;transform:translate(-50%,-50%) scale(var(--ui-scale));transform-origin:center}
 #loading-screen{position:fixed;inset:0;z-index:20;background:#000;color:#ebe6e1}
 .loading-stage>img{position:absolute;left:10px;top:8px;width:190px;height:auto}

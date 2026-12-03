@@ -1,0 +1,9 @@
+#actions .active-skill-button{display:grid;place-items:center;border:1px solid #eeeeea;border-radius:50%;background:linear-gradient(#d6d6d2,#92948f);box-shadow:inset 0 0 0 2px #777b78}
+#actions .active-skill-button>img{width:23px;height:23px;object-fit:contain}
+.skill-map-picking #actions,.skill-map-picking #single-action{visibility:hidden}
+.skill-map{position:absolute;z-index:2;left:50%;bottom:calc(4px + var(--screen-safe-bottom,0px));transform:translateX(-50%);display:grid;gap:3px;width:max-content;max-width:min(62vw,460px);padding:5px 8px;border:1px solid #6edbf8;border-radius:5px;background:#172630eb;color:#f7fcff;font:12px/1.25 var(--ew4-font-family,sans-serif);text-align:center}
+.skill-map[hidden],.skill-map button[hidden]{display:none}
+.skill-map-controls{display:flex;flex-wrap:wrap;justify-content:center;gap:4px}
+.skill-map-controls button{min-height:30px;padding:3px 7px;border:1px solid #7395a1;border-radius:3px;background:#2d4551;color:inherit;font:inherit}
+.skill-map-controls button:disabled{opacity:.5}
+.skill-map-controls button:focus-visible{outline:2px solid #97e9ff}

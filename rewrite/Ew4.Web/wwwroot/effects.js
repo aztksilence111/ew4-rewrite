@@ -22,6 +22,7 @@
     constructor(definition,event,seed,options={}){
       this.parameters=definition.parameters;this.event=event;this.seed=seed>>>0;this.time=0;this.credit=0;this.particles=[];
       this.until=options.continuous?Infinity:Math.max(0,Math.min(Number(definition.life),options.emissionLife??Infinity));
+      this.continuous=!!options.continuous;
       this.enabled=true;this.emitted=0;this.peak=0;this.previous={x:0,y:0,time:0};this.position={...this.previous};
       this.positions=[this.position];
       this.maximumLife=Math.max(Number(this.parameters.life?.min||0),Number(this.parameters.life?.max||0),1/60);
@@ -51,6 +52,26 @@
         vx:Math.cos(direction)*speed,vy:Math.sin(direction)*speed,gravity:this.value('gravity'),scale:this.value('scale',1),rotation:this.value('rotangle')*Math.PI/180+angle,spin:this.value('rotspeed'),
         color:[this.value('r',255),this.value('g',255),this.value('b',255),this.value('a',255)]});
       this.emitted++;this.peak=Math.max(this.peak,this.particles.length);
+    }
+    previewBirths(target){
+      const step=1/60,remainder=Math.max(0,Math.min(step,target-this.time));
+      if(!this.continuous||!this.enabled||remainder<=1e-9||this.time>=this.until)return [];
+      const emissionStep=Math.max(0,Math.min(step,this.until-this.time));
+      const rate=Math.max(0,track(this.parameters.timetrack,this.time,'quantity','time',0));
+      if(!rate)return [];
+      let liveAtEnd=0,visible=0;
+      for(const p of this.particles){if(p.age+step<p.life)liveAtEnd++;if(p.age+remainder<p.life)visible++;}
+      const count=Math.min(Math.floor(this.credit+rate*emissionStep+1e-9),100-liveAtEnd);
+      if(count<=0)return [];
+      // Preview the same upcoming random births, never committing RNG or emitter
+      // state. A 90/120Hz display can then reveal births before the next 60Hz tick.
+      const preview=Object.assign(Object.create(ParticleEmitter.prototype),this,{particles:[]});
+      for(let n=0;n<count&&visible+preview.particles.length<100;n++){
+        const at=this.time+Math.min(emissionStep,(n+1-this.credit)/rate);
+        if(at>this.time+remainder+1e-9)break;
+        preview.spawn(at);
+      }
+      return preview.particles;
     }
     advance(target){
       const step=1/60,end=Math.floor((Math.max(0,target)+1e-9)/step)*step;
@@ -156,7 +177,14 @@
     }
   }
   class ShortAudio {
-    constructor(volume,files,aliases={}){this.volume=volume;this.aliases=aliases;this.files=[...new Set([...files,...Object.values(aliases).filter(Boolean)])];this.buffers=new Map();this.loads=new Map();this.voices=new Set();this.context=undefined;this.visible=true;this.generation=0;this.disposed=false;}
+    constructor(volume,files,aliases={}){
+      this.volume=volume;this.aliases=aliases;this.files=[...new Set([...files,...Object.values(aliases).filter(Boolean)])];this.buffers=new Map();this.loads=new Map();this.voices=new Set();this.context=undefined;this.visible=true;this.generation=0;this.disposed=false;
+      // Native game audio avoids WebView media latency. Older APKs and failed
+      // native loads keep the existing Web Audio fallback.
+      const ui=['sfx_click.wav','sfx_select.wav','sfx_cancel.wav','sfx_pop.wav'].map(file=>this.resolve(file));
+      const ordered=[...new Set([...ui.filter(file=>file&&this.files.includes(file)),...this.files])];
+      try{const bridge=root.Ew4ModImport;if(bridge?.prepareSounds&&bridge?.playSound){this.native=bridge;this.nativeSession=bridge.prepareSounds(JSON.stringify(ordered));}}catch(_){this.native=null;}
+    }
     resolve(file){return own(this.aliases,file)??file;}
     getContext(){
       if(this.context===undefined){
@@ -189,6 +217,7 @@
     play(file){
       file=this.resolve(file);
       if(!file||!this.files.includes(file)||!this.volume()||!this.visible||this.disposed||root.document?.hidden)return;
+      try{if(this.native?.playSound(this.nativeSession,file,Math.max(0,Math.min(1,this.volume()/100))))return;}catch(_){}
       const context=this.getContext(),started=performance.now(),generation=this.generation;
       let buffer=this.buffers.get(file);
       if(!context&&!buffer){this.load(file);buffer=this.buffers.get(file);}
@@ -211,6 +240,7 @@
     }
     clear(){
       this.generation++;
+      try{this.native?.clearSounds(this.nativeSession);}catch(_){}
       for(const voice of this.voices){try{if(voice.stop)voice.stop();else{voice.pause();voice.currentTime=0;}}catch(_){}}
       this.voices.clear();
     }
@@ -219,7 +249,7 @@
       if(visible){if(this.context)this.unlock();}
       else{this.clear();if(this.context&&this.context.state!=='closed')this.context.suspend().then(()=>{if(this.visible&&!this.disposed)this.unlock();}).catch(()=>{});}
     }
-    dispose(){this.disposed=true;this.clear();this.buffers.clear();if(this.context&&this.context.state!=='closed')this.context.close().catch(()=>{});}
+    dispose(){this.disposed=true;this.clear();try{this.native?.releaseSounds(this.nativeSession);}catch(_){}this.buffers.clear();if(this.context&&this.context.state!=='closed')this.context.close().catch(()=>{});}
   }
   class Effects {
     constructor(api,data,visuals){this.api=api;this.data=data;this.visuals=new UnitVisuals(api.manifest||{profiles:{}},data,visuals);this.instances=[];this.tints=new Map();this.sounds=new ShortAudio(api.volume,data.sounds,api.audio?.sounds);this.voices=this.sounds.voices;this.audio=this.sounds.buffers;this.trails=new Map();this.serial=1;}
@@ -334,10 +364,13 @@
             draw.save();draw.translate(x,y);draw.scale(Number(event.scale||1)*instance.scale,Number(event.scale||1)*instance.scale);this.api.sprite('eff',event.name,0,0,1,draw);draw.restore();
           }
         }
-        for(const emitter of instance.emitters)for(const p of emitter.particles){
+        for(const emitter of instance.emitters){
+          const target=elapsed-Number(emitter.event.at||0),pending=emitter.previewBirths(target),committed=emitter.particles.length;
+          for(let index=0;index<committed+pending.length;index++){
+          const p=index<committed?emitter.particles[index]:pending[index-committed];
           // Predict only the fractional remainder for drawing; fixed-step
           // simulation and random births stay independent of refresh rate.
-          const remainder=Math.max(0,Math.min(1/60,elapsed-Number(emitter.event.at||0)-emitter.time));
+          const remainder=Math.max(0,Math.min(1/60,index<committed?target-emitter.time:target-p.born));
           const age=p.age+remainder;if(age>=p.life)continue;
           const life=age/p.life,scale=p.scale*track(p.tracks,life,'scale'),s=instance.scale;
           const alpha=Math.max(0,Math.min(1,p.color[3]*track(p.tracks,life,'a')/255));if(alpha<=1/255)continue;
@@ -352,6 +385,7 @@
           if(draw.gpu){const rgb=color.slice(0,3).map(v=>Math.max(0,Math.min(255,Math.round(v/16)*16)));draw.tint=(rgb[0]<<16)|(rgb[1]<<8)|rgb[2];draw.drawImage(texture,sprite.x,sprite.y,sprite.w,sprite.h,-width*anchorX,-height*anchorY,width,height);}
           else draw.drawImage(texture,-width*anchorX,-height*anchorY,width,height);
           draw.restore();
+        }
         }
         return visualAlive||instance.done.size<instance.events.length||instance.emitters.some(e=>e.alive);
       });

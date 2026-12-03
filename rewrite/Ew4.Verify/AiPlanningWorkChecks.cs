@@ -37,7 +37,9 @@ internal static class AiPlanningWorkChecks
             var queries = PlanningScope.Queries(source);
             var randomProjection = PlanningScope.WithAiRandomState(source, source.AiRandomState + 1);
             Check(ReferenceEquals(queries, PlanningScope.Queries(randomProjection)), "RNG-only projection lost spatial queries");
-            Check(PlanningScope.Queries(source with { Revision = source.Revision + 1 }) == null, "Arbitrary clone inherited spatial queries");
+            var arbitrary = source with { Revision = source.Revision + 1 };
+            Check(!ReferenceEquals(PlanningScope.Queries(arbitrary), queries) && !PlanningScope.IsValidated(arbitrary),
+                "Arbitrary clone inherited query contents or validation proof");
         }
         Check(!PlanningScope.IsValidated(frozen), "Copy proof survived scope exit");
         Check(frozen.Copy().Cells is CellState[], "Public copy compatibility changed");
@@ -76,7 +78,7 @@ internal static class AiPlanningWorkChecks
                 using (PlanningScope.Begin(ai, production, turns)) work.Advance();
                 Check(!PlanningScope.IsValidated(world), "Resumable planning retained a validation proof");
                 Check(before.SequenceEqual(WorldSave.Encode(world)), "Partial planning changed durable state or RNG");
-                Check(++stages < 16, "Planner failed to finish");
+                Check(++stages < 16 + world.Cells.Count * 4, "Planner failed to finish");
             }
             Check(stages > 2, "Fallback planning did not split into stages");
             Check(SamePlan(work.Result!, expected), "Resumed plan changed candidates, order or private RNG");

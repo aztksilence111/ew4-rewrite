@@ -61,7 +61,7 @@ public static class LegacyUnitImporter
             titleHealing = ownedAssignment.Rules.Assignment.TitleHealing[commander.Title.Level];
         }
         if (definition != null && string.IsNullOrWhiteSpace(definition.Id)) throw new RuleViolation("legacy.commander_identity", "Missing assigned commander identity");
-        var effects = definition == null ? null : Ew4Commander.Resolve(definition, profile.Category, catalog.SkillParameters);
+        var effects = definition == null ? null : Ew4Commander.Resolve(definition, profile, catalog.SkillParameters);
         var restored = LegacyArmyRestoration.Calculate(healthSource, profile.MaxHealth, profile.Movement, commander?.RankHealthBonus ?? 0,
             effects?.MovementBonus ?? 0, shortage, definition != null, definition?.HasSkill(3) ?? false,
             effects?.FoodExempt ?? false, immobile: profile.Category == "fort");

@@ -66,7 +66,8 @@ public static class WorldSupportActions
     {
         if (unit.CommanderId == null || rules.DiscountSkill == null || !unit.Combatant.Has(rules.DiscountSkill)) return rules.Cost;
         long value = rules.Cost.Money;
-        long discounted = checked(value / 100 * rules.MoneyPercentWithSkill + value % 100 * rules.MoneyPercentWithSkill / 100);
+        int percent = NativeSkillComposition.CostPercent(unit.Combatant, rules.DiscountSkill, rules.MoneyPercentWithSkill);
+        long discounted = checked(value / 100 * percent + value % 100 * percent / 100);
         return rules.Cost with { Money = discounted };
     }
 

@@ -1,0 +1,15 @@
+{
+  "schema":1,
+  "types":{"demo.motorized":{"nameKey":"摩托化","ability":"demo.motorized","damageCategory":"cavalry"}},
+  "profiles":{
+    "ew4.unit.fra.light_infantry.0":{
+      "primaryTypes":["infantry","cavalry"],
+      "secondaryTypes":["demo.motorized"],
+      "stars":{"mode":"primary"},
+      "primaryStars":{"mode":"max"},
+      "counters":{"mode":"max"},
+      "counterScope":"matched",
+      "categoryEffects":"stack"
+    }
+  }
+}

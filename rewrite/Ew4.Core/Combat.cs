@@ -31,6 +31,7 @@ public sealed record UnitProfile
     public string Id { get; init; } = "";
     public string Category { get; init; } = "";
     public string? CommanderAbility { get; init; }
+    public UnitTypeRules? TypeRules { get; init; }
     public string Grade { get; init; } = "";
     public int MaxHealth { get; init; }
     public int Movement { get; init; }
@@ -57,6 +58,7 @@ public sealed record UnitProfile
     private void ValidateCore()
     {
         SkillSlot.Validate(SkillSlots);
+        TypeRules?.Validate();
         if (string.IsNullOrWhiteSpace(Id) || string.IsNullOrWhiteSpace(Category) || CommanderAbility != null && string.IsNullOrWhiteSpace(CommanderAbility) || MaxHealth <= 0
             || Movement < 0 || MinimumAttack < 0 || MaximumAttack < 0 || MinimumRange < 0
             || MaximumRange < MinimumRange || AttackBands.Any(b => b.Rolls <= 0) || KillExperience < 0
@@ -102,7 +104,8 @@ public sealed record Combatant
     public float TerrainEvasion { get; init; }
     public float BuildingEvasion { get; init; }
     public bool Has(string skill) => !Profile.LegacySkillOverrides.Contains(skill)
-        && (Skills.Contains(skill) || Profile.SkillSlots.Any(s => s.Id == skill));
+        && (Skills.Contains(skill) || Profile.SkillSlots.Any(s => s.Id == skill))
+            || NativeSkillComposition.Has(NativeSkillComposition.Slots(this), skill);
     public void Validate()
     {
         if (FrozenCombatants.IsValidated(this)) return;
@@ -138,14 +141,14 @@ public sealed record CombatRules
 }
 
 // Original skill semantics live in this compatibility module, not a fixed registry.
-public static class Ew4Combat
+public static partial class Ew4Combat
 {
     public static string Skill(int legacyId) => "ew4.skill." + legacyId;
 
     public static int AttackCount(Combatant unit)
     {
         int percent = (int)((long)unit.Health * 100 / unit.MaximumHealth);
-        if ((unit.Profile.Category == "infantry" && unit.Has(Skill(15))) || unit.FullAttackRolls)
+        if ((UnitTypes.Effect(unit.Profile, "infantry") && unit.Has(Skill(15))) || unit.FullAttackRolls)
             percent = 100;
         return unit.Profile.AttackBands.Where(b => percent > b.StrictMinimumPercent)
             .OrderByDescending(b => b.StrictMinimumPercent).Select(b => b.Rolls).DefaultIfEmpty(1).First();
@@ -178,8 +181,8 @@ public static class Ew4Combat
         int aa = am + a.AttackBonus + Math.Min(ac, rules.StarRollCap) * a.Stars;
         int da = dm + d.AttackBonus + Math.Min(dc, rules.StarRollCap) * d.Stars;
         var skills = rules.LegacySkills ?? LegacySkillParameters.Default;
-        bool offensive = a.Has(Skill(31)) && random.Next(100) < skills.Percent(31);
-        bool defensive = d.Has(Skill(32)) && random.Next(100) < skills.Percent(32);
+        bool offensive = a.Has(Skill(31)) && random.Next(100) < NativeSkillComposition.Value(a, 31, "percent", skills.Percent(31));
+        bool defensive = d.Has(Skill(32)) && random.Next(100) < NativeSkillComposition.Value(d, 32, "percent", skills.Percent(32));
         int attack = Rolls(a, ac, offensive, random, skills);
         int dealt = Damage(a, d, aa + attack - Math.Min(0, dm) - d.DefenseBonus - d.Armor, false, rules, random, distance);
         if (defensive) dealt = rules.MinimumDamage;
@@ -203,10 +206,21 @@ public static class Ew4Combat
     public static (int Minimum, int Maximum) AttackBounds(Combatant unit, LegacySkillParameters? skillParameters = null)
     {
         var skills = skillParameters ?? LegacySkillParameters.Default;
-        int? lowerSkill = unit.Profile.Category switch { "infantry" => 13, "cavalry" when unit.Profile.CommanderAbility != "tyej.armor" => 11, "artillery" => 7, _ => null };
-        int? upperSkill = unit.Profile.Category switch { "infantry" => 12, "cavalry" when unit.Profile.CommanderAbility != "tyej.armor" => 10, "artillery" => 8, _ => null };
-        int min = checked(unit.Profile.MinimumAttack + (lowerSkill.HasValue && unit.Has(Skill(lowerSkill.Value)) ? skills.Bonus(lowerSkill.Value) : 0));
-        int max = checked(unit.Profile.MaximumAttack + (upperSkill.HasValue && unit.Has(Skill(upperSkill.Value)) ? skills.Bonus(upperSkill.Value) : 0));
+        int Bonus(int id) => checked((int)NativeSkillComposition.Value(unit, id, "bonus", skills.Bonus(id)));
+        int lower, upper;
+        if (unit.Profile.TypeRules == null)
+        {
+            int? lowerSkill = unit.Profile.Category switch { "infantry" => 13, "cavalry" when unit.Profile.CommanderAbility != "tyej.armor" => 11, "artillery" => 7, _ => null };
+            int? upperSkill = unit.Profile.Category switch { "infantry" => 12, "cavalry" when unit.Profile.CommanderAbility != "tyej.armor" => 10, "artillery" => 8, _ => null };
+            lower = lowerSkill.HasValue && unit.Has(Skill(lowerSkill.Value)) ? Bonus(lowerSkill.Value) : 0;
+            upper = upperSkill.HasValue && unit.Has(Skill(upperSkill.Value)) ? Bonus(upperSkill.Value) : 0;
+        }
+        else
+        {
+            lower = UnitTypes.AttackSkills(unit.Profile, false).Where(id => unit.Has(Skill(id))).Sum(Bonus);
+            upper = UnitTypes.AttackSkills(unit.Profile, true).Where(id => unit.Has(Skill(id))).Sum(Bonus);
+        }
+        int min = checked(unit.Profile.MinimumAttack + lower), max = checked(unit.Profile.MaximumAttack + upper);
         min = checked(min + (unit.OrderCombat?.LowerAttack ?? 0));
         max = checked(max + (unit.OrderCombat?.UpperAttack ?? 0));
         return (min, Math.Max(min, max));
@@ -223,26 +237,9 @@ public static class Ew4Combat
 
     private static int Damage(Combatant source, Combatant target, int raw, bool retaliation, CombatRules rules, Ew4Random random, int distance)
     {
-        if (!source.Profile.DamageMultipliers.TryGetValue(target.Profile.Category, out float factor))
-            throw new RuleViolation("combat.multiplier_missing", $"{source.Profile.Id} -> {target.Profile.Category}");
-        if (source.AtSea && source.Profile.Category != "naval" && !source.Has(Skill(17)) && !source.SeaImmunity) factor *= .8f;
-        var skills = rules.LegacySkills ?? LegacySkillParameters.Default;
-        if (target.Profile.Category == "naval" && target.Has(Skill(16))) factor *= skills.Multiplier(16);
-        if (target.Profile.Category == "fort" && source.Has(Skill(4))) factor *= skills.Multiplier(4);
-        if (source.Profile.HasTrait("siege_gun"))
-        {
-            if (target.Profile.Category == "fort") factor *= 1.8f;
-            else if (target.BuildingKind != null &&
-                (retaliation && rules.LegacySiegeRetaliationBuildingType ? source.BuildingKind : target.BuildingKind) != "farmland")
-                factor *= 1.4f;
-        }
-        if (source.Profile.HasTrait("coastal_gun"))
-        {
-            if (target.Profile.Category == "naval") factor += factor;
-            else if (!target.AtSea) factor *= .5f;
-        }
-        int? ignoreSkill = source.Profile.Category switch { "infantry" => 14, "cavalry" when source.Profile.CommanderAbility != "tyej.armor" => 9, "artillery" => 5, _ => null };
-        bool ignore = ignoreSkill.HasValue && source.Has(Skill(ignoreSkill.Value)) || source.OrderCombat?.IgnoreEvasion == true;
+        float factor = target.Profile.TypeRules == null ? DamageFactor(source, target, target.Profile.Category,
+            target.Profile.Category, retaliation, rules) : 1;
+        bool ignore = UnitTypes.IgnoresEvasion(source) || source.OrderCombat?.IgnoreEvasion == true;
         float evasion = ignore ? 0 : source.Has(Skill(29)) && target.BuildingKind != null ? target.EvasionIgnoringBuilding : target.Evasion;
         if (!ignore && source.OrderCombat is { } order)
         {
@@ -252,7 +249,20 @@ public static class Ew4Combat
         float combined = factor * (1f - evasion);
         double damage = Math.Max(rules.MinimumDamage, checked((int)(raw * combined)));
         double basisDamage = damage, outgoing = damage;
-        if (rules.Extensions != null)
+        if (target.Profile.TypeRules != null)
+        {
+            (basisDamage, outgoing) = TypedOutgoingDamage(source, target, raw, evasion, retaliation, rules, random, distance);
+            damage = outgoing;
+            if (rules.Extensions is { } extensions)
+            {
+                damage = extensions.ModifyFiltered("combat.modify_damage", "damage_multiplier", damage, source, target, random, distance, false);
+                outgoing = damage = extensions.ModifyFiltered("combat.modify_damage", "damage_add", damage, source, target, random, distance, false);
+                damage = TypedIncomingDamage(source, target, damage, extensions, random, distance);
+                damage = extensions.ModifyFiltered("combat.modify_incoming_damage", "damage_multiplier", damage, target, source, random, distance, false);
+                damage = extensions.ModifyFiltered("combat.modify_incoming_damage", "damage_add", damage, target, source, random, distance, false);
+            }
+        }
+        else if (rules.Extensions != null)
         {
             damage = rules.Extensions.Modify("combat.modify_damage", "damage_multiplier", damage, source, target, random, distance);
             damage = rules.Extensions.Modify("combat.modify_damage", "damage_add", damage, source, target, random, distance);

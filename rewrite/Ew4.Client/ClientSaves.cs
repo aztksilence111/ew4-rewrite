@@ -6,6 +6,29 @@ namespace Ew4.Client;
 
 public sealed partial class ClientGame
 {
+    // Called only by Save, immediately after SessionSave.Prepare. No externally
+    // supplied slot/session can enter this path. The general slot converter
+    // continues validating raw JSON from callers/imports.
+    private static void WriteGeneratedSlot(Stream stream, ClientSlot slot, Action<Stream> writeSession)
+    {
+        // Let the existing serializer own field order, optional fields, escaping
+        // and metadata depth validation. Splice only its root session:null token,
+        // so the fresh session needs neither another parse nor a slot-sized copy.
+        byte[] metadata = JsonSerializer.SerializeToUtf8Bytes(slot with { Session = null! }, Json);
+        var reader = new Utf8JsonReader(metadata, new JsonReaderOptions { MaxDepth = Json.MaxDepth });
+        while (reader.Read())
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName || reader.CurrentDepth != 1 || !reader.ValueTextEquals("session"u8)) continue;
+            if (!reader.Read() || reader.TokenType != JsonTokenType.Null) throw new JsonException("Generated slot session marker changed");
+            int position = checked((int)reader.TokenStartIndex);
+            stream.Write(metadata.AsSpan(0, position));
+            writeSession(stream);
+            stream.Write(metadata.AsSpan(position + 4));
+            return;
+        }
+        throw new JsonException("Generated slot session marker missing");
+    }
+
     private Dictionary<string, string> FactionCountries(WorldState world)
     {
         var countries = RequestBattle(world.ScenarioId).Factions.Select((source, index) => (source, index))
@@ -46,7 +69,7 @@ public sealed partial class ClientGame
     private static ClientSlot ReadSlot(string path)
     {
         if (!File.Exists(path)) throw new RuleViolation("save.empty", "This save slot is empty");
-        if (new FileInfo(path).Length > 64 * 1024 * 1024) throw new RuleViolation("save.size", "Save exceeds reader budget");
+        if (new FileInfo(path).Length > 256L * 1024 * 1024) throw new RuleViolation("save.size", "Save exceeds 256MiB reader budget");
         return JsonSerializer.Deserialize<ClientSlot>(File.ReadAllBytes(path), Json)
             ?? throw new RuleViolation("save.format", "Invalid slot");
     }
@@ -74,6 +97,7 @@ public sealed partial class ClientGame
     {
         var current = Require();
         if (StoryPlayback.Current(current.Session.World) != null) return;
+        using var phase = ClientRequestMetrics.Measure("autoSave");
         int mode = content.Scenarios.Single(s => s.Id == current.Session.World.ScenarioId).Mode;
         if (mode is 1 or 2) Save(new ClientCommand(Slot: 0, Mode: mode, Tutorial: tutorialCheckpoint));
     }

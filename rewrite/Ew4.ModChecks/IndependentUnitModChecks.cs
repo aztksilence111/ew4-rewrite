@@ -108,7 +108,7 @@ internal static class IndependentUnitModChecks
         Put("client/manifest.json", manifest); Write(); store.Seal(author, "independent-units", "Independent units", "1.0", ["conquest1"]);
         var installed = store.Import(author, "ignored", "ignored"); Check(installed.Id == "independent-units", "standard Mod import");
         store.Activate(installed.Key);
-        string profileFolder = Path.Combine(run, "saves/mods", installed.Id, installed.LogicRevision); Directory.CreateDirectory(profileFolder);
+        string profileFolder = Path.Combine(run, "saves/mods", installed.Id, "progress"); Directory.CreateDirectory(profileFolder);
         foreach (var fixture in browserFixtures)
             File.WriteAllBytes(Path.Combine(profileFolder, "slot-" + fixture.Slot + ".json"), JsonSerializer.SerializeToUtf8Bytes(
                 new ClientSlot("conquest1", "fra", SessionSave.Encode(fixture.Session)), ClientGame.Json));

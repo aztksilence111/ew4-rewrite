@@ -7,6 +7,8 @@ namespace Ew4.Core;
 public sealed record AiUnitFacts
 {
     public string Category { get; init; } = "";
+    public IReadOnlyList<string> Types { get; init; } = Array.Empty<string>();
+    public bool HasCategory(string category) => Types.Count == 0 ? Category == category : Types.Contains(category);
     public string Grade { get; init; } = "0";
     public int Health { get; init; }
     public int MaximumHealth { get; init; }
@@ -47,9 +49,9 @@ public sealed record AiAttackModifier
     public long PerBuildingLevel { get; init; }
 
     internal bool Matches(AiUnitFacts attacker, AiUnitFacts defender, AiSiteFacts source, AiSiteFacts target) =>
-        (AttackerCategories.Count == 0 || AttackerCategories.Contains(attacker.Category))
-        && (DefenderCategories.Count == 0 || DefenderCategories.Contains(defender.Category))
-        && !ExcludedDefenderCategories.Contains(defender.Category)
+        (AttackerCategories.Count == 0 || AttackerCategories.Any(attacker.HasCategory))
+        && (DefenderCategories.Count == 0 || DefenderCategories.Any(defender.HasCategory))
+        && !ExcludedDefenderCategories.Any(defender.HasCategory)
         && (AttackerTrait == null || attacker.Traits.Contains(AttackerTrait))
         && (DefenderTrait == null || defender.Traits.Contains(DefenderTrait))
         && (SourceInstallation == null || source.InstallationKind == SourceInstallation)

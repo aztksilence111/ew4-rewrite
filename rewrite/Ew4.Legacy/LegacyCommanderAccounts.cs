@@ -31,6 +31,16 @@ public sealed class LegacyCommanderAccounts
 {
     public static IReadOnlyList<string> Abilities { get; } = Array.AsReadOnly(new[] { "infantry", "cavalry", "artillery", "naval", "fort", "commerce", "movement" });
     private readonly LegacyRuntimeCatalog runtime;
+    private EquipmentPolicy equipmentPolicy = new();
+    private IReadOnlyDictionary<string, string> equipmentGroups = new Dictionary<string, string>();
+    public LegacyCommanderAccounts WithEquipmentPolicy(EquipmentPolicy policy, IReadOnlyDictionary<string, string> groups)
+    {
+        var result = new LegacyCommanderAccounts(runtime, TitleCommerce.ToDictionary(p => p.Key, p => p.Value),
+            CommanderCommerce.ToDictionary(p => p.Key, p => p.Value), Inheritance, SourceRevision)
+            { equipmentPolicy = policy, equipmentGroups = new ReadOnlyDictionary<string, string>(groups.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal)) };
+        result.Rules().Validate();
+        return result;
+    }
     public IReadOnlyDictionary<int, int> TitleCommerce { get; }
     public IReadOnlyDictionary<int, int> CommanderCommerce { get; }
     public CommanderInheritanceRules Inheritance { get; }
@@ -67,7 +77,7 @@ public sealed class LegacyCommanderAccounts
         if (customAbilities?.Count > 0) revision = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { revision, customAbilities })));
         return new(runtime, commerce, business, inheritance, revision);
     }
-    public AccountCommanderRules Rules() => new() { Inheritance = Inheritance,
+    public AccountCommanderRules Rules() => new() { Inheritance = Inheritance, EquipmentPolicy = equipmentPolicy, EquipmentGroups = equipmentGroups,
         Definitions = new ReadOnlyDictionary<string, Commander>(runtime.Commanders.Values.Select(c => c.Definition).ToDictionary(c => c.Id, StringComparer.Ordinal)),
         Items = new ReadOnlyDictionary<string, Equipment>(runtime.Items.Values.ToDictionary(i => i.Id, StringComparer.Ordinal)) };
     public RosterDeploymentRules DeploymentRules(LegacyCombatCatalog combat) => new() { Account = Rules(),

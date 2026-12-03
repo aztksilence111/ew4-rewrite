@@ -11,7 +11,7 @@ public sealed partial class ClientGame
         string key = definition.Equipment.Id, name = (string)e.Attribute("name")!;
         long quantity = account.Inventory.GetValueOrDefault(key);
         long assigned = account.Roster.Sum(c => c.Items.LongCount(item => item == key));
-        return (object)new { id = key, displayId = content.ItemDisplayIds[key], name = content.Label("name_" + name), image = name + ".png",
+        return (object)new { id = key, displayId = content.ItemDisplayIds[key], name = content.EquipmentName(id, content.Label("name_" + name)), image = name + ".png",
             description = ItemDescription(definition.Equipment, name), definition.Price, definition.Unique,
             definition.Equipment.Consumable, quantity, available = quantity - assigned };
     }).ToArray();

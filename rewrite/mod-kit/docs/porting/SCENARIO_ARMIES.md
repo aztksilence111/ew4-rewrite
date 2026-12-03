@@ -1,5 +1,7 @@
 # 事件增删部队与将领任免
 
+制作剧本专用将领副本时，须在 `legacy/commanders.json` 与 `original/def_commander.xml` 同时显式设置 `drawlots=0`，禁止从正式将领继承军事学院入池标记。直接引用正式将领 ID 的剧本保留其正式招募配置；人物身份映射及旧候选处理见 [将领唯一持有](METAGAME_AND_BRIEFING.md)。
+
 2026-10-31 源码新增，需使用含本接口的游戏构建；既有 0.2.28 发行包不包含本次能力。沿用 `rewrite/extension.json` 的 `scenarioEvents` 注册方式和 API 1 事件结构，Windows Web 与 Android 共用后端。最小源码见[示例](../../examples/scenario-armies/README.md)。
 
 创建国家、转交原部队、任命将领和生成新部队是独立操作。`unit_spawn` 可直接给既有国家增援，也可在同一结果数组中接在 `faction_create` 后面；创建本身不会附送部队。目标国家必须存在且未灭亡，已灭亡国家先显式 `faction_revive`。

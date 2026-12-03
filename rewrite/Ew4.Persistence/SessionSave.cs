@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Ew4.Core;
 
 namespace Ew4.Persistence;
@@ -11,35 +11,55 @@ public static class SessionSave
 {
     public const int Version = 2;
     private const string Format = "ew4.rewrite.session";
-    private sealed record Payload(string ContentRevision, long Revision, string PlayerFaction, JsonElement World,
+    private sealed record Payload(string ContentRevision, long Revision, string PlayerFaction, [property: JsonIgnore] JsonElement World,
         PlayerAccount Account, IReadOnlyList<SessionMarket> Markets, IReadOnlyList<TavernCandidate> TavernCandidates,
         IReadOnlyList<RosterDeploymentState> RosterDeployments, string BattleId = "", BattleResult? BattleResult = null, long CollectedMedals = 0);
 
     public static byte[] Encode(GameSession state)
     {
+        using var encoded = Prepare(state);
+        return encoded.ToArray();
+    }
+
+    // The caller owns this single-operation lease. It exposes no pooled array;
+    // public Encode still returns an independent byte[] as before.
+    public sealed class Prepared : IDisposable
+    {
+        private SaveBuffer? buffer;
+        internal Prepared(SaveBuffer buffer) => this.buffer = buffer;
+        public void WriteTo(Stream destination)
+        {
+            var owned = buffer ?? throw new ObjectDisposedException(nameof(Prepared));
+            destination.Write(owned.WrittenSpan);
+        }
+        public byte[] ToArray() => (buffer ?? throw new ObjectDisposedException(nameof(Prepared))).WrittenSpan.ToArray();
+        public void Dispose() { var owned = buffer; buffer = null; owned?.Dispose(); }
+    }
+
+    public static Prepared Prepare(GameSession state)
+    {
         state.Validate();
-        // Write the authenticated nested world directly, avoiding a complete DOM parse
-        // and re-encoding of every cell and unit on each autosave.
-        using var payloadStream = new SaveBuffer();
-        using (var data = new Utf8JsonWriter(payloadStream, new JsonWriterOptions { Encoder = WorldSave.Options.Encoder }))
+        var output = new SaveBuffer();
+        try
         {
-            data.WriteStartObject();
-            data.WriteString("contentRevision", state.ContentRevision); data.WriteNumber("revision", state.Revision);
-            data.WriteString("playerFaction", state.PlayerFaction);
-            data.WritePropertyName("world"); WorldSave.WriteValidated(data, state.World);
-            void Property<T>(string name, T value) { data.WritePropertyName(name); JsonSerializer.Serialize(data, value, WorldSave.Options); }
-            Property("account", state.Account); Property("markets", state.Markets); Property("tavernCandidates", state.TavernCandidates);
-            Property("rosterDeployments", state.RosterDeployments); data.WriteString("battleId", state.BattleId);
-            Property("battleResult", state.BattleResult); data.WriteNumber("collectedMedals", state.CollectedMedals);
-            data.WriteEndObject();
+            using (var data = new Utf8JsonWriter(output, new JsonWriterOptions { Encoder = WorldSave.Options.Encoder }))
+            {
+                var envelope = output.BeginEnvelope(data, Format, Version);
+                data.WriteStartObject();
+                data.WriteString("contentRevision", state.ContentRevision); data.WriteNumber("revision", state.Revision);
+                data.WriteString("playerFaction", state.PlayerFaction);
+                data.WritePropertyName("world"); WorldSave.WriteValidated(data, output, state.World);
+                void Property<T>(string name, T value) { data.WritePropertyName(name); JsonSerializer.Serialize(data, value, WorldSave.Options); }
+                Property("account", state.Account); Property("markets", state.Markets); Property("tavernCandidates", state.TavernCandidates);
+                Property("rosterDeployments", state.RosterDeployments); data.WriteString("battleId", state.BattleId);
+                Property("battleResult", state.BattleResult); data.WriteNumber("collectedMedals", state.CollectedMedals);
+                data.WriteEndObject();
+                output.EndEnvelope(data, envelope);
+            }
+            RuleMetrics.Count("save.encode.outputBytes", output.WrittenSpan.Length);
+            return new Prepared(output);
         }
-        var payload = payloadStream.WrittenSpan;
-        using var stream = new SaveBuffer();
-        using (var writer = new Utf8JsonWriter(stream))
-        {
-            SaveBuffer.Envelope(writer, Format, Version, payload);
-        }
-        return stream.WrittenSpan.ToArray();
+        catch { output.Dispose(); throw; }
     }
     public static GameSession Decode(byte[] bytes, SessionContentBinding expected, SaveReadLimits? limits = null)
     {
@@ -48,7 +68,9 @@ public static class SessionSave
         if (bytes.Length > limits.MaximumBytes) throw new RuleViolation("save.size", "Session exceeds configured read budget");
         try
         {
-            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = limits.MaximumDepth });
+            using var parse = RuleMetrics.Measure("save.decode.parse");
+            using var document = SaveJson.ParseOwned(bytes, limits.MaximumDepth);
+            parse?.Dispose();
             var root = document.RootElement; WorldSave.CheckUnique(root);
             if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 4 || root.GetProperty("format").GetString() != Format)
                 throw new RuleViolation("save.format", "Unknown session format");
@@ -79,13 +101,15 @@ public static class SessionSave
                 foreach (string key in new[] { "id", "commanderId", "cell", "availableRound", "cost", "medals" }) WorldSave.Require(candidate, key);
                 foreach (string key in new[] { "money", "industry", "food" }) WorldSave.Require(candidate.GetProperty("cost"), key);
             }
-            byte[] payload = Encoding.UTF8.GetBytes(data.GetRawText());
-            if (root.GetProperty("sha256").GetString() != Convert.ToHexStringLower(SHA256.HashData(payload)))
+            var payload = SaveJson.RawBytes(data);
+            string hash;
+            using (RuleMetrics.Measure("save.decode.checksum")) hash = Convert.ToHexStringLower(SHA256.HashData(payload));
+            if (root.GetProperty("sha256").GetString() != hash)
                 throw new RuleViolation("save.checksum", "Session payload checksum mismatch");
-            var parsed = JsonSerializer.Deserialize<Payload>(payload, WorldSave.Options) ?? throw new RuleViolation("save.payload", "Missing session state");
+            var parsed = data.Deserialize<Payload>(WorldSave.Options) ?? throw new RuleViolation("save.payload", "Missing session state");
             if (parsed.ContentRevision != expected.Session || parsed.Account.ContentRevision != expected.Account)
                 throw new RuleViolation("save.content_revision", "Session/account data differs from installed content");
-            var world = WorldSave.Decode(Encoding.UTF8.GetBytes(parsed.World.GetRawText()), expected.World, limits);
+            var world = WorldSave.DecodeDocument(data.GetProperty("world"), expected.World, limits);
             var result = new GameSession { ContentRevision = parsed.ContentRevision, Revision = parsed.Revision, PlayerFaction = parsed.PlayerFaction,
                 World = world, Account = parsed.Account, Markets = parsed.Markets, TavernCandidates = parsed.TavernCandidates, RosterDeployments = parsed.RosterDeployments,
                 BattleId = parsed.BattleId, BattleResult = parsed.BattleResult, CollectedMedals = parsed.CollectedMedals };

@@ -4,9 +4,36 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Ew4.Mods;
+if (args.ElementAtOrDefault(1) == "--numeric-settings-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { numericSettingsModChecks = NumericSettingsModChecks.Run(Path.GetFullPath(args[0]), Path.GetFullPath(args[2])), errors = 0 })); return;
+}
+if (args.ElementAtOrDefault(1) == "--interface-templates-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { templateModChecks = InterfaceTemplateModChecks.Run(Path.GetFullPath(args[0]), Path.GetFullPath(args[2])), errors = 0 })); return;
+}
+if (args.ElementAtOrDefault(1) == "--save-progress-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(SaveProgressChecks.Run(Path.GetFullPath(args[0]), Path.GetFullPath(args[2])))); return;
+}
+if (args.ElementAtOrDefault(1) == "--native-skill-composition-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { nativeCompositionModChecks = NativeSkillCompositionModChecks.Run(
+        Path.GetFullPath(args[0]), Path.GetFullPath(args[2])), errors = 0 })); return;
+}
+if (args.ElementAtOrDefault(1) == "--unit-types-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { unitTypeModChecks = UnitTypeModChecks.Run(Path.GetFullPath(args[0]), Path.GetFullPath(args[2])), errors = 0 })); return;
+}
+if (args.ElementAtOrDefault(1) == "--packaged-mod-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(PackagedModChecks.Run(Path.GetFullPath(args[0]),
+        Path.GetFullPath(args[2]), Path.GetFullPath(args[3]))));
+    return;
+}
 if (args.ElementAtOrDefault(1) == "--portrait-skins-only")
 {
-    Console.WriteLine(JsonSerializer.Serialize(new { portraitSkinChecks=PortraitSkinChecks.Run(Path.GetFullPath(args[0])),errors=0 }));return;
+    Console.WriteLine(JsonSerializer.Serialize(new { portraitSkinChecks=PortraitSkinChecks.Run(Path.GetFullPath(args[0]),args.ElementAtOrDefault(2)),errors=0 }));return;
 }
 if (args.ElementAtOrDefault(1) == "--ui-presentation-only")
 {
@@ -225,7 +252,7 @@ store.Activate(imported.Key); Check(StbImageSharp.ImageResult.FromMemory(store.R
 var pages = JsonNode.Parse(store.Read("frontend/conquest-pages.json"))!;
 Check(pages.ToJsonString().Contains("conquest7"), "extra conquest reachable from menu");
 Call("start", new { scenario = "conquest7", country = "fra" });
-Check(File.Exists(Path.Combine(run, "saves/mods/test-mod", imported.LogicRevision, "saves/mode-2/slot-0.json")), "mod save isolation");
+Check(File.Exists(Path.Combine(run, "saves/mods/test-mod/progress/saves/mode-2/slot-0.json")), "mod save isolation");
 Check(File.ReadAllBytes(builtinSave).SequenceEqual(saveBefore), "gameplay preserves builtin saves");
 store.Activate(null); Call("load", new { mode = 2 });
 Check(JsonNode.Parse(State())!["scenario"]!.GetValue<string>() == "conquest1", "builtin game restored");

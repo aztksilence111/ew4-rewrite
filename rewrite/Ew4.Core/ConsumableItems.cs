@@ -15,7 +15,7 @@ public static class ConsumableItems
             return "当前无法使用物品";
         if (unit == null || unit.Owner != state.PlayerFaction) return "请选择己方部队";
         if (unit.Combatant.ConstructionTurns > 0) return "部队尚未完成建造";
-        if (!item.Consumable || item.TargetCategory != null && item.TargetCategory != unit.Combatant.Profile.Category)
+        if (!item.Consumable || item.TargetCategory != null && !UnitTypes.Effect(unit.Combatant.Profile, item.TargetCategory))
             return "此物品不能用于该部队";
         if (state.Account.Inventory.GetValueOrDefault(item.Id) < 1) return "物品数量不足";
         if (item.UseSkill != null && (extensions == null || !extensions.Skills.ContainsKey(item.UseSkill.Id))) return "物品扩展效果未加载";

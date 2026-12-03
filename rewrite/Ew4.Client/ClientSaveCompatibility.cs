@@ -27,8 +27,10 @@ public sealed partial class ClientGame
 
     private GameSession ReuseSnapshot(GameSession state, LegacyScenarioStart current)
     {
+        state = state with { Account = RefreshAccountDefinitions(state.Account) };
         var world = state.World;
         var initial = current.Session.World;
+        ValidateProgressStructure(state, current.Session);
         if (world.ScenarioId != initial.ScenarioId || world.Width != initial.Width || world.Height != initial.Height)
             throw new RuleViolation("save.map_incompatible", "存档地图与当前剧本的尺寸或标识不一致");
         ValidateReusableAccount(state.Account);

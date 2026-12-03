@@ -10,7 +10,17 @@ using System.Text;
 
 namespace Ew4.Android;
 
-[Activity(Label = "欧陆战争4 重构", MainLauncher = true, Exported = true,
+[Activity(Label =
+#if EW4_PACKAGED_MOD && EW4_PERFORMANCE_DIAGNOSTICS
+    "欧陆战争4：颓垣饿鸠 性能测试",
+#elif EW4_PACKAGED_MOD
+    "欧陆战争4：颓垣饿鸠",
+#elif EW4_PERFORMANCE_DIAGNOSTICS
+    "欧陆战争4 重构 性能测试",
+#else
+    "欧陆战争4 重构",
+#endif
+    MainLauncher = true, Exported = true,
     ScreenOrientation = ScreenOrientation.SensorLandscape, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize)]
 public sealed partial class MainActivity : Activity
 {
@@ -21,6 +31,9 @@ public sealed partial class MainActivity : Activity
     private bool exportingSaves;
     private bool importingSaves;
     private string? pendingSaveImport;
+    private string saveImportMode = "restore";
+    private string? saveImportSource;
+    private bool saveImportAccountOnly;
     private FrameLayout? surface;
     private SafeInsets? safeInsets;
     private SystemBack? systemBack;
@@ -64,12 +77,20 @@ public sealed partial class MainActivity : Activity
             : path.StartsWith("legacy/", StringComparison.Ordinal) ? "data/" + path[7..]
             : path.StartsWith("frontend/", StringComparison.Ordinal) ? "www/" + path[9..] : path;
         string filesRoot = FilesDir!.AbsolutePath;
-        store = new Lazy<ModStore>(() => new ModStore(StartupAssets.PreparePackage(p => Read(ContentPath(p)), () => Walk("original").Concat(Walk("www/content").Select(p => "client/" + p[12..]))
+        store = new Lazy<ModStore>(() =>
+        {
+            var content = StartupAssets.PreparePackage(p => Read(ContentPath(p)), () => Walk("original").Concat(Walk("www/content").Select(p => "client/" + p[12..]))
             .Concat(Walk("data").Select(p => "legacy/" + p[5..]))
             .Concat(Walk("rewrite"))
             .Concat(["frontend/conquest-pages.json", "frontend/city-names.json"]), PackageRevision(),
-            Path.Combine(filesRoot, "startup-assets"), p => SetStartupStage(p.Message + (p.Total > 0 ? $"（{p.Completed}/{p.Total}）" : "")), p => Open(ContentPath(p))).Content,
-            Path.Combine(filesRoot, "content-mods"), Path.Combine(filesRoot, "saves")), LazyThreadSafetyMode.PublicationOnly);
+            Path.Combine(filesRoot, "startup-assets"), p => SetStartupStage(p.Message + (p.Total > 0 ? $"（{p.Completed}/{p.Total}）" : "")), p => Open(ContentPath(p))).Content;
+            Ew4.Mods.PackagedMod? packaged = null;
+#if EW4_PACKAGED_MOD
+            SetStartupStage("读取随包 Mod 清单");
+            packaged = CreateBundledMod(content);
+#endif
+            return new ModStore(content, Path.Combine(filesRoot, "content-mods"), Path.Combine(filesRoot, "saves"), packaged);
+        }, LazyThreadSafetyMode.PublicationOnly);
         safeInsets = new SafeInsets(this);
         surface!.SetOnApplyWindowInsetsListener(safeInsets);
         if (OperatingSystem.IsAndroidVersionAtLeast(33))
@@ -96,7 +117,14 @@ public sealed partial class MainActivity : Activity
             try
             {
                 ReadPreviousExit();
-                _ = store.Value;
+                var prepared = store.Value;
+                SetStartupStage("初始化游戏规则");
+                prepared.PrepareGame(stage => SetStartupStage(stage));
+                SetStartupStage("读取账户与战役进度");
+                string catalog = prepared.Dispatch("/api/catalog", "{}");
+                using (var result = System.Text.Json.JsonDocument.Parse(catalog))
+                    if (result.RootElement.TryGetProperty("ok", out var ok) && !ok.GetBoolean())
+                        throw new InvalidDataException(result.RootElement.GetProperty("message").GetString());
                 if (!destroyed) RunOnUiThread(CreateGameWebView);
             }
             catch (Exception error)
@@ -145,6 +173,7 @@ public sealed partial class MainActivity : Activity
     }
     protected override void OnPause()
     {
+        shortSounds.SetVisible(false);
         web?.EvaluateJavascript("window.ew4SetAppVisible?.(false)", null);
         web?.OnPause();
         web?.PauseTimers();
@@ -153,6 +182,7 @@ public sealed partial class MainActivity : Activity
     protected override void OnResume()
     {
         base.OnResume();
+        shortSounds.SetVisible(true);
         EnterFullscreen();
         web?.ResumeTimers();
         web?.OnResume();
@@ -178,6 +208,7 @@ public sealed partial class MainActivity : Activity
     protected override void OnDestroy()
     {
         destroyed = true;
+        shortSounds.Dispose();
         if (OperatingSystem.IsAndroidVersionAtLeast(33) && systemBack != null)
             OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(systemBack);
         systemBack?.Dispose(); systemBack = null;
@@ -283,13 +314,13 @@ public sealed partial class MainActivity : Activity
         web?.EvaluateJavascript("window.ew4SaveImportFinished?.(" + System.Text.Json.JsonSerializer.Serialize(result,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) + ")", null);
     });
-    private void ImportSaveFile(bool overwrite) => _ = Task.Run(() =>
+    private void ImportSaveFile(bool overwrite, bool preview = false) => _ = Task.Run(() =>
     {
         try
         {
             var path = pendingSaveImport ?? throw new IOException("请选择存档包");
             using var input = File.OpenRead(path);
-            var result = store!.Value.ImportSaves(input, overwrite);
+            var result = store!.Value.ImportSaves(input, overwrite, saveImportMode, saveImportSource, preview, saveImportAccountOnly);
             if (result.Imported) { input.Dispose(); File.Delete(path); pendingSaveImport = null; }
             SaveImportFinished(result);
         }
@@ -330,6 +361,13 @@ public sealed partial class MainActivity : Activity
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
+#if EW4_PERFORMANCE_DIAGNOSTICS
+        if (requestCode == PerformanceExportRequest)
+        {
+            CompletePerformanceExport(resultCode == Result.Ok ? data?.Data : null);
+            return;
+        }
+#endif
         if (requestCode is 444 or 445)
         {
             if (resultCode != Result.Ok || data?.Data is not { } portraitUri) return;
@@ -366,9 +404,10 @@ public sealed partial class MainActivity : Activity
                     using (var output = File.Create(pendingSaveImport))
                     {
                         byte[] buffer = new byte[65536]; long total = 0; int count;
-                        while ((count = input.Read(buffer)) > 0) { if ((total += count) > 256L * 1024 * 1024) throw new IOException("存档包超过256MiB"); output.Write(buffer, 0, count); }
+                        while ((count = input.Read(buffer)) > 0) { if ((total += count) > ModStore.MaximumSaveArchiveBytes) throw new IOException("存档ZIP超过512MiB"); output.Write(buffer, 0, count); }
                     }
-                    ImportSaveFile(false);
+                    saveImportMode = "restore"; saveImportSource = null; saveImportAccountOnly = false;
+                    ImportSaveFile(false, preview: true);
                 }
                 catch (Exception error)
                 {
@@ -411,6 +450,15 @@ public sealed partial class MainActivity : Activity
     }
     private sealed class ImportBridge(MainActivity activity) : Java.Lang.Object
     {
+        [JavascriptInterface, Java.Interop.Export("prepareSounds")]
+        public int PrepareSounds(string json) => activity.shortSounds.Prepare(json,
+            path => activity.store!.Value.ReadContent(path), activity.CacheDir!.AbsolutePath);
+        [JavascriptInterface, Java.Interop.Export("playSound")]
+        public bool PlaySound(int session, string file, float volume) => activity.shortSounds.Play(session, file, volume);
+        [JavascriptInterface, Java.Interop.Export("clearSounds")]
+        public void ClearSounds(int session) => activity.shortSounds.Clear(session);
+        [JavascriptInterface, Java.Interop.Export("releaseSounds")]
+        public void ReleaseSounds(int session) => activity.shortSounds.Release(session);
         [JavascriptInterface, Java.Interop.Export("choose")]
         public void Choose(string id, string name) => activity.Pick(id, name);
         [JavascriptInterface, Java.Interop.Export("choosePortrait")]
@@ -458,6 +506,24 @@ public sealed partial class MainActivity : Activity
             }
             activity.importingSaves = true; activity.ImportSaveFile(true);
         }
+        [JavascriptInterface, Java.Interop.Export("reviewSaveImport")]
+        public void ReviewSaveImport(string json)
+        {
+            if (activity.importingSaves || json.Length > 2048) return;
+            try
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(json);
+                var value = document.RootElement;
+                activity.saveImportMode = value.GetProperty("mode").GetString() ?? "restore";
+                activity.saveImportSource = value.TryGetProperty("sourceIdentity", out var source) ? source.GetString() : null;
+                activity.saveImportAccountOnly = value.TryGetProperty("accountOnly", out var account) && account.GetBoolean();
+                bool preview = value.TryGetProperty("preview", out var check) && check.GetBoolean();
+                bool overwrite = value.TryGetProperty("overwrite", out var replace) && replace.GetBoolean();
+                activity.importingSaves = true;
+                activity.ImportSaveFile(overwrite, preview);
+            }
+            catch (Exception error) { activity.SaveImportFinished(new { error = error.Message }); }
+        }
         [JavascriptInterface, Java.Interop.Export("startup")]
         public void Startup(string state, string message)
         {
@@ -499,7 +565,35 @@ public sealed partial class MainActivity : Activity
             try
             {
                 if (path.StartsWith("/api/", StringComparison.Ordinal))
-                    return Response("application/json", store.Value.Dispatch(path, uri.GetQueryParameter("q") ?? "{}"));
+                {
+                    string query = uri.GetQueryParameter("q") ?? "{}";
+#if EW4_PERFORMANCE_DIAGNOSTICS
+                    if (uri.GetQueryParameter("perf") == "1")
+                    {
+                        using var phases = Ew4.Client.ClientRequestMetrics.Begin();
+                        long allocated = GC.GetAllocatedBytesForCurrentThread(), cpu = global::Android.OS.Process.ElapsedCpuTime;
+                        int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2);
+                        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                        string payload = store.Value.Dispatch(path, query);
+                        var response = Response("application/json", payload);
+                        double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        var headers = new Dictionary<string, string>(response.ResponseHeaders!)
+                        {
+                            ["X-Ew4-Dispatch-Ms"] = elapsed.ToString("F3", System.Globalization.CultureInfo.InvariantCulture),
+                            ["X-Ew4-Phases"] = System.Text.Json.JsonSerializer.Serialize(phases.Snapshot()),
+                            ["X-Ew4-Counts"] = System.Text.Json.JsonSerializer.Serialize(phases.Counts()),
+                            ["X-Ew4-Runtime"] = System.Text.Json.JsonSerializer.Serialize(new {
+                                allocatedThreadBytes = GC.GetAllocatedBytesForCurrentThread() - allocated,
+                                managedHeapBytesAfter = GC.GetTotalMemory(false), processCpuMs = global::Android.OS.Process.ElapsedCpuTime - cpu,
+                                gc0 = GC.CollectionCount(0) - gen0, gc1 = GC.CollectionCount(1) - gen1, gc2 = GC.CollectionCount(2) - gen2,
+                                responseBytes = System.Text.Encoding.UTF8.GetByteCount(payload) })
+                        };
+                        response.ResponseHeaders = headers;
+                        return response;
+                    }
+#endif
+                    return Response("application/json", store.Value.Dispatch(path, query));
+                }
                 byte[] bytes = path.StartsWith("/content/", StringComparison.Ordinal) ? store.Value.ReadContent(path[9..])
                     : path is "/conquest-pages.json" or "/city-names.json" ? store.Value.Read("frontend" + path) : read("www/" + path.TrimStart('/'));
                 if (!path.StartsWith("/content/", StringComparison.Ordinal)) bytes = store.Value.Frontend(bytes, Path.GetExtension(path));

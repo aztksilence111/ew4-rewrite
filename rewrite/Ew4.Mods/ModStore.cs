@@ -10,16 +10,23 @@ public sealed partial class ModStore
     private readonly object gate = new();
     private readonly SemaphoreSlim importing = new(1, 1);
     private readonly ModBase baseline;
+    private readonly PackagedMod? packaged;
     private readonly string root, saves;
     private string? activeKey;
     private ModManifest? activeManifest;
     private ClientGame? game;
     private ImportProgress progress = new("idle", "");
+    private HashSet<string>? validatedImageHashes;
     public string Root => root;
     public ModBase Base => baseline;
-    public ModStore(ModBase baseline, string root, string saves)
+    public void PrepareGame(Action<string>? reportProgress = null)
     {
-        this.baseline = baseline; this.root = Path.GetFullPath(root); this.saves = Path.GetFullPath(saves);
+        lock (gate) game ??= NewGame(activeKey, activeManifest, reportProgress);
+    }
+    public ModStore(ModBase baseline, string root, string saves, PackagedMod? packaged = null)
+    {
+        this.baseline = baseline; this.packaged = packaged; this.root = Path.GetFullPath(root); this.saves = Path.GetFullPath(saves);
+        if (packaged != null) { activeKey = packaged.Key; activeManifest = packaged.Manifest; }
         Directory.CreateDirectory(this.root);
         string selected = Path.Combine(this.root, "active.json");
         if (File.Exists(selected))
@@ -35,10 +42,11 @@ public sealed partial class ModStore
         if (key.Length != 64 || key.Any(c => !char.IsAsciiHexDigit(c))) throw new InvalidDataException("无效的Mod安装标识");
         return ModFiles.Under(root, key);
     }
-    private ModManifest Manifest(string key) => JsonSerializer.Deserialize<ModManifest>(File.ReadAllBytes(Path.Combine(Folder(key), "mod.json")), ModFiles.Json)
+    private ModManifest Manifest(string key) => key == packaged?.Key ? packaged.Manifest
+        : JsonSerializer.Deserialize<ModManifest>(File.ReadAllBytes(Path.Combine(Folder(key), "mod.json")), ModFiles.Json)
         ?? throw new InvalidDataException("缺少Mod清单");
     private byte[] ReadFrom(string? key, ModManifest? manifest, string path) => manifest?.Files.ContainsKey(path) == true
-        ? File.ReadAllBytes(ModFiles.Under(Folder(key!), path)) : baseline.Read(path);
+        ? packaged != null && key == packaged.Key ? packaged.Read(path) : File.ReadAllBytes(ModFiles.Under(Folder(key!), path)) : baseline.Read(path);
     public byte[] Read(string path) { lock (gate) return ReadFrom(activeKey, activeManifest, ModFiles.PathName(path)); }
     public string Dispatch(string path, string body)
     {
@@ -53,9 +61,13 @@ public sealed partial class ModStore
                 if ((string?)request["op"] == "discard") DiscardPrepared((string?)request["token"]);
                 return Status();
             }
+            using var queue = ClientRequestMetrics.Measure("storeQueue");
             lock (gate)
             {
+                queue?.Dispose();
                 if (path == "/api/save-manager") return JsonSerializer.Serialize(new { ok = true, data = ManageSaves(body) }, ModFiles.Json);
+                if (path == "/api/progress-status") return JsonSerializer.Serialize(new { ok = true,
+                    data = new { notice = progressNotice, name = ContentName(activeManifest), identity = SaveIdentity(activeManifest) } }, ModFiles.Json);
                 game ??= NewGame(activeKey, activeManifest);
                 return game.Dispatch(path, body);
             }
@@ -63,11 +75,18 @@ public sealed partial class ModStore
         catch (Exception e) when (Recoverable(e)) { return JsonSerializer.Serialize(new { ok = false,
             code = e is Ew4.Core.RuleViolation rule ? rule.Code : "mod.failure", message = e.Message, error = e.Message }, ModFiles.Json); }
     }
-    private ClientGame NewGame(string? key, ModManifest? manifest) => new(baseline.Content(p => ReadFrom(key, manifest, p), manifest?.Scenarios ?? baseline.Scenarios, showHiddenCampaigns: manifest == null),
-        SaveDirectory(manifest), modName: manifest?.Name ?? "原版", saveIdentity: SaveIdentity(manifest));
-    private string SaveIdentity(ModManifest? manifest) => manifest == null ? baseline.SaveNamespace ?? "builtin"
-        : $"mods/{manifest.Id}/{manifest.LogicRevision}";
-    private string SaveDirectory(ModManifest? manifest) => manifest == null && baseline.SaveNamespace == null ? saves
+    private ClientGame CreateGame(string? key, ModManifest? manifest, Action<string>? reportProgress = null) => new(
+        baseline.Content(p => ReadFrom(key, manifest, p), manifest?.Scenarios ?? baseline.Scenarios, showHiddenCampaigns: manifest == null, reportProgress: reportProgress),
+        SaveDirectory(manifest), modName: ContentName(manifest), saveIdentity: SaveIdentity(manifest));
+    private ClientGame NewGame(string? key, ModManifest? manifest, Action<string>? reportProgress = null)
+    {
+        var next = CreateGame(key, manifest, reportProgress);
+        InheritLegacyProgress(next, manifest);
+        return next;
+    }
+    private string ContentName(ModManifest? manifest) => manifest?.Name ?? (baseline.SaveNamespace == null ? "原版" : "原版（本地修改）");
+    private static string SaveIdentity(ModManifest? manifest) => manifest == null ? "builtin" : $"mods/{manifest.Id}/progress";
+    private string SaveDirectory(ModManifest? manifest) => manifest == null ? saves
         : ModFiles.Under(saves, SaveIdentity(manifest));
     public string Status()
     {
@@ -75,22 +94,33 @@ public sealed partial class ModStore
     }
     public ModInfo[] List()
     {
-        lock (gate) return Directory.EnumerateDirectories(root).Where(d => Path.GetFileName(d).Length == 64).Select(d =>
+        lock (gate)
         {
-            string key = Path.GetFileName(d); ModManifest m;
-            try { m = Manifest(key); }
-            catch (Exception e) when (Recoverable(e)) { return new ModInfo(key, "invalid", "损坏的内容包", "", key, "", 0, 0, [e.Message]); }
-            if (m.Files == null || m.Warnings == null) return new ModInfo(key, "invalid", "损坏的内容包", "", key, "", 0, 0, ["清单字段缺失"]);
-            return new ModInfo(key, m.Id, m.Name, m.Version, key, m.LogicRevision,
-                m.Files.Keys.Sum(f => { try { return new FileInfo(ModFiles.Under(d, f)).Length; } catch (IOException) { return 0L; } }), m.Files.Count, m.Warnings, activeKey == key);
-        }).ToArray();
+            var installed = Directory.EnumerateDirectories(root).Where(d => Path.GetFileName(d).Length == 64
+                && Path.GetFileName(d) != packaged?.Key).Select(d =>
+            {
+                string key = Path.GetFileName(d); ModManifest m;
+                try { m = Manifest(key); }
+                catch (Exception e) when (Recoverable(e)) { return new ModInfo(key, "invalid", "损坏的内容包", "", key, "", 0, 0, [e.Message]); }
+                if (m.Files == null || m.Warnings == null) return new ModInfo(key, "invalid", "损坏的内容包", "", key, "", 0, 0, ["清单字段缺失"]);
+                return new ModInfo(key, m.Id, m.Name, m.Version, key, m.LogicRevision,
+                    m.Files.Keys.Sum(f => { try { return new FileInfo(ModFiles.Under(d, f)).Length; } catch (IOException) { return 0L; } }), m.Files.Count, m.Warnings, activeKey == key);
+            });
+            if (packaged == null) return installed.ToArray();
+            var bundledManifest = packaged.Manifest;
+            return installed.Prepend(new ModInfo(packaged.Key, bundledManifest.Id, bundledManifest.Name, bundledManifest.Version,
+                packaged.Key, bundledManifest.LogicRevision, packaged.Bytes, bundledManifest.Files.Count, bundledManifest.Warnings,
+                activeKey == packaged.Key)).ToArray();
+        }
     }
     public void Activate(string? key, bool persist = true)
     {
         lock (gate)
         {
-            ModManifest? m = key == null ? null : Validate(Folder(key));
-            var candidate = NewGame(key, m);
+            bool isPackaged = key != null && key == packaged?.Key;
+            ModManifest? m = key == null ? null : isPackaged ? packaged!.Manifest : Validate(Folder(key));
+            progressNotice = null;
+            var candidate = isPackaged ? null : NewGame(key, m);
             if (persist)
             {
                 string pending = Path.Combine(root, "active.pending");
@@ -101,7 +131,7 @@ public sealed partial class ModStore
     }
     public void Delete(string? key)
     {
-        if (string.IsNullOrEmpty(key) || key == "builtin") throw new InvalidDataException("不能删除内置原版");
+        if (string.IsNullOrEmpty(key) || key == "builtin" || key == packaged?.Key) throw new InvalidDataException("不能删除随应用安装的内容");
         if (!importing.Wait(0)) throw new InvalidOperationException("导入完成后才能删除Mod");
         try
         {
@@ -147,10 +177,12 @@ public sealed partial class ModStore
             using var source = new ImportSource(path);
             if (source.Contains("mod.json"))
             {
-                var incoming = JsonSerializer.Deserialize<ModManifest>(source.Read("mod.json"), ModFiles.Json) ?? throw new InvalidDataException("清单无效");
+                byte[] manifestBytes = source.Read("mod.json");
+                var incoming = JsonSerializer.Deserialize<ModManifest>(manifestBytes, ModFiles.Json) ?? throw new InvalidDataException("清单无效");
+                CheckPackageCompatibility(incoming);
                 if (renamePackage && (incoming.Id != id || incoming.Name != name))
                     ModFiles.WriteJson(stage, "mod.json", incoming with { Id = ModFiles.Identifier(id), Name = name });
-                else ModFiles.Write(stage, "mod.json", source.Read("mod.json"));
+                else ModFiles.Write(stage, "mod.json", manifestBytes);
                 foreach (string f in incoming.Files.Keys)
                 {
                     if (!ModFiles.RuntimePath(ModFiles.PathName(f))) throw new InvalidDataException("不支持的资源路径: " + f);
@@ -198,12 +230,31 @@ public sealed partial class ModStore
     }
     private string LogicRevision(ModManifest m, Func<string, byte[]> read)
     {
+        byte[]? templateManifest = null;
+        bool inheritedTemplates = baseline.Files.Contains("rewrite/extension.json")
+            && Ew4.Legacy.ExtensionTemplates.Enabled(baseline.Read("rewrite/extension.json"));
+        if (baseline.Files.Contains("rewrite/extension.json") || m.Files.ContainsKey("rewrite/extension.json"))
+        {
+            var manifest = read("rewrite/extension.json");
+            if (Ew4.Legacy.ExtensionTemplates.Enabled(manifest)) templateManifest = manifest;
+        }
         var names = baseline.Files.Union(m.Files.Keys).Where(p => p.StartsWith("original/", StringComparison.Ordinal) || p.StartsWith("legacy/", StringComparison.Ordinal)
-                || p.StartsWith("rewrite/", StringComparison.Ordinal) && !p.EndsWith(".png", StringComparison.Ordinal)
+                || p.StartsWith("rewrite/", StringComparison.Ordinal) && !p.EndsWith(".png", StringComparison.Ordinal) && !p.EndsWith(".md", StringComparison.Ordinal)
                 || p == "client/countries.json" && m.Files.ContainsKey(p))
             .Where(p => p != Ew4.Legacy.ArmyCapacityConfiguration.Path && p != Ew4.Legacy.DiplomacyConfiguration.Path && p != UiPresentation.Path && p != Ew4.Legacy.CommanderSkinLibrary.Path)
             .Where(p => !p.EndsWith(".btl", StringComparison.Ordinal) || m.Scenarios.Contains(Path.GetFileNameWithoutExtension(p))).Order(StringComparer.Ordinal);
-        return ModFiles.Hash(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', names.Select(p => p + ":" + ModFiles.Hash(read(p))))));
+        return ModFiles.Hash(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', names
+            .Where(p => !(templateManifest != null || inheritedTemplates && !m.Files.ContainsKey(p))
+                || !p.StartsWith("rewrite/", StringComparison.Ordinal) || !p.EndsWith(".json", StringComparison.Ordinal)
+                || p == "rewrite/extension.json" || !Ew4.Legacy.ExtensionTemplates.Inherited(p, read(p)))
+            .Select(p => p + ":" + ModFiles.Hash(p == "rewrite/extension.json" && templateManifest != null
+                ? Ew4.Legacy.ExtensionTemplates.Normalize(templateManifest, read) : read(p))))));
+    }
+    private void CheckPackageCompatibility(ModManifest manifest)
+    {
+        if (manifest.Schema != 1) throw new InvalidDataException($"当前 R 版仅支持 Mod 清单格式 1，此包使用格式 {manifest.Schema}");
+        if (manifest.BaseRevision != baseline.Revision)
+            throw new InvalidDataException($"Mod 的基础资源版本不匹配。当前 R 版使用 {baseline.Revision}，此包需要 {manifest.BaseRevision}。请使用匹配的 R 版或联系作者重新打包");
     }
     public ModManifest Validate(string folder) => Validate(folder, null);
     private ModManifest Validate(string folder, List<object>? diagnostics)
@@ -211,23 +262,40 @@ public sealed partial class ModStore
         using var source = new ImportSource(folder);
         var m = JsonSerializer.Deserialize<ModManifest>(source.Read("mod.json"), ModFiles.Json) ?? throw new InvalidDataException("清单无效");
         ModFiles.Identifier(m.Id);
-        if (m.Schema != 1 || m.BaseRevision != baseline.Revision) throw new InvalidDataException("Mod格式或基础资源版本不匹配，请使用当前版本重新导入原资源");
+        CheckPackageCompatibility(m);
         if (m.Scenarios.Length == 0 || m.Scenarios.Length > 1000 || m.Scenarios.Distinct().Count() != m.Scenarios.Length) throw new InvalidDataException("剧本清单无效");
         foreach (string s in m.Scenarios) { ModFiles.PathName(s); if (s.Contains('/') || s.Contains('.')) throw new InvalidDataException("剧本ID无效"); }
+        var previouslyDecoded = Volatile.Read(ref validatedImageHashes);
+        var decoded = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (file, hash) in m.Files)
         {
-            if (!ModFiles.RuntimePath(ModFiles.PathName(file)) || ModFiles.Hash(source.Read(file)) != hash) throw new InvalidDataException("文件类型或哈希不符: " + file);
-            if (file.EndsWith(".xml", StringComparison.Ordinal)) ModFiles.Xml(source.Read(file));
-            if (file.EndsWith(".png", StringComparison.Ordinal)) Raster.Decode(source.Read(file));
-            if (file.StartsWith("client/animations/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal)) ResourceValidation.CheckAnimation(ModFiles.Object(source.Read(file)));
+            if (!ModFiles.RuntimePath(ModFiles.PathName(file))) throw new InvalidDataException("文件类型或哈希不符: " + file);
+            byte[] bytes = source.Read(file);
+            if (ModFiles.Hash(bytes) != hash) throw new InvalidDataException("文件类型或哈希不符: " + file);
+            if (file.EndsWith(".xml", StringComparison.Ordinal)) ModFiles.Xml(bytes);
+            if (file.EndsWith(".png", StringComparison.Ordinal) && decoded.Add(hash) && previouslyDecoded?.Contains(hash) != true)
+                Raster.Decode(bytes);
+            if (file.StartsWith("client/animations/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal)) ResourceValidation.CheckAnimation(ModFiles.Object(bytes));
         }
         byte[] Read(string p) => m.Files.ContainsKey(p) ? source.Read(p) : baseline.Read(p);
         if (LogicRevision(m, Read) != m.LogicRevision) throw new InvalidDataException("规则版本指纹不符");
         ContentValidation.Check(baseline, Read, m.Scenarios, m.Files.Keys.Union(baseline.Files).ToHashSet(StringComparer.Ordinal), diagnostics);
+        Volatile.Write(ref validatedImageHashes, decoded);
         return m;
     }
     public void Export(string key, string destination)
     {
+        if (key == packaged?.Key)
+        {
+            if (File.Exists(destination)) throw new IOException("输出文件已存在");
+            using var archive = ZipFile.Open(destination, ZipArchiveMode.Create);
+            foreach (string path in packaged.Manifest.Files.Keys.Prepend("mod.json"))
+            {
+                using var output = archive.CreateEntry(path, CompressionLevel.Optimal).Open();
+                output.Write(packaged.Read(path));
+            }
+            return;
+        }
         var m = Validate(Folder(key));
         if (File.Exists(destination)) throw new IOException("输出文件已存在");
         using var zip = ZipFile.Open(destination, ZipArchiveMode.Create);

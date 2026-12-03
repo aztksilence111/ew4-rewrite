@@ -8,7 +8,8 @@ internal static class ScenarioArmyContent
     public static WorldState Prepare(ClientContent content, WorldState world, WorldCommanderRules rules)
     {
         var effects = ScenarioArmies.Effects(world).ToArray();
-        if (!effects.Any(e => e.Type is "unit_spawn" or "commander_assign" or "commander_detach")) return world;
+        if (!effects.Any(e => e.Type is "unit_spawn" or "commander_assign" or "commander_detach"))
+            return world with { ScenarioEvents = world.ScenarioEvents.Select(ScenarioRules.Copy).ToArray() };
         var battle = content.Battle(world.ScenarioId);
         var original = battle.Armies.Select((a, i) => (id: world.ScenarioId + ".unit." + i + ".commander", a.Commander))
             .Where(a => a.Commander >= 0).ToDictionary(a => a.id, a => a.Commander);
@@ -62,11 +63,15 @@ internal static class ScenarioArmyContent
             }
             return next;
         }
-        ScriptedScenarioEvent PrepareEvent(ScriptedScenarioEvent ev) => ev with
+        ScriptedScenarioEvent PrepareEvent(ScriptedScenarioEvent ev)
         {
-            Effects = ev.Effects.Select(PrepareEffect).ToArray(), InsufficientResourcesEffects = ev.InsufficientResourcesEffects.Select(PrepareEffect).ToArray(),
-            Popup = ev.Popup == null ? null : ev.Popup with { Choices = ev.Popup.Choices.Select(c => c with { Effects = c.Effects.Select(PrepareEffect).ToArray() }).ToArray() }
-        };
+            if (!ScenarioRules.Effects(ev).Any(e => e.Type is "unit_spawn" or "commander_assign" or "commander_detach"))
+                return ScenarioRules.Copy(ev);
+            return ev with {
+                Effects = ev.Effects.Select(PrepareEffect).ToArray(), InsufficientResourcesEffects = ev.InsufficientResourcesEffects.Select(PrepareEffect).ToArray(),
+                Popup = ev.Popup == null ? null : ev.Popup with { Choices = ev.Popup.Choices.Select(c => c with { Effects = c.Effects.Select(PrepareEffect).ToArray() }).ToArray() }
+            };
+        }
         world = world with { ScenarioEvents = world.ScenarioEvents.Select(PrepareEvent).ToArray() };
         if (world.Story is { } story)
             world = world with { Story = story with

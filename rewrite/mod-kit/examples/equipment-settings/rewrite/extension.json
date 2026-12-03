@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "apiVersion": 3,
+  "equipmentSettings": "rewrite/EquipmentSettings.json",
+  "skills": ["rewrite/definitions/equipment-skills.json"],
+  "scripts": ["rewrite/scripts/equipment.lua"]
+}

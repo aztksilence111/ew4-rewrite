@@ -9,6 +9,13 @@ public sealed partial class RuleEventBus
 {
     public Combatant RefreshAttributes(Combatant unit)
     {
+        if (NativeCompositionEnabled)
+        {
+            var profileSlots = unit.Profile.SkillSlots.Select(s => NativeSkillComposition.Bind(s, Skills)).ToArray();
+            var unitSlots = unit.SkillSlots.Select(s => NativeSkillComposition.Bind(s, Skills)).ToArray();
+            if (!profileSlots.SequenceEqual(unit.Profile.SkillSlots) || !unitSlots.SequenceEqual(unit.SkillSlots))
+                unit = unit with { Profile = unit.Profile with { SkillSlots = profileSlots }, SkillSlots = unitSlots };
+        }
         double health = 0, range = 0;
         bool food = false, terrain = false;
         if (OrdersEnabled)

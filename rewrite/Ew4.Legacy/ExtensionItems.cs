@@ -8,6 +8,7 @@ public sealed record ExtensionItemBinding(string Target, SkillSlot[]? Skills = n
 public sealed partial class ExtensionLoader
 {
     public IReadOnlyList<ExtensionItemBinding> ItemBindings { get; private init; } = [];
+    private Dictionary<string, ExtensionItemBinding> itemBindingsById = new(StringComparer.Ordinal);
 
     private static void ValidateItems(ExtensionItemBinding[] items, IReadOnlyDictionary<string, ExtensionSkill> skills)
     {
@@ -20,6 +21,8 @@ public sealed partial class ExtensionLoader
                 throw new RuleViolation("extension.item_binding", "Invalid or duplicate item binding");
             var slots = (binding.Skills ?? []).Concat(binding.UseSkill == null ? [] : new[] { binding.UseSkill }).ToArray();
             SkillSlot.Validate(slots);
+            if (slots.Any(s => s.NativeEffects != null))
+                throw new RuleViolation("extension.native_effects", "Declare nativeEffects on the skill definition, not an item slot");
             foreach (var slot in slots)
             {
                 if (slot == null || !skills.TryGetValue(slot.Id, out var skill) || ItemSlot(binding.Target, slot).InstanceId.Length > 64)
@@ -35,11 +38,12 @@ public sealed partial class ExtensionLoader
 
     public Equipment ConfigureItem(Equipment item)
     {
-        var binding = ItemBindings.SingleOrDefault(b => b.Target == item.Id);
-        if (binding == null) return item;
+        item = EquipmentSettings?.Apply(item) ?? item;
+        if (!itemBindingsById.TryGetValue(item.Id, out var binding)) return item;
         return item with
         {
             Effect = binding.ReplaceLegacyEffect ? "" : item.Effect,
+            AdditionalEffects = binding.ReplaceLegacyEffect ? null : item.AdditionalEffects,
             Value = binding.Value ?? item.Value,
             TargetCategory = binding.TargetCategory == null ? item.TargetCategory
                 : binding.TargetCategory == "all" ? null : binding.TargetCategory,
@@ -48,4 +52,6 @@ public sealed partial class ExtensionLoader
             UseSkill = binding.UseSkill == null ? null : ItemSlot(item.Id, binding.UseSkill)
         };
     }
+
+    public int ConfigureItemPrice(int id, int price) => EquipmentSettings?.Find(id)?.Price ?? price;
 }

@@ -1,4 +1,10 @@
 'use strict';
+// Preserve CSS geometry and HD artwork while limiting framebuffer fill cost.
+window.Ew4RenderBudget={
+  ratio(width,height,hd,dpr=window.devicePixelRatio||1,touch=(navigator.maxTouchPoints||0)>0){
+    return hd?Math.max(1,Math.min(dpr,touch?2:3,Math.sqrt((touch?2:6)*1024*1024/Math.max(1,width*height)))):1;
+  }
+};
 window.Ew4Performance=class {
   constructor(){
     this.records=[];this.build='';this.turn=null;this.entry=null;

@@ -83,7 +83,7 @@ public sealed partial class RuleEventBus
     }
 
     private WorldState ApplyEffect(WorldState world, UnitState source, UnitState? target, int cell,
-        ExtensionEffect effect, int amount, int level, string creditOwner, WorldMoveRules? movement)
+        ExtensionEffect effect, int amount, int level, SkillStatus? status, WorldMoveRules? movement)
     {
         if (effect.Operation == "summon")
         {
@@ -135,8 +135,12 @@ public sealed partial class RuleEventBus
         }
         if (effect.Operation == "damage")
         {
+            var creditOwner = status?.SourceOwner ?? source.Owner;
+            var creditedUnit = status == null ? source : world.Units.FirstOrDefault(unit => unit.Id == status.SourceId && unit.Owner == creditOwner);
+            bool recordHit = amount > 0 && creditedUnit != null && !WorldDiplomacy.Allied(world, creditOwner, target.Owner);
             if (amount > 0 && target.Owner != creditOwner) world = WorldDiplomacy.Attacked(world, creditOwner, target.Owner, world.DiplomacyNeutralCamps);
             int health = (int)Math.Max(0, (long)target.Combatant.Health - amount);
+            if (recordHit) world = CommanderRecords.Observe(world, creditedUnit!, amount, health == 0);
             return health > 0 ? world with { Units = world.Units.Select(u => u.Id != target.Id ? u : u with {
                 Combatant = u.Combatant with { Health = health } }).ToArray() }
                 : WorldDeaths.RefreshMorale(WorldDeaths.Remove(world, target.Id, creditOwner).State, world.DiplomacyNeutralCamps);

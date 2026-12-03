@@ -16,13 +16,15 @@
       document.getElementById('hq-back').onclick=()=>{
         if(this.closeHeadquartersFilter?.())return;
         if(this.tagSaving)return;
-        if(this.tagDraft){this.tagDraft=null;this.drawRoster();return;}
+        if(this.tagDraft){this.tagDraft=null;this.syncCommanderTagMode();return;}
         if(this.deployment){this.closeRoster();this.api.tutorialUi('winbtn_back');return;}
-        if(this.recruiting){this.recruiting=false;this.drawRoster();return;}
+        if(this.recruiting)return this.transitionHeadquarters(()=>{
+          this.recruiting=false;
+        });
         if(this.hqPage){this.hqPage=null;this.drawRoster();return;}
         this.api.main();
       };
-      document.getElementById('hq-recruit').onclick=()=>{this.closeHeadquartersFilter?.(true);this.recruiting=true;this.rating=0;this.offer=null;this.drawRoster();};
+      document.getElementById('hq-recruit').onclick=()=>this.openRecruitment();
       this.bindHorizontalDrag(document.getElementById('hq-roster'),()=>!this.recruiting);
     }
     bindHorizontalDrag(roster,enabled=()=>true){
@@ -357,20 +359,20 @@
       this.hqPage=null;
       if(this.catalog.headquartersPresentation)this.rosterRating=this.catalog.headquartersPresentation.screens.roster?.initialSection??null;
       this.data=await this.api.rpc('headquarters');this.deployment=deployment;this.recruiting=false;this.tagDraft=null;
-      await this.transitionPage(()=>{
+      if(deployment)this.data.roster=this.data.roster.map(c=>({...c,locked:!this.deploymentQuota.commanders.includes(c.id)}));
+      await this.transitionPage(async()=>{
         if(deployment)document.getElementById('play').hidden=true;
         for(const id of ['main-menu','scenario-menu','countries','campaign-screen'])document.getElementById(id).hidden=true;
         document.getElementById('hq-screen').hidden=false;document.getElementById('menu').hidden=false;
         if(deployment)document.getElementById('hq-roster').scrollLeft=0;
         this.drawRoster();
+        await this.prepareHeadquartersImages([document.getElementById('hq-screen')]);
       });
     }
     async deployGeneral(unit,revision){
       const available=await this.api.rpc('deployment',{unit,revision});
       this.deploymentQuota=available;
       await this.headquarters(unit);
-      this.data.roster=this.data.roster.map(c=>({...c,locked:!available.commanders.includes(c.id)}));
-      this.drawRoster();
     }
     closeRoster(){this.cancelRecruitmentReveal();document.getElementById('hq-screen').hidden=true;if(this.deployment){document.getElementById('menu').hidden=true;document.getElementById('play').hidden=false;}this.deployment=null;}
     card(definition,held,action){
@@ -382,57 +384,66 @@
       if(title>0){const img=this.api.uiImage('class_'+Math.min(title,9)+'.png',21,24);img.className='commander-title';card.append(img);}
       const open=document.createElement('button');open.className='commander-open';open.setAttribute('aria-label',definition.name);open.onclick=action;card.append(open);
       const info=document.createElement('button');info.className='commander-info';info.setAttribute('aria-label',definition.name+'信息');info.title='将领信息';info.onclick=e=>{e.stopPropagation();this.commanderInfo(definition,held);};info.append(this.api.uiImage('button_generalinfo_blue.png',20,20));card.append(info);
-      if(held?.tag){const tag=document.createElement('span');tag.className='commander-tag';card.title='已标记';tag.setAttribute('aria-label','已标记');card.append(tag);}
-      if(held?.locked){card.dataset.locked='true';card.title=(card.title?card.title+' · ':'')+'已派遣';}return card;
+      if(held?.locked)card.dataset.locked='true';
+      if(held)this.syncCommanderCardTag(card,!!held.tag,held.locked);
+      return card;
+    }
+    rosterDefinitions(byId,owned){
+      const section=definition=>Math.max(0,Math.min(2,Math.floor((definition.rating-1)/3)));
+      return this.data.roster.map(held=>byId.get(held.definitionId))
+        .filter(definition=>definition&&(this.deployment||this.rosterRating===null||section(definition)===this.rosterRating))
+        .sort((first,second)=>Number(!!owned.get(second.id)?.tag)-Number(!!owned.get(first.id)?.tag)||section(second)-section(first));
     }
     drawRoster(){
       this.clearHeadquartersPresentation?.();
       this.cancelRecruitmentReveal();this.headquartersView=(this.headquartersView||0)+1;
       const data=this.data,screen=document.getElementById('hq-screen');screen.classList.toggle('recruiting',this.recruiting);screen.classList.toggle('tag-editing',!!this.tagDraft);screen.classList.toggle('deploying',!!this.deployment);
       const heading=screen.querySelector('h1'),headingKey=this.deployment?'title_deploygeneral':this.recruiting?'title_buygeneral':'title_headquarters';heading.dataset.label=headingKey;heading.setAttribute('aria-label',this.text(headingKey));heading.replaceChildren(this.api.labels(headingKey,this.text(headingKey),heading));
-      document.getElementById('hq-medals').replaceChildren(this.api.uiImage('medals.png',13,17),this.lettering(data.medals,'font_char_2_hd','#ebe6e1'),this.api.uiImage('badges.png',13,17),this.lettering(data.badges,'font_char_2_hd','#ebe6e1'));
+      this.updateHeadquartersBalance();
       const recruit=document.getElementById('hq-recruit');recruit.replaceChildren(this.lettering(this.text('btn_college'),'font_text_3_cn_hd','#ebe6e1'));recruit.setAttribute('aria-label',this.text('btn_college'));recruit.hidden=!!this.deployment;
       recruit.disabled=!!this.tagDraft;
       document.getElementById('hq-back').disabled=this.tagSaving;
       const definitions=data.definitions,byId=new Map(definitions.map(d=>[d.id,d])),owned=new Map(data.roster.map(c=>[c.definitionId,c]));
-      const section=d=>Math.max(0,Math.min(2,Math.floor((d.rating-1)/3)));
-      const entries=this.recruiting?(data.offers[this.rating]||[]).map(id=>byId.get(id)).filter(Boolean):data.roster.map(c=>byId.get(c.definitionId)).filter(d=>d&&(this.deployment||this.rosterRating===null||section(d)===this.rosterRating))
-        .sort((a,b)=>Number(!!owned.get(b.id)?.tag)-Number(!!owned.get(a.id)?.tag)||section(b)-section(a));
+      const entries=this.recruiting?(data.offers[this.rating]||[]).map(id=>byId.get(id)).filter(Boolean):this.rosterDefinitions(byId,owned);
       if(this.recruiting&&this.offer&&!entries.some(d=>d.id===this.offer.id))this.offer=null;
       const filters=document.getElementById('hq-filters');
       if(this.recruiting||this.deployment){this.closeHeadquartersFilter?.(true);filters.replaceChildren();filters.removeAttribute('style');filters.setAttribute('role','tablist');}
       if(this.recruiting)for(const [rating,count] of [6,4,2].entries()){
-        const b=this.api.button('',()=>{this.rating=rating;this.offer=null;this.drawRoster();},filters);b.setAttribute('role','tab');b.setAttribute('aria-label',['一星招募区','二星招募区','三星招募区'][rating]);b.setAttribute('aria-selected',String(rating===this.rating));b.append(this.api.uiImage('button_general_'+count+'.png',152,55));
+        const b=this.api.button('',()=>this.changeRecruitmentSection(rating),filters);b.setAttribute('role','tab');b.setAttribute('aria-label',['一星招募区','二星招募区','三星招募区'][rating]);b.setAttribute('aria-selected',String(rating===this.rating));b.append(this.api.uiImage('button_general_'+count+'.png',152,55));
       }
       else if(!this.deployment)this.renderHeadquartersFilters();
       const roster=document.getElementById('hq-roster'),scroll=roster.scrollLeft;roster.replaceChildren();
       roster.dataset.count=this.recruiting?[6,4,2][this.rating]:entries.length;
       for(const definition of entries){
-        const held=owned.get(definition.id),shown=this.tagDraft&&held?{...held,tag:this.tagDraft.has(held.id)?'置顶':''}:held,b=this.card(definition,shown,()=>{
-          if(this.tagDraft){if(!this.tagSaving){if(this.tagDraft.has(held.id))this.tagDraft.delete(held.id);else this.tagDraft.add(held.id);this.drawRoster();}return;}
+        const held=owned.get(definition.id),b=this.card(definition,held,()=>{
+          if(this.tagDraft){
+            if(!this.tagSaving){
+              const tagged=!this.tagDraft.has(held.id);
+              if(tagged)this.tagDraft.add(held.id);else this.tagDraft.delete(held.id);
+              this.syncCommanderCardTag(b,tagged,held.locked,true);
+            }
+            return;
+          }
           if(this.recruiting)this.selectRecruitmentOffer(definition);
           else {this.rosterSelected=definition.id;for(const c of roster.children)c.setAttribute('aria-pressed',String(c===b));this.syncHeadquartersPresentation?.();if(!this.deployment)this.commanderInfo(definition,held);}
         });roster.append(b);if(held)b.dataset.commander=held.id;
         if(this.recruiting){b.dataset.offer=definition.id;b.ew4OfferKey=JSON.stringify(definition);}
         if(this.deployment){
-          b.querySelector('.commander-info').onclick=e=>{e.stopPropagation();this.commanderInfo(definition,held,()=>this.drawRoster());};
+          b.querySelector('.commander-info').onclick=e=>{e.stopPropagation();this.commanderInfo(definition,held);};
           const deploy=this.api.button('',async()=>{await this.api.deploy(this.deployment,held.id);this.closeRoster();},b);deploy.className='deploy-card-confirm';deploy.setAttribute('aria-label','任命 '+definition.name);deploy.disabled=held.locked;deploy.append(this.lettering(this.text('btn_deploy'),'font_text_3_cn_hd','#ebe6e1'));
         }
-        if(this.tagDraft)b.querySelector('.commander-open').setAttribute('aria-pressed',String(this.tagDraft.has(held.id)));
+        if(this.tagDraft)this.syncCommanderCardTag(b,this.tagDraft.has(held.id),held.locked,true);
         if(!this.recruiting&&!this.deployment)this.promotionShortcut(b,held,()=>this.drawRoster());
         b.setAttribute('aria-pressed',String(definition.id===(this.recruiting?this.offer?.id:this.rosterSelected)));
       }
       const capacities=data.sectionCapacities??Array(3).fill(data.sectionCapacity??20),capacity=this.rosterRating===null?capacities.reduce((sum,value)=>sum+value,0):capacities[this.rosterRating];
       const slots=this.recruiting?[6,4,2][this.rating]:Math.max(this.deployment?capacities.reduce((sum,value)=>sum+value,0):capacity,entries.length);
-      for(let i=entries.length;i<slots;i++){const b=this.api.button('',()=>{if(!this.deployment){this.recruiting=true;this.rating=this.rosterRating??0;this.offer=null;this.drawRoster();}},roster);b.className='commander-card empty-commander';b.setAttribute('aria-label','空将领位');b.append(this.api.uiImage('button_add_generals.png',78,78));const name=document.createElement('span');name.className='commander-name';b.append(name);b.disabled=this.recruiting||!!this.deployment||!!this.tagDraft;}
+      for(let i=entries.length;i<slots;i++){const b=this.api.button('',()=>this.openRecruitment(this.rosterRating??0),roster);b.className='commander-card empty-commander';b.setAttribute('aria-label','空将领位');b.append(this.api.uiImage('button_add_generals.png',78,78));const name=document.createElement('span');name.className='commander-name';b.append(name);b.disabled=this.recruiting||!!this.deployment||!!this.tagDraft;}
       if(!this.recruiting)for(const [i,card] of [...roster.children].entries()){card.style.gridRow=i%2+1;card.style.gridColumn=Math.floor(i/2)+1;}
       for(const id of ['hq-recruit-band','hq-refresh','hq-buy-buttons','hq-candidate-ornaments'])document.getElementById(id)?.remove();
       if(this.recruiting){const band=document.createElement('div');band.id='hq-recruit-band';screen.insertBefore(band,roster);
-        if(this.rating>0){const ornaments=document.createElement('div');ornaments.id='hq-candidate-ornaments';ornaments.dataset.count=roster.dataset.count;ornaments.setAttribute('aria-hidden','true');
-          for(const side of this.rating===2?['outer-left','inner-left','inner-right','outer-right']:['outer-left','outer-right']){
-            const img=this.api.uiImage('pattern_getgeneral_2_1.png',57.6,41.6);img.className=side;ornaments.append(img);
-          }screen.insertBefore(ornaments,roster);
-        }
+        const ornaments=this.recruitmentOrnaments(this.rating);
+        if(ornaments)screen.insertBefore(ornaments,roster);
         const refresh=this.api.button('',()=>this.transact({op:'refresh',group:this.rating}),screen);refresh.id='hq-refresh';refresh.className='native-command blue';refresh.setAttribute('aria-label','刷新将领');for(let i=0;i<3;i++)refresh.append(this.api.uiImage('button_refresh.png',13,16));
         for(const side of ['left','right']){const ornament=this.api.uiImage('pattern_getgeneral_2_1.png',36,26);ornament.className='hq-refresh-ornament '+side;ornament.setAttribute('aria-hidden','true');refresh.append(ornament);}
         const counter=document.createElement('span');counter.className='hq-refresh-count';refresh.append(counter);this.updateRefreshCount();this.focusRecruitmentCards();this.drawPurchases();this.syncRecruitmentBusy();}
@@ -447,6 +458,48 @@
         screen.append(quota);
       }
       this.renderHeadquartersPresentation?.();
+    }
+    updateHeadquartersBalance(){
+      const balance=document.getElementById('hq-medals');
+      if(!balance.children.length)balance.append(this.api.uiImage('medals.png',13,17),document.createElement('span'),this.api.uiImage('badges.png',13,17),document.createElement('span'));
+      for(const [index,value] of [[1,this.data.medals],[3,this.data.badges]]){
+        const label=balance.children[index];
+        if(label.dataset.balance!==String(value)){
+          const next=this.lettering(value,'font_char_2_hd','#ebe6e1');next.dataset.balance=String(value);label.replaceWith(next);
+        }
+      }
+    }
+    recruitmentOrnaments(rating){
+      if(rating===0)return null;
+      const ornaments=document.createElement('div');
+      ornaments.id='hq-candidate-ornaments';ornaments.dataset.count=[6,4,2][rating];ornaments.setAttribute('aria-hidden','true');
+      for(const side of rating===2?['outer-left','inner-left','inner-right','outer-right']:['outer-left','outer-right']){
+        const image=this.api.uiImage('pattern_getgeneral_2_1.png',57.6,41.6);image.className=side;ornaments.append(image);
+      }
+      return ornaments;
+    }
+    prepareHeadquartersImages(nodes){
+      return Promise.all(nodes.flatMap(node=>Array.from(node.querySelectorAll('img[src]'),image=>image.decode().catch(()=>{}))));
+    }
+    transitionHeadquarters(change){
+      return this.transitionPage(async()=>{
+        change();
+        this.drawRoster();
+        await this.prepareHeadquartersImages([document.getElementById('hq-screen')]);
+      });
+    }
+    openRecruitment(rating=0){
+      if(this.recruiting)return this.changeRecruitmentSection(rating);
+      if(this.deployment||this.tagDraft)return;
+      return this.transitionHeadquarters(()=>{
+        this.closeHeadquartersFilter?.(true);
+        this.hqPage=null;this.recruiting=true;this.rating=rating;this.offer=null;
+      });
+    }
+    changeRecruitmentSection(rating){
+      if(this.refreshPending||this.recruitPending)return;
+      this.requestedRecruitmentSection=rating;
+      if(rating!==this.rating)return this.updateRecruitmentOffers(rating);
     }
     selectRecruitmentOffer(definition){
       if(this.refreshPending||this.recruitPending||!this.recruiting)return;
@@ -496,8 +549,9 @@
       refresh.title=remaining==null?'刷新将领':'剩余 '+remaining+' 次';
     }
     cancelRecruitmentReveal(){this.recruitmentReveal?.cancel();}
-    async updateRecruitmentOffers(){
-      const data=this.data,rating=this.rating,view=this.headquartersView,roster=document.getElementById('hq-roster'),definitions=new Map(data.definitions.map(d=>[d.id,d]));
+    async updateRecruitmentOffers(rating=this.rating){
+      const switching=rating!==this.rating,data=this.data,view=this.headquartersView;
+      const roster=document.getElementById('hq-roster'),definitions=new Map(data.definitions.map(d=>[d.id,d]));
       const existing=new Map([...roster.children].map(card=>[card.dataset.offer,card]));
       const entries=(data.offers[rating]||[]).map(id=>definitions.get(id)).filter(Boolean);
       const cards=entries.map(definition=>{
@@ -509,19 +563,27 @@
         const card=document.createElement('button');card.className='commander-card empty-commander';card.disabled=true;card.setAttribute('aria-label','空将领位');
         const name=document.createElement('span');name.className='commander-name';card.append(this.api.uiImage('button_add_generals.png',78,78),name);cards.push(card);
       }
-      await Promise.all([root.Ew4OriginalUI.prepareText(entries.map(d=>d.name).join('')),
-        ...cards.flatMap(card=>[...card.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})))]);
-      if(this.data!==data||!this.recruiting||this.rating!==rating||this.headquartersView!==view||document.getElementById('hq-screen').hidden)return;
+      const ornaments=switching?this.recruitmentOrnaments(rating):null;
+      await Promise.all([root.Ew4OriginalUI.prepareText(entries.map(d=>this.presentedCommander(d).name).join('')),
+        this.prepareHeadquartersImages(ornaments?[...cards,ornaments]:cards)]);
+      const screen=document.getElementById('hq-screen');
+      if(this.data!==data||!this.recruiting||this.headquartersView!==view||screen.hidden)return;
+      if(switching){
+        if(this.requestedRecruitmentSection!==rating||this.rating===rating||this.refreshPending||this.recruitPending)return;
+        this.rating=rating;
+        roster.dataset.count=[6,4,2][rating];
+        for(const [section,tab] of [...document.querySelectorAll('#hq-filters [role=tab]')].entries())
+          tab.setAttribute('aria-selected',String(section===rating));
+        document.getElementById('hq-candidate-ornaments')?.remove();
+        if(ornaments)screen.insertBefore(ornaments,document.getElementById('hq-recruit-band'));
+      }else if(this.rating!==rating)return;
       this.offer=null;for(const card of cards)card.setAttribute('aria-pressed','false');
-      const animated=!matchMedia('(prefers-reduced-motion: reduce)').matches&&entries.length>0;
+      const animated=!switching&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&entries.length>0;
       if(animated)for(const card of cards)if(card.dataset.offer)card.classList.add('academy-queued');
       // Keep the surrounding frame mounted; each portrait reveals inside a fixed slot.
       for(let i=0;i<cards.length;i++)if(roster.children[i]!==cards[i])roster.insertBefore(cards[i],roster.children[i]||null);
       while(roster.children.length>cards.length)roster.lastElementChild.remove();
-      const balance=document.getElementById('hq-medals');
-      for(const [index,value] of [[1,data.medals],[3,data.badges]]){
-        if(balance.children[index].getAttribute('aria-label')!==String(value))balance.children[index].replaceWith(this.lettering(value,'font_char_2_hd','#ebe6e1'));
-      }
+      this.updateHeadquartersBalance();
       this.updateRefreshCount();this.focusRecruitmentCards();this.drawPurchases();this.syncRecruitmentBusy();
       if(!animated)return;
       const reveal={cancelled:false,timer:null,wake:null,cancel(){this.cancelled=true;clearTimeout(this.timer);this.wake?.();}};
@@ -613,26 +675,70 @@
       this.commanderReturn=onClose;
       const hasSkins=this.api.portraits?.hasSkins(definition.id);
       const abilityDefinitions=this.abilityDefinitions(),abilityRows=Math.ceil(abilityDefinitions.length/2);
-      const body=this.api.detail('title_unitinfo',440,217+(abilityRows-4)*27+(hasSkins?32:0),null,onClose||(()=>{this.drawRoster();}));body.className='commander-detail';
+      const body=this.api.detail('title_unitinfo',440,217+(abilityRows-4)*27+(hasSkins?32:0),null,onClose);body.className='commander-detail';
       const card=document.createElement('div');card.className='commander-detail-card';const portrait=this.card(definition,held,()=>{});portrait.querySelector('.commander-info').remove();portrait.querySelector('.commander-tag')?.remove();delete portrait.dataset.locked;card.append(portrait);body.append(card);
       const equipment=document.createElement('div');equipment.className='commander-equipment'+(held?.battle?' battle-equipment':'');const title=document.createElement('div');title.className='commander-equipment-title';title.append(this.lettering(this.text('text_equipitem')));equipment.append(title);
       const items=document.createElement('div');items.className='commander-equipment-slots';for(let i=0;i<(this.data.equipmentCapacity??2);i++){const marker=this.data.items.find(m=>m.id===held?.items[i]);items.append(this.api.uiImage(marker?.image||'item_blank.png',45));}equipment.append(items);body.append(equipment);
-      const skills=document.createElement('div');skills.className='commander-skills';
-      for(let i=0;i<Math.max(this.data.skillLayout?0:4,definition.skills.length);i++){
-        const row=document.createElement('div');row.className='skill-row';const skill=definition.skills[i];
+      const skills=document.createElement('div');
+      body.append(skills);
+      const ranks=document.createElement('div');ranks.className='commander-ranks';
+      for(const [track,effect,value] of [['rank','hp',held?.healthBonus??definition.healthBonus],['title','recover',held?.healing??definition.healing]]){const row=document.createElement('div');row.append(this.progressionBadge(track,held?.learning[track]??{level:definition[track],experience:0}));const icon=this.api.uiImage('marker_'+effect+'_dark.png',17);icon.className='rank-effect';row.append(icon,this.lettering(value,'font_char_2_hd'));ranks.append(row);}body.append(ranks);
+      const abilities=document.createElement('div');abilities.className='commander-abilities';
+      abilities.style.height=(abilityRows*27+1)+'px';
+      body.append(abilities);
+      if(held&&!this.deployment&&!held.battle){const regroup=this.api.button('',()=>this.regroup(held.id),equipment);regroup.className='native-command orange regroup';regroup.disabled=held.locked;regroup.setAttribute('aria-label',this.text('btn_regroup'));regroup.append(this.lettering(this.text('btn_regroup'),'font_text_3_cn_hd','#ebe6e1'));}
+      const item=this.api.button('',()=>held?.battle?this.battleEquipment(held,()=>this.commanderInfo(definition,held,onClose)):this.equipment(held.id),equipment);item.className='native-command blue equip';item.disabled=!held||!!this.deployment||!!held.locked&&!held.battle;item.setAttribute('aria-label',this.text('btn_item'));item.append(this.lettering(this.text('btn_item'),'font_text_3_cn_hd','#ebe6e1'));
+      if(hasSkins){const skin=this.api.button('皮肤',()=>this.api.portraits.openSkins(definition.id).catch(e=>this.api.notice(e.message)),card);skin.className='commander-skin-button';skin.setAttribute('aria-label','更换'+definition.name+'皮肤');}
+      let signature,displayName=definition.name;
+      this.refreshCommanderSkinPanel=()=>{
+        if(!portrait.isConnected||document.getElementById('detail-modal').hidden){
+          this.refreshCommanderSkinPanel=null;
+          return;
+        }
+        const panel=this.api.portraits?.commanderPanel?.(definition.id);
+        const next=JSON.stringify(panel??null);
+        if(next===signature)return;
+        signature=next;
+        this.dismissSkillTip();
+        const name=panel?.displayName??definition.name;
+        if(name!==displayName){
+          displayName=name;
+          portrait.setAttribute('aria-label',name);
+          portrait.querySelector('.commander-open').setAttribute('aria-label',name);
+          portrait.querySelector('.commander-name').replaceChildren(this.lettering(name,'font_text_2_cn_hd','#ebe6e1',74,'center',{singleLine:true}));
+        }
+        const slots=definition.skills.slice();
+        for(const [index,replacement] of Object.entries(panel?.skillOverrides??{})){
+          const old=slots[index];
+          slots[index]=replacement&&old?{...replacement,order:old.order,x:old.x,y:old.y}:replacement;
+        }
+        this.drawCommanderPanelSkills(skills,panel?.skills??slots.filter(Boolean));
+        this.drawCommanderPanelAbilities(abilities,abilityDefinitions,definition,held,panel);
+      };
+      this.refreshCommanderSkinPanel();
+    }
+    drawCommanderPanelSkills(skills,slots){
+      skills.replaceChildren();skills.className='commander-skills';
+      skills.removeAttribute('style');delete skills.dataset.layout;
+      for(let index=0;index<Math.max(this.data.skillLayout?0:4,slots.length);index++){
+        const row=document.createElement('div');row.className='skill-row';const skill=slots[index];
         if(skill){
+          row.dataset.skill=skill.id;
+          row.dataset.level=String(skill.level);
           row.append(Ew4SkillUI.icon(skill,19,this.api.uiImage),this.lettering(skill.name));
           const info=this.api.button('',()=>this.skillTip(row,skill,true),row);info.className='skill-info';info.setAttribute('aria-label',skill.name+'说明');info.append(this.api.uiImage('button_generalinfo_blue.png',18));
           row.onpointerenter=()=>this.skillTip(row,skill);row.onpointerleave=()=>{if(!this.skillPinned)this.dismissSkillTip();};
           info.onfocus=()=>this.skillTip(row,skill);info.onblur=()=>{if(!this.skillPinned)this.dismissSkillTip();};
         }skills.append(row);
-      }Ew4SkillUI.layout(skills,this.data.skillLayout,definition.skills);body.append(skills);
-      const ranks=document.createElement('div');ranks.className='commander-ranks';
-      for(const [track,effect,value] of [['rank','hp',held?.healthBonus??definition.healthBonus],['title','recover',held?.healing??definition.healing]]){const row=document.createElement('div');row.append(this.progressionBadge(track,held?.learning[track]??{level:definition[track],experience:0}));const icon=this.api.uiImage('marker_'+effect+'_dark.png',17);icon.className='rank-effect';row.append(icon,this.lettering(value,'font_char_2_hd'));ranks.append(row);}body.append(ranks);
-      const abilities=document.createElement('div');abilities.className='commander-abilities';const values=held?.learning.abilities||definition.abilities;
-      abilities.style.height=(abilityRows*27+1)+'px';
+      }
+      Ew4SkillUI.layout(skills,this.data.skillLayout,slots);
+    }
+    drawCommanderPanelAbilities(abilities,abilityDefinitions,definition,held,panel){
+      abilities.replaceChildren();
+      const values=held?.learning.abilities||definition.abilities;
       for(const ability of abilityDefinitions){
-        const key=ability.id,count=key==='training'?(held?.training??definition.training):values[key]??0;
+        const key=ability.id,base=key==='training'?(held?.training??definition.training):values[key]??0;
+        const count=panel?.abilities?.[key]??(panel?.replaceAbilities?0:base);
         const row=document.createElement('div');row.className='commander-ability';row.dataset.ability=key;row.title=ability.name+' '+count;row.setAttribute('aria-label',key+' '+count);row.append(this.abilityIcon(ability));
         const stars=document.createElement('div');stars.className='ability-stars';stars.dataset.value=String(count);
         // Color promotion is opt-in Mod presentation; unconfigured content keeps the default artwork/count.
@@ -649,10 +755,7 @@
         }
         if(count>10||!fiveSlots&&count>5){stars.classList.add('ability-stars-count');stars.append(this.lettering('\u00d7'+count,'font_char_2_hd','#404040',106,'left',{size:12,singleLine:true,shrinkWidth:true,inkCenter:true,maxHeight:19}));}
         row.append(stars);abilities.append(row);
-      }body.append(abilities);
-      if(held&&!this.deployment&&!held.battle){const regroup=this.api.button('',()=>this.regroup(held.id),equipment);regroup.className='native-command orange regroup';regroup.disabled=held.locked;regroup.setAttribute('aria-label',this.text('btn_regroup'));regroup.append(this.lettering(this.text('btn_regroup'),'font_text_3_cn_hd','#ebe6e1'));}
-      const item=this.api.button('',()=>held?.battle?this.battleEquipment(held,()=>this.commanderInfo(definition,held,onClose)):this.equipment(held.id),equipment);item.className='native-command blue equip';item.disabled=!held||!!this.deployment||!!held.locked&&!held.battle;item.setAttribute('aria-label',this.text('btn_item'));item.append(this.lettering(this.text('btn_item'),'font_text_3_cn_hd','#ebe6e1'));
-      if(hasSkins){const skin=this.api.button('皮肤',()=>this.api.portraits.openSkins(definition.id).catch(e=>this.api.notice(e.message)),card);skin.className='commander-skin-button';skin.setAttribute('aria-label','更换'+definition.name+'皮肤');}
+      }
     }
   }
   root.Ew4Menus={Menus};

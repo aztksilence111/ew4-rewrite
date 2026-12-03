@@ -63,9 +63,9 @@ internal static class ClientWorkflowChecks
         Check(Call("headquarters").GetRawText() == hq.GetRawText(), "inheritance preview has no side effects");
         hq = Call("commander", new { op = "inherit", revision = Revision(hq), commander = receiver, target = donor });
         Check(hq.GetProperty("roster").GetArrayLength() == 1 && hq.GetProperty("roster")[0].GetProperty("learning").GetRawText() == preview.GetProperty("learning").GetRawText(), "inheritance matches preview and consumes donor");
-        Check(!hq.GetProperty("princesses")[1].GetProperty("claimed").GetBoolean(), "consumed princess becomes claimable");
-        hq = Call("commander", new { op = "claim", revision = Revision(hq), offer = donorReward });
-        Check(hq.GetProperty("roster")[1].GetProperty("id").GetString() != donor, "reclaimed princess has a fresh instance identity");
+        Check(hq.GetProperty("princesses")[1].GetProperty("claimed").GetBoolean(), "consumed princess retains its one-time reward claim");
+        Call("commander", new { op = "claim", revision = Revision(hq), offer = donorReward }, "account.reward_claimed");
+        Check(Call("headquarters").GetRawText() == hq.GetRawText(), "rejected repeat claim preserves the inherited roster");
         long full = hq.GetProperty("roster")[0].GetProperty("fullPrice").GetInt64(), medals = hq.GetProperty("medals").GetInt64();
         hq = Call("commander", new { op = "full", revision = Revision(hq), commander = receiver });
         Check(hq.GetProperty("medals").GetInt64() == medals - full && hq.GetProperty("roster")[0].GetProperty("fullPrice").GetInt64() == 0, "full promotion charges previewed amount and reaches final stages");

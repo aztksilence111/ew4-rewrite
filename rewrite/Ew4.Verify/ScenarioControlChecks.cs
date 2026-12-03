@@ -16,6 +16,56 @@ internal static class ScenarioControlChecks
             throw new Exception("Scenario control accepted " + code);
         }
         var basis = WorldChecks.Example() with { ScenarioPlayerFaction = "winner" };
+        var garrison = basis.Units[0] with { Acted = true, RemainingMovement = 0, Experience = 123,
+            Combatant = basis.Units[0].Combatant with { Health = 71 } };
+        var recruited = garrison with { Id = "recruited.later", Cell = 1 };
+        var outside = garrison with { Id = "outside.area", Cell = 2 };
+        var occupied = basis with { Units = [garrison, recruited, outside, basis.Units[1]] };
+        var receive = new ScriptedScenarioEvent { Id = "receive.area", Effects = [new() {
+            Type = "units_owner", Faction = "winner", ExpectedOwner = "loser", Cells = [0, 1, 8] }] };
+        ScenarioRules.Validate(occupied with { ScenarioEvents = [receive] }, true);
+        var received = ScenarioRules.Evaluate(occupied with { ScenarioEvents = [receive] }).State;
+        Check(received.Units[0] == garrison with { Owner = "winner" } && received.Units[1] == recruited with { Owner = "winner" },
+            "area handover receives original and later recruits with wounds and spent budget intact");
+        Check(received.Units[2] == outside && received.Units[3] == basis.Units[1], "area handover preserves outside and other-source units");
+        Check(received.Cells.SequenceEqual(occupied.Cells) && received.RandomState == occupied.RandomState && received.AiRandomState == occupied.AiRandomState,
+            "area handover changes no land or RNG");
+        Check(occupied.Units[0].Owner == "loser", "area handover leaves input untouched");
+        Check(JsonSerializer.Serialize(WorldSave.Decode(WorldSave.Encode(received), received.ContentRevision).Units, ClientGame.Json)
+            == JsonSerializer.Serialize(received.Units, ClientGame.Json), "area handover survives save");
+        var empty = occupied with { Units = [outside, basis.Units[1]], ScenarioEvents = [receive] };
+        Check(ScenarioRules.Evaluate(empty).State.Units.SequenceEqual(empty.Units), "area handover does not recreate missing armies");
+        foreach (var invalid in new[] { receive.Effects[0] with { ExpectedOwner = null }, receive.Effects[0] with { Cells = [] },
+            receive.Effects[0] with { Cells = [0, 0] }, receive.Effects[0] with { Unit = garrison.Id } })
+            Reject(() => ScenarioRules.Validate(occupied with { ScenarioEvents = [receive with { Effects = [invalid] }] }, true), "scenario.effect");
+        var failed = ScenarioRules.Evaluate(occupied with { ScenarioEvents = [receive with {
+            Effects = [receive.Effects[0], new() { Type = "money", Value = -1 }],
+            InsufficientResourcesEffects = [new() { Type = "state", Key = "scenario/area-shortage", Value = 1 }] }] }).State;
+        Check(failed.Units.SequenceEqual(occupied.Units), "area handover rolls back with transaction failure");
+        var exclusions = new List<string> { garrison.Id };
+        var exempt = receive with { Effects = [receive.Effects[0] with { ExcludedUnits = exclusions }] };
+        var frozenExempt = ScenarioRules.Copy(exempt);
+        exclusions.Clear();
+        var exemptResult = ScenarioRules.Evaluate(occupied with { ScenarioEvents = [frozenExempt] }).State;
+        Check(exemptResult.Units[0].Owner == "loser" && exemptResult.Units[1].Owner == "winner", "explicit military exception survives external list mutation");
+        var districtWorld = occupied with {
+            Cells = occupied.Cells.Select((c,i) => c with { BuildingKind = i is 0 or 8 ? "city" : null }).ToArray(),
+            Jurisdictions = new() { CenterCaptureVersion = 2, CellCenters = [0,0,-1,-1,-1,-1,-1,8,8] }
+        };
+        var station = new ScriptedScenarioEvent { Id = "current.station", Effects = [new() { Type = "unit_owner", Unit = garrison.Id, Faction = "winner", ExpectedOwner = "loser" },
+            new() { Type = "units_owner", Faction = "winner", ExpectedOwner = "loser", Cells = [0,1] },
+            new() { Type = "cells_owner", Unit = garrison.Id, Faction = "winner", ExpectedOwner = "loser", IncludeDistricts = true }] };
+        ScenarioRules.Validate(districtWorld with { ScenarioEvents = [station] }, true);
+        var stationResult = ScenarioRules.Evaluate(districtWorld with { ScenarioEvents = [station] }).State;
+        Check(stationResult.Cells[0].Owner == "winner" && stationResult.Cells[1].Owner == "winner", "current source-held garrison district follows transferred army");
+        Check(stationResult.Cells[2].Owner == "loser", "station transfer preserves unrelated districts");
+        Check(stationResult.Units[0] == garrison with { Owner = "winner" }, "station transfer preserves army state");
+        Check(districtWorld.Cells[0].Owner == "loser", "station transfer leaves source world intact");
+        var foreignCell = districtWorld with { Cells = districtWorld.Cells.Select((c,i) => i==1 ? c with { Owner = "winner" } : c).ToArray() };
+        var foreignResult = ScenarioRules.Evaluate(foreignCell with { ScenarioEvents = [station] }).State;
+        Check(foreignResult.Cells[1].Owner == "winner", "district transfer only changes expected source land");
+        Reject(() => ScenarioRules.Validate(occupied with { ScenarioEvents = [receive with { Effects = [receive.Effects[0] with { ExcludedUnits = [garrison.Id,garrison.Id] }] }] }, true), "scenario.effect");
+        Reject(() => ScenarioRules.Validate(occupied with { ScenarioEvents = [receive with { Effects = [receive.Effects[0] with { IncludeDistricts = true }] }] }, true), "scenario.effect");
         var delayedWin = new ExtensionVictoryRules { Win = new() { Type = "round_reached", Round = 50 }, RoundLimit = 60 };
         var control = new ScenarioEffect { Type = "player_control", Faction = "loser" };
         var ruleEffect = new ScenarioEffect { Type = "victory_rules", VictoryRules = delayedWin };

@@ -7,9 +7,11 @@
   <title>欧陆战争4</title>
   <link rel="stylesheet" href="style.css?v=20261027.3">
   <link rel="stylesheet" href="campaign-technology.css?v=20261026.1">
-  <link rel="stylesheet" href="original-ui.css?v=20261025.2">
+  <link rel="stylesheet" href="original-ui.css?v=20261119.skill-map">
+  <link rel="stylesheet" href="skill-map.css?v=20261119.1">
   <link rel="stylesheet" href="mods.css?v=20261020.4">
   <link rel="stylesheet" href="save-export.css?v=20261027.1">
+  <link rel="stylesheet" href="commander-records.css">
   <link rel="stylesheet" href="victory-ui.css?v=20261021.3">
   <link rel="stylesheet" href="local-multiplayer.css?v=20261021.1">
   <link rel="stylesheet" href="single-action.css?v=20261025.1">
@@ -21,6 +23,7 @@
   <link rel="stylesheet" href="headquarters-ui.css?v=20261025.1">
   <link rel="stylesheet" href="headquarters-presentation.css?v=20261029.1">
   <link rel="stylesheet" href="pause-objectives.css?v=20261027.1">
+  <link rel="stylesheet" href="auto-battle.css?v=20261203.1">
   <link rel="stylesheet" href="runtime-compat.css?v=20261024.1">
   <link rel="stylesheet" href="story-player.css?v=20261027.1">
   <link rel="stylesheet" href="diplomacy.css?v=20261028.1">
@@ -75,6 +78,7 @@
     </div></div>
     <output id="army-capacity" aria-label="部队上限" title="部队上限"><img class="army-capacity-icon" src="content/ui/army_capacity/unit.png" alt=""><span id="army-capacity-value"></span><img class="army-capacity-hourglass" src="content/ui/army_capacity/turn.png" alt=""><span id="army-capacity-round"></span></output>
     <button id="menu-button" class="corner-button" title="暂停" aria-label="暂停"><span class="pause-symbol"></span></button>
+    <button id="auto-battle-button" class="corner-button" type="button" title="自动战斗" aria-label="自动战斗" aria-haspopup="dialog" aria-controls="auto-battle-modal" aria-pressed="false" hidden></button>
     <div id="map-view-controls" data-map-mode="normal">
       <button id="map-mode" class="map-mode-button" type="button" title="普通地图" aria-label="普通地图" aria-haspopup="menu" aria-controls="map-mode-options" aria-expanded="false"><img src="map-normal.png" alt=""><span class="map-mode-arrow" aria-hidden="true"></span><span class="map-mode-tip">普通地图</span></button>
       <div id="map-mode-options" role="menu" aria-label="地图显示方式" aria-hidden="true" hidden></div>
@@ -96,6 +100,7 @@
     <header class="menu-bar"><button id="close-settings" class="close-icon" aria-label="关闭" title="关闭"></button><h2 data-label="settings_label">设定</h2></header>
     <div id="settings-content" tabindex="0" role="region" aria-label="设定选项">
       <div id="save-export-row" class="setting-row settings-action-row"><span>存档管理</span><div class="save-transfer-actions"><button id="save-manager" class="native-command blue" type="button">备份槽</button><button id="save-import" class="native-command blue" type="button">导入</button><button id="save-export" class="native-command blue" type="button">导出存档</button></div><input id="save-import-file" type="file" accept=".zip,application/zip" hidden></div>
+      <div class="setting-row settings-action-row"><span>将领档案</span><div class="save-transfer-actions"><button id="commander-records-open" class="native-command blue" type="button" aria-haspopup="dialog">查看档案</button></div></div>
       <div id="portrait-settings-row" class="setting-row settings-action-row"><span>将领头像</span><div class="save-transfer-actions"><button id="portrait-gallery-open" class="native-command blue" type="button">头像图库</button></div></div>
       <div id="item-texture-settings-row" class="setting-row settings-action-row" aria-label="物品贴图"><span>物品贴图</span><div class="save-transfer-actions"><button id="item-gallery-open" class="native-command blue" type="button" aria-label="物品图库">物品图库</button></div></div>
       <div class="settings-audio">
@@ -113,6 +118,34 @@
     </div>
     <div class="settings-footer"><button id="confirm-settings" class="confirm-corner" aria-label="确认设定" title="确认"></button></div>
   </div></div>
+  <div id="commander-records" class="modal" hidden><section class="dialog commander-records-dialog" role="dialog" aria-modal="true" aria-labelledby="commander-records-title">
+    <header class="menu-bar"><button id="commander-records-close" class="close-icon" type="button" aria-label="关闭将领档案"></button><h2 id="commander-records-title">将领档案</h2></header>
+    <div class="commander-records-toolbar"><button id="commander-records-sort" class="native-command blue" type="button" aria-haspopup="dialog" disabled>排序：默认</button></div>
+    <p id="commander-records-message" role="status"></p>
+    <div id="commander-records-list" role="region" aria-label="将领名录" hidden><div id="commander-records-grid"></div></div>
+    <dialog id="commander-records-detail" class="commander-records-sheet" aria-labelledby="commander-records-detail-name">
+      <header class="commander-records-sheet-heading"><h3 id="commander-records-detail-name"></h3><button class="close-icon" type="button" aria-label="返回将领名录" autofocus></button></header>
+      <div class="commander-records-sheet-body">
+        <div id="commander-records-detail-portrait"></div>
+        <dl class="commander-records-stats">
+          <div><dt>击败部队</dt><dd data-record-value="defeatedTroops"></dd></div>
+          <div><dt>最高伤害</dt><dd data-record-value="maximumDamage"></dd></div>
+          <div><dt>关卡通关</dt><dd data-record-value="stagesCleared"></dd></div>
+          <div><dt>征服通关</dt><dd data-record-value="conquestsCleared"></dd></div>
+        </dl>
+      </div>
+    </dialog>
+    <dialog id="commander-records-order" class="commander-records-sheet" aria-labelledby="commander-records-order-title">
+      <header class="commander-records-sheet-heading"><h3 id="commander-records-order-title">排序方式</h3><button class="close-icon" type="button" aria-label="关闭排序" autofocus></button></header>
+      <div class="commander-records-sort-options" role="group" aria-label="排序方式">
+        <button type="button" data-record-sort="" aria-pressed="true">默认</button>
+        <button type="button" data-record-sort="defeatedTroops" aria-pressed="false">击败部队</button>
+        <button type="button" data-record-sort="stagesCleared" aria-pressed="false">关卡通关</button>
+        <button type="button" data-record-sort="conquestsCleared" aria-pressed="false">征服通关</button>
+        <button type="button" data-record-sort="maximumDamage" aria-pressed="false">最高伤害</button>
+      </div>
+    </dialog>
+  </section></div>
   <div id="portrait-gallery" class="modal" hidden><section class="dialog portrait-dialog" role="dialog" aria-modal="true" aria-labelledby="portrait-gallery-title">
     <header class="menu-bar"><button id="portrait-gallery-close" class="close-icon" aria-label="关闭头像图库"></button><h2 id="portrait-gallery-title">将领头像图库</h2></header>
     <div class="portrait-toolbar">
@@ -169,39 +202,44 @@
   <script src="map-surface.js?v=20261101.1"></script>
   <script src="vendor/pixi-7.4.3.min.js"></script>
   <script src="vendor/pixi-csp-7.4.3.min.js"></script>
-  <script src="pixi-battle.js"></script>
+  <script src="pixi-battle.js?v=20261120.conquest-latency"></script>
   <script src="map-views.js?v=20261027.1"></script>
-  <script src="battlefield.js?v=20261116.commander-head"></script>
+  <script src="battlefield.js?v=20261120.skill-target-only"></script>
   <script src="original-ui.js?v=20261025.1"></script>
   <script src="menu-art.js?v=20261023.1"></script>
   <script src="effects.js?v=20261023.4"></script>
   <script src="native-layout.js?v=20261026.1"></script>
   <script src="ui-presentation.js?v=20261113.1"></script>
-  <script src="menus.js?v=20261027.1"></script>
+  <script src="menus.js?v=20261123.1"></script>
   <script src="campaign-technology.js?v=20261026.1"></script>
   <script src="music.js?v=20261027.1"></script>
   <script src="ui-audio.js?v=20261029.1"></script>
-  <script src="commander-workflows.js?v=20261023.1"></script>
+  <script src="commander-workflows.js?v=20261123.1"></script>
   <script src="headquarters-ui.js?v=20261025.1"></script>
-  <script src="headquarters-presentation.js?v=20261029.1"></script>
+  <script src="headquarters-presentation.js?v=20261123.1"></script>
   <script src="tutorial.js"></script>
-  <script src="skill-ui.js?v=20261020.3"></script>
+  <script src="skill-ui.js?v=20261119.skill-map"></script>
+  <script src="skill-map.js?v=20261119.1"></script>
   <script src="victory-ui.js?v=20261021.4"></script>
   <script src="story-player.js?v=20261027.1"></script>
   <script src="pause-objectives.js?v=20261026.2"></script>
-  <script src="ai-control.js?v=20261027.3"></script>
+  <script src="ai-control.js?v=20261119.skill-map"></script>
+  <script src="auto-battle.js?v=20261203.1"></script>
   <script src="diplomacy.js?v=20261028.1"></script>
   <script src="local-multiplayer.js?v=20261021.3"></script>
   <script src="unit-navigation.js?v=20261023.3"></script>
   <script src="screen-layout.js?v=20261024.1"></script>
   <script src="ui-sizes.js?v=20261109.1"></script>
   <script src="performance.js"></script>
+  <link rel="stylesheet" href="movement-diagnostics.css">
+  <script src="movement-diagnostics.js"></script>
   <script src="turn-ui.js?v=20261028.1"></script>
   <link rel="stylesheet" href="portrait-gallery.css">
-  <script src="portrait-gallery.js"></script>
+  <script src="portrait-gallery.js?v=20261120.1"></script>
   <link rel="stylesheet" href="item-gallery.css">
   <script src="item-gallery.js"></script>
-  <script src="app.js?v=20261029.1"></script>
+  <script src="commander-records.js"></script>
+  <script src="app.js?v=20261120.conquest-latency"></script>
   <script src="mods.js?v=20261020.4"></script>
   <script src="save-export.js?v=20261027.1"></script>
 </body>

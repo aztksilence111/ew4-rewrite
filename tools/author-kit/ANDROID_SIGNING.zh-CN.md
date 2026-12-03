@@ -1,63 +1,35 @@
-# Android：用原发行密钥重签并覆盖安装
+# Android：使用 MT 默认签名
 
-本作者包按项目所有者要求附带 R 版原发行签名密钥。它用于重签你修改后的 **R 版 APK**，以便在满足 Android 更新条件时覆盖原安装。它不是原欧四商业版或其他作者 APK 的密钥。
+后续 APK 与作者包采用经过参考样本核对的 MT 管理器默认签名身份。实际证书以 `signing/signing-info.json` 的 `certificateSha256` 为准，不按“默认”“debug”或别名猜测。私钥文件为该配置中登记的 `keystoreFile`，新作者包使用 `android-signing.keystore`。
 
-## 最快操作
+2026-12-01 已按用户提供的 MT 重签 APK 核实：证书为 AOSP 公开 `testkey`，SHA-256 是 `a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc`。项目构建及作者包核对这一完整指纹；对应公开密钥来自 AOSP android-14.0.0_r1，私钥与证书已通过签名挑战验证。旧 R 自有证书 `82e8ba69…` 与其不同。
 
-完整解压作者 ZIP 到可写目录。修改 APK 内资源并保存成新文件，然后把新 APK **拖到 `03-sign-apk.cmd` 上**。输入文件及原密钥均不会被改写。工具自带 zipalign、apksigner 和精简 Java 运行环境，无须另装 Android SDK 或 Java。
+首次切换与旧 R 自有证书不同，不能直接覆盖旧证书安装。先通过游戏主菜单或暂停设定导出账户和全部存档，保留原始导出。之后在允许的安装方式下换签安装，并用游戏导入功能恢复；不自动卸载应用或删除数据。后续用同一 MT 证书签的包才能互相覆盖，仍须保持包名、versionCode 等安装条件。
 
-成功后在 `exports/apk-时间-随机号/` 中取得 `*-signed.apk`，同目录有 `signing-result.json` 和 `signature.txt`。脚本会核对 16 KiB 原生库对齐、APK 签名、原证书，以及重签前后非签名条目逐字节一致。每次运行使用新目录，不覆盖旧成品。
+## 作者操作
 
-也可在作者包根目录用 PowerShell 调用：
-
-```powershell
-.\sign-apk.ps1 -Apk 'D:\我的改版\modified.apk' -OutputDirectory 'D:\我的成品'
-```
-
-脚本只能对已保存的 APK 对齐并签名，不负责修改 JSON、编译代码、生成资源、调整包名或升级版本号。JSON 在 APK 内放哪里见 [JSON 路径指南](JSON_PATHS.zh-CN.md)。签完以后再改 APK 会破坏签名，需要重新运行脚本。
-
-## 密钥及证书
-
-| 项目 | 值 |
-| --- | --- |
-| 密钥文件 | `signing/ew4-release-debug.keystore` |
-| 别名 | `androiddebugkey` |
-| 密钥库密码 | `android` |
-| 私钥密码 | `android` |
-| 原证书 SHA-256 | `82e8ba69b415d50193f7a6c2fd95d9d67f39d396bc321c1f0b03cf4bfb7c9df1` |
-| R 版包名 | `org.ew4.reconstruction` |
-
-`signing/signing-info.json` 保存以上信息及密钥文件摘要，`00-check-toolkit.cmd` 也检查签名组件。不要用操作系统另行生成的同名 `debug.keystore` 替换本包文件；别名和密码相同不等于证书相同。
-
-## 覆盖安装条件
-
-APK 包名和签名必须与手机已安装版本一致，versionCode 不得低于已安装版本。保持当前 APK 的 versionCode，可用于同版资源修订；需要递增时用 APK 编辑器或源码的 ApplicationVersion 设置。0.2.44 正式版的 versionCode 是 47，之后版本应查对应包，不能只看界面的版本名称。
-
-在手机打开签名后的 APK，按 Android 安装界面进行覆盖安装。若使用自己的 ADB 工具，也可执行 `adb install -r "D:\我的成品\modified-signed.apk"`。作者包不自动连接手机或安装 APK。
-
-覆盖安装正常情况下保留应用数据，但你修改的玩法规则仍可能令游戏使用新的账户／战局命名空间。先在游戏的主菜单或暂停设定中导出存档，避免把安装成功理解为旧战局一定兼容。
-
-| 现象／错误 | 含义和处理 |
-| --- | --- |
-| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | 已安装应用使用不同证书。检查证书指纹；原欧四、其他渠道和你以前自行换签的 APK 不能保证用本密钥覆盖。保留数据，不直接卸载。 |
-| `INSTALL_FAILED_VERSION_DOWNGRADE` | 新 APK 的 versionCode 更小。改用不低于已装版本的代码值后重新签名。 |
-| 签名或密钥摘要检查失败 | 恢复作者包中的原密钥和签名组件，再运行完整性检查。 |
-| Mod 提示基础指纹不一致 | 改了内置资源后基底已变；按实际目标基底重新封装 Mod，不手改哈希。 |
-| 安装成功但数值没变 | 检查 JSON 路径、入口注册、当前是否启用了另一套 Mod 覆盖，以及是否仍在旧局／旧将领实例。 |
-
-## 手工签名
-
-在作者包根目录打开 PowerShell，以下使用自带组件；把 APK 路径换成自己的文件，输出文件应选新的路径：
+完整解压作者包。保存改过资源的 APK，再拖到 `03-sign-apk.cmd`；也可运行：
 
 ```powershell
-.\signing\build-tools\zipalign.exe -f -P 16 4 'D:\mods\modified.apk' 'D:\mods\aligned.apk'
-.\signing\java\bin\java.exe -jar .\signing\build-tools\lib\apksigner.jar sign `
-  --ks .\signing\ew4-release-debug.keystore --ks-key-alias androiddebugkey `
-  --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false `
-  --out 'D:\mods\signed.apk' 'D:\mods\aligned.apk'
-.\signing\java\bin\java.exe -jar .\signing\build-tools\lib\apksigner.jar verify `
-  --verbose --print-certs 'D:\mods\signed.apk'
-.\signing\build-tools\zipalign.exe -c -P 16 4 'D:\mods\signed.apk'
+.\sign-apk.ps1 -Apk 'D:\改版\modified.apk'
 ```
 
-证书指纹必须与上表一致。自动入口另外核对所有有效内容字节并生成凭据，通常直接使用 `03-sign-apk.cmd` 即可。组件来源及许可证保存在 `signing/THIRD_PARTY_NOTICES.md`、`signing/build-tools/NOTICE.txt` 和 `signing/java/legal/`。
+工具读取 `signing/signing-info.json`，核对密钥文件摘要，对齐到 16 KiB，签名后复查证书和全部非签名条目字节。输出为 `exports/apk-时间-随机号/*-signed.apk`，另附 `signing-result.json` 和签名工具报告。签完再修改 APK 会破坏签名，须重签。
+
+APK内扩展配置位于 `assets/rewrite/`，完整目录对应关系见[JSON路径指南](JSON_PATHS.zh-CN.md)。修改时保留已有注册字段，填写相邻 `.md` 所说明的结构，保存后再签名。
+
+`signing-info.json` 记录 profile、keystoreFile、alias、storePassword、keyPassword、keystoreSha256 与 certificateSha256。只改配置里的指纹无法改变实际证书，也不能保证覆盖安装。旧作者包未登记 keystoreFile 时，脚本仍可读取其旧文件名；这不会把旧证书变成 MT 默认证书。
+
+## 构建维护
+
+仓库使用 `tools/configure_mt_signing.ps1`，先核对用 MT 默认选项签过的参考 APK 或证书 SHA-256，再验证匹配私钥。私钥和生成配置只保存到 `%USERPROFILE%/.codex/keys/`，不写入 Git。需要有效的 keystore、别名和密码；参考 APK 或证书本身不包含用于重签的私钥。
+
+核对成功后生成 `mt-default.keystore`、`mt-default-signing.json` 和 `mt-default-signing.props`。Android Release 构建与作者包打包器读取该配置，未配置时明确停止，不回退旧自有密钥。作者包复制目标密钥，并按实际证书指纹验收。
+
+配置参考：
+
+```powershell
+.\tools\configure_mt_signing.ps1 -KeyStore 'D:\signing\mt.jks' -Alias '<实际别名>' -StorePassword '<实际密码>' -KeyPassword '<实际密码>' -ReferenceApk 'D:\signing\MT默认签名样本.apk'
+```
+
+核验签名属于电脑检查，不等于已经在手机上完成安装。设备测试另行记录。

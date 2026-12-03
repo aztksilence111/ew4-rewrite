@@ -3,6 +3,14 @@
   const button=document.getElementById('save-export'),row=document.getElementById('save-export-row');
   if(!button||!row)return;
   row.hidden=false;
+  let startupChecks=0;
+  const progressReady=setInterval(async()=>{
+    if(++startupChecks>600){clearInterval(progressReady);return;}
+    if(typeof startupReady==='undefined'||!startupReady)return;
+    clearInterval(progressReady);
+    const imported=sessionStorage.getItem('ew4-save-import-notice');sessionStorage.removeItem('ew4-save-import-notice');
+    try{const status=await rpc('progress-status');if(imported||status.notice)notice([imported,status.notice].filter(Boolean).join('\n'));}catch(e){if(imported)notice(imported);}
+  },100);
   const reset=()=>{button.disabled=false;button.textContent='导出存档';};
   window.ew4SaveExportFinished=result=>{reset();if(result.message&&typeof notice==='function')notice(result.message);};
   button.onclick=async()=>{
@@ -28,7 +36,7 @@
   modal.append(dialog);document.body.append(modal);
   let working=false,confirming=false,pendingFile=null,returnFocus=null,confirmCancel=null;
   const command=(label,action,parent)=>{const el=make('button','native-command blue',label);el.type='button';el.onclick=()=>Promise.resolve(action()).catch(e=>notice(e.message));parent.append(el);return el;};
-  function close(){if(working)return;if(confirming){confirmCancel?.();return;}modal.hidden=true;returnFocus?.focus();}
+  function close(){if(working)return;if(importReview){cancelImport();return;}if(confirming){confirmCancel?.();return;}modal.hidden=true;returnFocus?.focus();}
   function header(title){dialog.replaceChildren();const bar=make('header','menu-bar'),x=make('button','close-icon');x.type='button';x.title=x.ariaLabel='关闭';x.onclick=close;bar.append(x,make('h2','',title));dialog.append(bar);}
   async function confirmAction(text,label='确认'){
     const wasHidden=modal.hidden,old=[...dialog.childNodes];modal.hidden=false;header('存档操作');confirming=true;
@@ -39,37 +47,85 @@
     });
   }
   function importReset(){working=false;importButton.disabled=false;importButton.textContent='导入';}
+  let importOptions={mode:'restore',preview:true},importReview=false;
+  const nativeImport=()=>typeof window.Ew4ModImport?.reviewSaveImport==='function';
   async function upload(overwrite=false){
     working=true;importButton.disabled=true;importButton.textContent='导入中';
     try{
+      if(nativeImport()){window.Ew4ModImport.reviewSaveImport(JSON.stringify({...importOptions,overwrite}));return;}
       const form=new FormData();form.append('file',pendingFile);form.append('overwrite',String(overwrite));
+      for(const [key,value] of Object.entries(importOptions))form.append(key,String(value));
       const response=await fetch('/api/save-import',{method:'POST',body:form,cache:'no-store'}),result=await response.json();
       if(!response.ok)throw Error(result.error||'存档导入失败');await window.ew4SaveImportFinished(result);
     }catch(e){importReset();notice(e.message);pendingFile=null;fileInput.value='';}
+  }
+  function cancelImport(){
+    if(working)return;
+    if(typeof window.Ew4ModImport?.confirmSaveImport==='function')window.Ew4ModImport.confirmSaveImport(false);
+    pendingFile=null;fileInput.value='';importReview=false;confirmCancel=null;modal.hidden=true;importReset();
+  }
+  function reviewImport(result){
+    importReview=true;modal.hidden=false;header(importOptions.mode==='current'?'迁入当前版本':'导入存档');
+    const description=make('p','save-manager-message','当前内容：'+result.targetName+'。'+(result.conflicts?'将覆盖 '+result.conflicts+' 个文件，覆盖前保留恢复副本。':'')+'导入后返回主菜单。');dialog.append(description);
+    const groups=result.groups||[];
+    const source=make('select','save-import-source');source.ariaLabel='来源进度';
+    for(const group of groups){const option=make('option','',group.name+' · 将领 '+group.commanders+' · 勋章 '+group.medals+' · 战局 '+group.battles);option.value=group.identity;source.append(option);}
+    if(importOptions.sourceIdentity)source.value=importOptions.sourceIdentity;
+    source.disabled=working;dialog.append(source);
+    if(importOptions.mode==='current'){
+      const label=make('label','save-manager-message'),checkbox=make('input');checkbox.type='checkbox';checkbox.checked=!!importOptions.accountOnly;
+      label.append(checkbox,document.createTextNode('仅迁移账户进度、将领及关卡解锁，保留当前战局'));dialog.append(label);
+      checkbox.onchange=()=>{importOptions.accountOnly=checkbox.checked;upload();};
+      source.onchange=()=>{importOptions.sourceIdentity=source.value;upload();};
+    }
+    for(const warning of result.warnings||[])dialog.append(make('p','save-manager-message',warning));
+    if(result.problem)dialog.append(make('p','save-manager-message','无法迁入：'+result.problem));
+    const actions=make('div','save-manager-footer');dialog.append(actions);
+    command('取消',cancelImport,actions);
+    if(importOptions.mode==='restore'){
+      command(result.conflicts?'覆盖并导入':'按原位置恢复',()=>{importOptions={mode:'restore',preview:false};upload(true);},actions);
+      const migrate=command('迁入当前版本',()=>{importOptions={mode:'current',preview:true,sourceIdentity:source.value,accountOnly:false};upload();},actions);migrate.disabled=!groups.length;
+    }else{
+      command('返回',()=>{importOptions={mode:'restore',preview:true};upload();},actions);
+      const commit=command('确认迁入',()=>{importOptions.preview=false;upload(true);},actions);commit.disabled=!!result.problem;
+    }
   }
   window.ew4SaveImportFinished=async result=>{
     importReset();
     if(result.error){notice('存档导入失败：'+result.error);return;}
     if(result.cancelled)return;
+    if(result.preview){reviewImport(result);return;}
     if(result.conflicts&&!result.imported){
       const accepted=await confirmAction('存档包包含 '+result.files+' 个文件，其中 '+result.conflicts+' 个将覆盖现有文件。覆盖前会保留恢复副本。导入后返回主菜单。','覆盖并导入');
       if(typeof window.Ew4ModImport?.confirmSaveImport==='function'){
         if(accepted){working=true;importButton.disabled=true;}window.Ew4ModImport.confirmSaveImport(accepted);
       }else if(accepted){await upload(true);return;}
       else {pendingFile=null;fileInput.value='';}
-    }else if(result.imported){location.reload();}
+    }else if(result.imported){
+      sessionStorage.setItem('ew4-save-import-notice',(importOptions.mode==='current'?'进度已迁入当前版本。':'已按原位置恢复备份。')+(result.warnings||[]).join(''));
+      location.reload();
+    }
   };
   importButton.onclick=()=>{
     if(working)return;
+    importOptions={mode:'restore',preview:true};
     if(typeof window.Ew4ModImport?.importSaves==='function'){
       working=true;importButton.disabled=true;try{window.Ew4ModImport.importSaves();}catch(e){importReset();notice(e.message);}
     }else fileInput.click();
   };
-  fileInput.onchange=async()=>{pendingFile=fileInput.files[0];if(!pendingFile)return;if(pendingFile.size>256*1024*1024){notice('存档包超过256MiB');fileInput.value='';return;}await upload();};
+  fileInput.onchange=async()=>{pendingFile=fileInput.files[0];if(!pendingFile)return;if(pendingFile.size>512*1024*1024){notice('存档ZIP超过512MiB');fileInput.value='';return;}importOptions={mode:'restore',preview:true};await upload();};
   async function manager(){
     if(working)return;
     returnFocus=document.activeElement;const data=await rpc('save-manager');modal.hidden=false;header('存档保留');
-    dialog.append(make('p','save-manager-identity',data.modName+' · '+data.identity));
+    dialog.append(make('p','save-manager-identity',data.modName));
+    if(data.notice)dialog.append(make('p','save-manager-message',data.notice));
+    for(const [index,legacy] of (data.legacy||[]).entries()){
+      const panel=make('section','save-retention');panel.append(make('p','',legacy.name+' · 旧进度 '+(index+1)+' · 将领 '+legacy.commanders+' · 勋章 '+legacy.medals+' · 战局 '+legacy.battles));dialog.append(panel);
+      for(const accountOnly of [false,true])command(accountOnly?'仅继承账户':'继承此进度',async()=>{
+        if(!await confirmAction('将这份旧进度复制到当前版本，覆盖前保留恢复副本。原来的存档保留。'))return;
+        await rpc('save-manager',{op:'inherit',sourceIdentity:legacy.identity,accountOnly});location.reload();
+      },panel);
+    }
     const grid=make('div','save-retentions');dialog.append(grid);
     for(const slot of data.slots){
       const panel=make('section','save-retention');panel.dataset.slot=slot.slot;panel.append(make('h3','','槽位 '+slot.slot),make('p','',slot.modName));
@@ -95,7 +151,7 @@
   }
   document.getElementById('save-manager').onclick=()=>manager().catch(e=>notice(e.message));
   const mainEntry=command('存档管理',()=>{if(startupReady)return manager();},document.getElementById('main-menu'));mainEntry.id='main-save-manager';
-  window.ew4SaveManagerBack=()=>{if(modal.hidden)return false;close();return true;};
+  window.ew4SaveManagerBack=()=>{if(modal.hidden)return false;if(importReview)cancelImport();else close();return true;};
   modal.addEventListener('keydown',e=>{
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}
     if(e.key==='Tab'){

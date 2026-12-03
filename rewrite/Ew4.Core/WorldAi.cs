@@ -59,7 +59,7 @@ public static partial class WorldAi
         var profile = value.Combatant.Profile;
         return new()
         {
-            Category = profile.Category, Grade = profile.Grade, Health = value.Combatant.Health, MaximumHealth = value.Combatant.MaximumHealth,
+            Category = profile.Category, Types = profile.TypeRules == null ? Array.Empty<string>() : UnitTypes.Ids(profile).ToArray(), Grade = profile.Grade, Health = value.Combatant.Health, MaximumHealth = value.Combatant.MaximumHealth,
             ExperienceLevel = level, AtSea = !WorldUnitLayers.Air(state, value) && state.Cells[value.Cell].Terrain.Sea, HasCommander = value.CommanderId != null,
             Transport = value.Transport, UnderConstruction = value.Combatant.ConstructionTurns > 0, PriorityCommander = rules.PriorityBehaviors.Contains(value.Behavior),
             Traits = profile.Traits.Concat(rules.ProfileTraits.TryGetValue(profile.Id, out var traits) ? traits : Array.Empty<string>()).Distinct(StringComparer.Ordinal).ToArray()
@@ -128,12 +128,26 @@ public static partial class WorldAi
     public static IReadOnlyList<AiCandidate<AiMoveCommand>> TacticalMoveCandidates(WorldState state, string unitId, WorldAiRules rules)
     {
         using var planning = PlanningScope.Begin(rules);
+        using var conditions = rules.Movement.Extensions?.Scripts?.BeginScenarioConditionBatch();
+        return TacticalMoveSequence(state, unitId, rules).Where(c => c != null).Select(c => c!).ToArray();
+    }
+
+    // The caller opens query/interpreter scopes around each MoveNext. No lease
+    // or ThreadStatic scope survives a yield or a request boundary.
+    internal static IEnumerable<AiCandidate<AiMoveCommand>?> TacticalMoveSequence(WorldState state, string unitId, WorldAiRules rules)
+    {
         var faction = WorldActions.Ready(state, state.Revision);
         rules.Validate();
+        // Freeze the common candidate base once; each alternative subsequently
+        // owns only changed pages. Detached-table adapters cannot observe CLR identity.
+        var snapshot = !PlanningScope.CanTrust(rules.Movement) && PlanningScope.FrozenSnapshots
+            && PlanningScope.CanQuery(rules.Movement) && PlanningScope.CanQueryWorld(state)
+            ? new WorldActions.MoveCandidateSnapshot(state, rules.Movement) : null;
+        if (snapshot != null) state = snapshot.State;
         var unit = state.Units.SingleOrDefault(u => u.Id == unitId);
         if (unit == null || unit.Owner != faction.Id) throw new RuleViolation("ai.unit", "Unknown active faction unit");
-        if (WorldDiplomacy.Dormant(state, faction.Id, rules.NeutralCamps)) return Array.Empty<AiCandidate<AiMoveCommand>>();
-        if (unit.RemainingMovement < 1 || unit.Morale.Effective == -3) return Array.Empty<AiCandidate<AiMoveCommand>>();
+        if (WorldDiplomacy.Dormant(state, faction.Id, rules.NeutralCamps)) yield break;
+        if (unit.RemainingMovement < 1 || unit.Morale.Effective == -3) yield break;
         var originalFacts = Facts(state, unit, rules);
         long sourceValue = AiTactics.Location(Site(state, unit.Cell, rules), originalFacts, rules.Tactics);
         AiCandidate<AiMoveCommand>? move = null, combo = null;
@@ -155,10 +169,11 @@ public static partial class WorldAi
                 : owner == null || !WorldDiplomacy.Hostile(state, faction.Id, owner.Id, rules.NeutralCamps) ? AiTerritoryRelation.NonAllied : AiTerritoryRelation.Hostile;
             var facts = new AiMoveFacts(sourceValue, AiTactics.Location(Site(state, cellId, rules), null, rules.Tactics), relation,
                 site.Environment, site.BuildingKind == null ? 0 : site.BuildingLevel, unit.Combatant.Health < unit.Combatant.MaximumHealth, owner?.Human == true);
-            var projected = WorldActions.ProjectMove(state, unit.Id, cellId, rules.Movement, range).State;
+            var projected = (snapshot == null ? WorldActions.ProjectMove(state, unit.Id, cellId, rules.Movement, range)
+                : snapshot.Project(unit.Id, cellId, rules.Movement, range)).State;
             long score = AiMovement.MoveScore(facts, rules.MoveScoring);
             if (score > 0 && (move == null || score > move.Score)) move = new(new(state.Revision, unit.Id, cellId), score);
-            if (projected.Phase == TurnPhase.Finished || projected.PendingDialogue != null) continue;
+            if (projected.Phase == TurnPhase.Finished || projected.PendingDialogue != null) { yield return null; continue; }
             foreach (var target in StrikeCandidates(projected, unit.Id, rules))
             {
                 var targetUnit = projected.Units.Single(u => u.Id == target.Action.TargetId);
@@ -169,11 +184,10 @@ public static partial class WorldAi
                 long combined = AiMovement.MoveAttackScore(facts, attackScore, unit.Combatant.Health, unit.Combatant.MaximumHealth, rules.MoveScoring);
                 if (combined > 0 && (combo == null || combined > combo.Score)) combo = new(new(state.Revision, unit.Id, cellId, targetUnit.Id), combined);
             }
+            yield return null;
         }
-        var candidates = new List<AiCandidate<AiMoveCommand>>();
-        if (move != null) candidates.Add(move);
-        if (combo != null) candidates.Add(combo);
-        return candidates;
+        if (move != null) yield return move;
+        if (combo != null) yield return combo;
     }
 
     public static WorldChange ExecuteMove(WorldState state, AiMoveCommand command, WorldAiRules rules, WorldBattleRules battleRules)

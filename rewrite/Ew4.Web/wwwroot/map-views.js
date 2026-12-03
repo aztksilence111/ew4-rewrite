@@ -5,7 +5,7 @@
   const packed=hex=>{const n=parseInt(hex.slice(1,7),16),alpha=hex.length===9?parseInt(hex.slice(7,9),16):255;return (alpha<<24|(n&255)<<16|(n&0xff00)|(n>>>16))>>>0;};
   class Projection {
     constructor(){this.camps=new Map();this.used=new Set();this.displayCells=new Map();}
-    sync(state,map){
+    sync(state,map,includeDisplayChanges=true){
       const reset=this.map!==map||this.scenario!==state.scenario;
       if(reset){this.camps.clear();this.used.clear();this.map=map;this.scenario=state.scenario;}
       const displayCells=new Map();
@@ -17,9 +17,14 @@
           ||!anchor?.active||anchor.sea||anchor.jurisdictionCenter!==center)continue;
         displayCells.set(cell,{...site,owner:anchor.owner,jurisdictionCenter:district});
       }
-      const displayChanged=reset||displayCells.size!==this.displayCells.size||[...displayCells].some(([cell,site])=>{
-        const prior=this.displayCells.get(cell);return prior?.owner!==site.owner||prior?.jurisdictionCenter!==site.jurisdictionCenter;
-      });
+      this.changedDisplayCells=[];
+      if(!reset){
+        for(const [cell,site] of displayCells){
+          const prior=this.displayCells.get(cell);
+          if(prior?.owner!==site.owner||prior?.jurisdictionCenter!==site.jurisdictionCenter)this.changedDisplayCells.push(cell);
+        }
+        for(const cell of this.displayCells.keys())if(!displayCells.has(cell))this.changedDisplayCells.push(cell);
+      }
       this.displayCells=displayCells;
       const config=state.mapColors||{},signature=JSON.stringify(config),changed=this.colorSignature!==signature;
       this.colorSignature=signature;
@@ -27,7 +32,7 @@
         const prior=this.factions.get(f.id);
         return !prior||['camp','color','country','flag'].some(key=>prior[key]!==f[key]);
       });
-      if(!factionChanged&&!changed)return displayChanged;
+      if(!factionChanged&&!changed)return includeDisplayChanges&&this.changedDisplayCells.length>0;
       const colors=config.campPalette||palette;
       const overrides=new Map(Object.entries(config.camps||{}));
       if(factionChanged)this.factions=new Map(state.factions.map(f=>[f.id,{camp:f.camp,color:f.color,country:f.country,flag:f.flag}]));
@@ -42,7 +47,7 @@
       }
       let index=0;
       for(const [id,camp] of this.camps){camp.color=packed(overrides.get(id)??colors[index%colors.length]);index++;}
-      return changed||factionChanged||displayChanged;
+      return true;
     }
     display(site,cell){return this.displayCells.get(cell)||site;}
     letters(index){let value='';do{value=String.fromCharCode(65+index%26)+value;index=Math.floor(index/26)-1;}while(index>=0);return value;}

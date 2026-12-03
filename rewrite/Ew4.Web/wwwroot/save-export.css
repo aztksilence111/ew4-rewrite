@@ -21,4 +21,6 @@
 .save-retention-actions button{font-size:13px;min-width:0;padding:5px 8px;min-height:32px}
 .save-manager-footer button{font-size:14px;min-height:36px}
 .save-manager-message{white-space:pre-line;font-size:14px;color:#eee;line-height:1.5}
+.save-import-source{display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;padding:8px;background:#222b2c;color:#eee;border:1px solid #8e8f81}
+label.save-manager-message{display:block;margin:12px 0}
 @media(max-width:600px){.save-retentions{grid-template-columns:repeat(2,minmax(0,1fr))}.save-manager-dialog{max-height:calc(100vh - 16px)}.save-retention{min-height:140px}}

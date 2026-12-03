@@ -55,7 +55,7 @@ internal sealed record CommanderDialogueFile(int Schema, Dictionary<string, Comm
                     throw new RuleViolation("extension.commander_dialogues", "Invalid or duplicate kill rule: " + entry.Key);
                 var condition = rule.When;
                 if (!ValidIds(condition.VictimCommanders) || !ValidIds(condition.Scenarios) || !ValidIds(condition.VictimCategories)
-                    || condition.VictimCategories.Any(c => c is not ("infantry" or "cavalry" or "artillery" or "naval" or "fort"))
+                    || condition.VictimCategories.Any(c => !UnitTypeRules.ValidId(c))
                     || condition.MinRound < 1 || condition.MaxRound < condition.MinRound || condition.KillerHealthPercentAtMost is < 0 or > 100
                     || condition.VictimHasCommander == false && condition.VictimCommanders.Length > 0)
                     throw new RuleViolation("extension.commander_dialogues", "Invalid kill conditions: " + rule.Id);

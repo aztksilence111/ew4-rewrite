@@ -37,7 +37,7 @@ internal static class JurisdictionModChecks
         string WritePlain() { string plain = Path.Combine(run, "plain");Directory.CreateDirectory(plain);File.WriteAllBytes(Path.Combine(plain, "conquest1.btl"), btl.ToBytes());return plain; }
         var result = JsonDocument.Parse(store.Dispatch("/api/start", "{\"scenario\":\"conquest1\",\"country\":\"fra\"}"));
         Check(result.RootElement.GetProperty("ok").GetBoolean(), "actual ModStore game start");
-        string save = Path.Combine(run, "saves/mods/juri-test", imported.LogicRevision, "saves/mode-2/slot-0.json");
+        string save = Path.Combine(run, "saves/mods/juri-test/progress/saves/mode-2/slot-0.json");
         var slot = JsonSerializer.Deserialize<ClientSlot>(File.ReadAllBytes(save), ClientGame.Json)!;
         var restored = SessionSave.Decode(slot.Session, new(session.ContentRevision, session.World.ContentRevision, session.Account.ContentRevision));
         Check(restored.World.Jurisdictions!.CellCenters[cell] == center, "isolated mod autosave retains custom partition");

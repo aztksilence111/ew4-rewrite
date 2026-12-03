@@ -214,6 +214,8 @@
       this.api.render();return true;
     }
     overlay(){
+      const mapOverlay=this.api.mapOverlay?.();
+      if(mapOverlay)return mapOverlay;
       const all=this.tasks.map(t=>({taskId:t.id,color:this.taskColor(t),units:this.liveUnits(t.draft.units),goals:targetsOf(t.draft),line:t.draft.line||[],kind:t.draft.kind||'attack',radius:t.draft.radius??2,stations:t.stations||{},current:t.id===this.task.id}));
       if(this.mode){const current=all.find(t=>t.current);current.units=[...this.chosen];if(this.mode==='goal')current.goals=this.targets;if(this.mode==='line')current.line=this.targets;}
       if(this.mode||!$('pause').hidden){const current=all.find(t=>t.current);return {tasks:all,mode:this.mode,units:current.units,goal:current.goals[0]??null,goals:current.goals};}

@@ -4,6 +4,12 @@
   proto.native=function(id,onClose){return new Ew4NativeUI.Layout(this.api,id,onClose);};
   proto.held=function(id){return this.data.roster.find(c=>c.id===id);};
   proto.definition=function(held){return this.data.definitions.find(d=>d.id===held.definitionId);};
+  proto.canEquipItem=function(held,item){
+    const policy=this.data.equipmentPolicy||{},key=item.displayId||item.id;
+    const copies=held.items.filter(id=>{const equipped=this.data.items.find(i=>i.id===id);return (equipped?.displayId||id)===key;}).length;
+    const limit=policy.allowDuplicates===false?1:(policy.maximumCopiesPerCommander??Infinity);
+    return !item.consumable&&item.available>0&&held.items.length<(this.data.equipmentCapacity??Infinity)&&copies<limit;
+  };
   proto.inventoryItems=function(items,held=[]){
     const groups=new Map();
     for(const item of items){const key=item.displayId||item.id;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
@@ -66,13 +72,66 @@
   };
   proto.editCommanderTags=async function(){
     if(this.tagSaving)return;
-    if(!this.tagDraft){this.tagDraft=new Set(this.data.roster.filter(c=>c.tag).map(c=>c.id));this.drawRoster();return;}
-    this.tagSaving=true;this.drawRoster();
+    if(!this.tagDraft){
+      this.tagDraft=new Set(this.data.roster.filter(c=>c.tag).map(c=>c.id));
+      this.syncCommanderTagMode();return;
+    }
+    this.tagSaving=true;this.syncCommanderTagMode();
     try{
       this.data=await this.api.rpc('commander',{op:'tags',revision:this.data.revision,taggedCommanders:[...this.tagDraft]});
       this.tagDraft=null;
+      this.reorderTaggedRoster();
     }catch(error){this.api.notice(error.message);}
-    finally{this.tagSaving=false;this.drawRoster();}
+    finally{this.tagSaving=false;this.syncCommanderTagMode();}
+  };
+  proto.syncCommanderCardTag=function(card,tagged,locked,editing=false){
+    const marker=card.querySelector('.commander-tag');
+    if(tagged&&!marker){
+      const tag=document.createElement('span');tag.className='commander-tag';tag.setAttribute('aria-label','已标记');card.append(tag);
+    }else if(!tagged)marker?.remove();
+    card.title=[tagged?'已标记':'',locked?'已派遣':''].filter(Boolean).join(' · ');
+    const open=card.querySelector('.commander-open');
+    if(editing)open.setAttribute('aria-pressed',String(tagged));else open.removeAttribute('aria-pressed');
+  };
+  proto.syncCommanderTagMode=function(){
+    const editing=!!this.tagDraft,screen=document.getElementById('hq-screen'),roster=document.getElementById('hq-roster');
+    screen.classList.toggle('tag-editing',editing);
+    document.getElementById('hq-recruit').disabled=editing;
+    document.getElementById('hq-back').disabled=this.tagSaving;
+    const heldById=new Map(this.data.roster.map(held=>[held.id,held]));
+    for(const card of roster.children){
+      const held=heldById.get(card.dataset.commander);
+      if(held)this.syncCommanderCardTag(card,editing?this.tagDraft.has(held.id):!!held.tag,held.locked,editing);
+      else if(card.classList.contains('empty-commander'))card.disabled=editing;
+    }
+    this.updateCommanderTagControls();
+    this.renderHeadquartersFilters();
+    this.syncHeadquartersPresentation?.();
+  };
+  proto.reorderTaggedRoster=function(){
+    const roster=document.getElementById('hq-roster'),scroll=roster.scrollLeft;
+    const cards=new Map(Array.from(roster.querySelectorAll('[data-commander]'),card=>[card.dataset.commander,card]));
+    const definitions=new Map(this.data.definitions.map(definition=>[definition.id,definition]));
+    const owned=new Map(this.data.roster.map(held=>[held.definitionId,held]));
+    let next=roster.firstElementChild,index=0;
+    for(const definition of this.rosterDefinitions(definitions,owned)){
+      const card=cards.get(owned.get(definition.id).id);
+      if(!card)continue;
+      if(card===next)next=next.nextElementSibling;else roster.insertBefore(card,next);
+      card.style.gridRow=index%2+1;card.style.gridColumn=Math.floor(index/2)+1;index++;
+    }
+    roster.scrollLeft=scroll;
+  };
+  proto.updateCommanderTagControls=function(){
+    const editing=!!this.tagDraft,tags=document.getElementById('hq-tags');
+    for(const id of ['hq-princess','hq-shop'])document.getElementById(id).disabled=editing;
+    if(tags.getAttribute('aria-pressed')!==String(editing)){
+      tags.classList.toggle('orange',editing);tags.classList.toggle('blue',!editing);
+      tags.setAttribute('aria-label',editing?'确认标签':'标签');tags.title=editing?'确认标签':'赋予标签';
+      tags.setAttribute('aria-pressed',String(editing));
+      tags.replaceChildren(this.lettering(editing?'确认':'标签','font_text_3_cn_hd','#ebe6e1'));
+    }
+    tags.disabled=this.tagSaving;
   };
   proto.headquartersControls=function(){
     for(const id of ['hq-princess','hq-shop','hq-tags'])document.getElementById(id)?.remove();
@@ -81,13 +140,11 @@
     for(const [native,id,title,action] of [['btn_princess','hq-princess',this.text('btn_princess'),()=>this.princesses()],['btn_shop','hq-shop',this.text('title_shop'),()=>this.shop()]]){
       const a=layout.children.find(e=>e.attributes.id===native).attributes,b=this.api.button('',action,document.getElementById('hq-screen'));
       b.id=id;b.className='native-command'+(native==='btn_shop'?' blue':'');b.setAttribute('aria-label',title);
-      b.disabled=!!this.tagDraft;
       Object.assign(b.style,{position:'absolute',left:a.x+'px',top:a.y+'px',width:a.w+'px',height:a.h+'px'});
       b.append(native==='btn_shop'?this.api.uiImage('image_shop.png',20,16):this.lettering(title,'font_text_3_cn_hd','#ebe6e1'));
     }
-    const title=this.tagDraft?'确认':'标签',tags=this.api.button('',()=>this.editCommanderTags(),document.getElementById('hq-screen'));
-    tags.id='hq-tags';tags.className='native-command'+(this.tagDraft?' orange':' blue');tags.setAttribute('aria-label',this.tagDraft?'确认标签':'标签');tags.title=this.tagDraft?'确认标签':'赋予标签';tags.setAttribute('aria-pressed',String(!!this.tagDraft));tags.disabled=this.tagSaving;
-    tags.append(this.lettering(title,'font_text_3_cn_hd','#ebe6e1'));
+    const tags=this.api.button('',()=>this.editCommanderTags(),document.getElementById('hq-screen'));
+    tags.id='hq-tags';tags.className='native-command';this.updateCommanderTagControls();
   };
   proto.dismissSkillTip=function(){this.skillPopup?.remove();this.skillEvents?.();this.skillEvents=null;this.skillPopup=null;this.skillAnchor=null;this.skillPinned=false;};
   proto.skillTip=function(anchor,skill,pin=false){
@@ -114,7 +171,7 @@
     b.onclick=e=>{e.stopPropagation();this.promotion(held.id,onClose);};card.append(b);
   };
   proto.princesses=function(){
-    const l=this.native('form_princess',()=>this.drawRoster());
+    const l=this.native('form_princess');
     for(const [index,p] of this.data.princesses.entries()){
       const d=this.presentedCommander(this.data.definitions.find(d=>d.id===p.definitionId)),card=this.card({...d,image:p.image},null,()=>this.commanderInfo(d,this.data.roster.find(c=>c.definitionId===d.id),()=>this.princesses()));
       card.querySelector('.commander-info').onclick=e=>{e.stopPropagation();this.commanderInfo(d,this.data.roster.find(c=>c.definitionId===d.id),()=>this.princesses());};
@@ -144,7 +201,7 @@
     for(const [key,track] of [['rank_military','rank'],['rank_nobility','title']])l.fill(key,this.progressionBadge(track,held.learning[track]));
     l.text('text_life',held.healthBonus);l.text('text_apply',held.healing);
     let chosen=null,removing=false;
-    const choose=(item,remove,b)=>{chosen=item;removing=remove;for(const n of l.body.querySelectorAll('.native-item'))n.setAttribute('aria-pressed',String(n===b));l.text('intitle_desc',item.name);l.text('text_desc',item.description);l.text('btn_equip',this.text(remove?'text_unequip':'btn_equip').replace('text_unequip','卸下'));l.action('btn_equip',remove?'卸下 '+item.name:'装备 '+item.name,async()=>{await this.updateAccount({op:remove?'unequip':'equip',commander:id,item:item.id});this.equipment(id);},!held.locked&&(remove||!item.consumable&&held.items.length<(this.data.equipmentCapacity??Infinity)&&!held.items.includes(item.id)));};
+    const choose=(item,remove,b)=>{chosen=item;removing=remove;for(const n of l.body.querySelectorAll('.native-item'))n.setAttribute('aria-pressed',String(n===b));l.text('intitle_desc',item.name);l.text('text_desc',item.description);l.text('btn_equip',this.text(remove?'text_unequip':'btn_equip').replace('text_unequip','卸下'));l.action('btn_equip',remove?'卸下 '+item.name:'装备 '+item.name,async()=>{await this.updateAccount({op:remove?'unequip':'equip',commander:id,item:item.id});this.equipment(id);},!held.locked&&(remove||this.canEquipItem(held,item)));};
     for(let i=0;i<(this.data.equipmentCapacity??2);i++){
       const item=this.data.items.find(d=>d.id===held.items[i]);let b=this.itemButton(item,0,()=>item&&choose(item,true,b));b.disabled=!item;l.get('lbox_equipitem').append(b);
     }
@@ -169,7 +226,7 @@
       for(const n of l.body.querySelectorAll('.native-item'))n.setAttribute('aria-pressed',String(n===b));
       l.text('intitle_desc',item.name);l.text('text_desc',item.description);
       const consume=item.consumable&&!remove,verb=remove?'卸下':consume?'使用':this.text('btn_equip');
-      const available=remove||consume?remove||item.available:item.available>0&&held.items.length<(this.data.equipmentCapacity??Infinity)&&!held.items.includes(item.id);
+      const available=remove||consume?remove||item.available:this.canEquipItem(held,item);
       l.text('btn_equip',verb);
       l.action('btn_equip',verb+' '+item.name,async()=>{
         await this.api.act(remove?'unequip':consume?'use_item':'equip',{unit:held.unit,commander:held.id,item:item.id});
@@ -306,28 +363,43 @@
   };
   proto.shop=async function(cell=-1,snapshot){
     if(!this.data)this.data=await this.api.rpc('headquarters');
-    let data=snapshot||await this.api.rpc('commerce',{cell}),pending=false,refresh;
-    const l=this.native('form_shop',async()=>{this.data=await this.api.rpc('headquarters');this.drawRoster();await this.api.refresh();});
+    let data=snapshot||await this.api.rpc('commerce',{cell}),inFlight,refresh;
+    const l=this.native('form_shop',async()=>{
+      if(inFlight)await inFlight.catch(()=>{});
+      const previous=this.data,account=await this.api.rpc('headquarters');
+      if(this.data===previous){
+        this.data=account;
+        if(!document.getElementById('hq-screen').hidden){
+          this.updateHeadquartersBalance();
+          this.syncHeadquartersPresentation?.();
+        }
+      }
+      await this.api.refresh();
+    });
     const refreshLabel=()=>{
       if(!refresh)return;
-      refresh.replaceChildren(this.api.uiImage('button_refresh.png',20,22));
+      if(!refresh.firstChild)refresh.append(this.api.uiImage('button_refresh.png',20,22),document.createElement('span'));
       const count=data.refresh?.remaining;
-      if(count!=null)refresh.append(this.lettering(count,'font_char_2_hd','#ebe6e1'));
+      const label=refresh.lastChild;
+      if(label.dataset.count!==String(count)){
+        label.replaceChildren(...(count==null?[]:[this.lettering(count,'font_char_2_hd','#ebe6e1')]));label.dataset.count=String(count);
+      }
       refresh.title='刷新商品'+(count==null?'':'（剩余 '+count+' 次）');refresh.setAttribute('aria-label',refresh.title);
     };
     const transact=async op=>{
-      if(pending||!l.current())return;
-      pending=true;if(refresh)refresh.disabled=true;
+      if(inFlight||!l.current())return;
+      if(refresh)refresh.disabled=true;
       const command=l.get('btn_buy'),wasDisabled=command.disabled;command.disabled=true;
       try{
-        const next=await this.api.rpc('commerce',{cell,revision:data.revision,...op});
+        const next=await (inFlight=this.api.rpc('commerce',{cell,revision:data.revision,...op}));
         if(!l.current())return;
         data=next;
         if(op.op==='refresh'){
-          renderSeller();if(buying)clearSelection();
-        }else{renderSeller();renderBuyer();clearSelection();}
+          await renderSeller();if(buying)clearSelection();
+        }else{await Promise.all([renderSeller(),renderBuyer()]);if(l.current())clearSelection();}
+        if(!l.current())return;
         refreshLabel();
-      }finally{pending=false;if(refresh)refresh.disabled=false;command.disabled=wasDisabled;}
+      }finally{inFlight=null;if(refresh)refresh.disabled=false;command.disabled=wasDisabled;}
     };
     if(cell<0){
       refresh=this.api.button('',()=>transact({op:'refresh'}),l.body);
@@ -335,7 +407,7 @@
     }
     let chosen,buying;
     const choose=(item,buy,b,offer)=>{
-      if(pending)return;
+      if(inFlight)return;
       chosen={item,offer};buying=buy;for(const n of l.body.querySelectorAll('.native-item'))n.setAttribute('aria-pressed',String(n===b));
       l.hide('btn_buy',false);
       l.get('btn_buy').style.width=b.offsetWidth+'px';
@@ -350,26 +422,61 @@
       Object.assign(command.style,{left:itemLeft+'px',top:(above?itemTop-command.offsetHeight:itemTop+b.offsetHeight)+'px'});
       this.api.popup(command);
     };
+    const renderGrid=async(grid,entries)=>{
+      const existing=new Map([...grid.children].map(b=>[b.ew4ShopKey,b]));
+      const buttons=entries.map(entry=>{
+        const key=entry.key+':'+(entry.item?.image||'item_blank.png');
+        let b=existing.get(key);
+        if(!b){
+          b=this.itemButton(entry.item,entry.quantity,()=>{
+            const current=b.ew4ShopEntry;
+            if(current.item)choose(current.item,current.buy,b,current.offer);
+          });
+          b.ew4ShopKey=key;
+        }
+        return {b,entry};
+      });
+      // Decode replacements off screen while the previous stock stays painted.
+      await this.prepareHeadquartersImages(buttons.filter(({b})=>b.parentElement!==grid).map(({b})=>b));
+      if(!l.current())return;
+      let next=grid.firstElementChild;
+      for(const {b,entry} of buttons){
+        const {item,quantity,offer,buy}=entry;b.ew4ShopEntry=entry;
+        b.disabled=!item;b.classList.toggle('unavailable-item',!!offer&&!offer.available);
+        b.setAttribute('aria-label',item?.name||'空物品位');
+        if(item)b.dataset.itemId=item.id;
+        const value=item&&Number.isFinite(quantity)&&(item.consumable||quantity>1)?String(quantity):'';
+        if(b.dataset.quantity!==value){
+          let label=b.querySelector('.item-quantity');
+          if(value){if(!label){label=document.createElement('span');label.className='item-quantity';b.append(label);}label.replaceChildren(this.lettering(quantity,'font_char_2_hd','#ebe6e1'));}
+          else label?.remove();
+          b.dataset.quantity=value;
+        }
+        if(b===next)next=next.nextElementSibling;else grid.insertBefore(b,next);
+      }
+      while(next){const old=next;next=next.nextElementSibling;old.remove();}
+    };
     const renderSeller=()=>{
-      const grid=l.get('grid_seller');grid.replaceChildren();
       const offers=this.shopOffers(data);
+      const entries=[];
       for(let slot=0;slot<14;slot++){
         const offer=offers.find(o=>o.slot===slot),item=offer&&data.items.find(i=>i.id===offer.itemId);
-        let b=this.itemButton(item,offer?.remaining,()=>offer&&choose(item,true,b,offer));b.disabled=!offer;if(offer)b.classList.toggle('unavailable-item',!offer.available);grid.append(b);
+        entries.push({key:slot+':'+(item?.id||''),item,quantity:offer?.remaining,offer,buy:true});
       }
+      return renderGrid(l.get('grid_seller'),entries);
     };
     const renderBuyer=()=>{
-      const grid=l.get('grid_buyer');grid.replaceChildren();
-      for(const item of this.inventoryItems(data.items).filter(i=>i.quantity>0)){let b=this.itemButton(item,item.quantity,()=>choose(item,false,b));grid.append(b);}
-      while(grid.children.length<14){const b=this.itemButton(null,0,()=>{});b.disabled=true;grid.append(b);}
+      const entries=this.inventoryItems(data.items).filter(i=>i.quantity>0).map(item=>({key:item.displayId||item.id,item,quantity:item.quantity,buy:false}));
+      while(entries.length<14)entries.push({key:'empty:'+entries.length,item:null,quantity:0,buy:false});
+      return renderGrid(l.get('grid_buyer'),entries);
     };
-    const clearSelection=()=>{chosen=null;buying=false;l.hide('btn_buy');l.text('group_info/text_name','');l.text('text_desc',this.text('text_sellersays'),{color:'235,230,225,255'});l.text('text_price','');};
-    renderSeller();renderBuyer();
+    const clearSelection=()=>{chosen=null;buying=false;for(const b of l.body.querySelectorAll('.native-item[aria-pressed="true"]'))b.setAttribute('aria-pressed','false');l.hide('btn_buy');l.text('group_info/text_name','');l.text('text_desc',this.text('text_sellersays'),{color:'235,230,225,255'});l.text('text_price','');};
     l.text('group_seller/text_name',this.text('name_Seller'),{color:'235,230,225,255'});
     clearSelection();l.text('text_discount',data.commerce?'-'+data.commerce*4+'%':'');
     const merchant=l.get('group_seller');merchant.setAttribute('aria-label',this.text('name_Seller'));
     this.serviceCommander(l,'tcmder_buyer',data,()=>this.shop(cell));
     this.commerceStars(l,data.commerce);
+    await Promise.all([renderSeller(),renderBuyer()]);
   };
   proto.exchange=async function(cell,snapshot){
     if(!this.data)this.data=await this.api.rpc('headquarters');

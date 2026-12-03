@@ -17,10 +17,14 @@ public static partial class CommandOrders
     public static Resources Income(WorldState w, int cell, Resources original, Resources income, RuleEventBus? bus)
     {
         if (bus?.OrdersEnabled != true) return income;
-        var effects = new Dictionary<(string Skill, string Resource), long>();
+        Dictionary<(string Skill, string Resource), long>? effects = null;
         double production = 1;
-        foreach (var source in w.Units.Where(u => u.Cell == cell && u.Owner == w.Cells[cell].Owner))
+        var queries = PlanningScope.Queries(w);
+        IReadOnlyList<UnitState> sources = queries == null ? w.Units
+            : queries.Occupants.GetValueOrDefault(cell) ?? Array.Empty<UnitState>();
+        foreach (var source in sources)
         {
+            if (source.Cell != cell || source.Owner != w.Cells[cell].Owner) continue;
             production = Math.Max(production, source.Support.IncomeMultiplier);
             foreach (var (skill, _, r, _) in BoundRules(source, bus))
             {
@@ -34,9 +38,12 @@ public static partial class CommandOrders
                 if (r.Income > 0) Add(skill, r);
             }
         }
-        income = new(Math.Max(income.Money, (long)Math.Floor(original.Money * production)),
-            Math.Max(income.Industry, (long)Math.Floor(original.Industry * production)),
-            Math.Max(income.Food, (long)Math.Floor(original.Food * production)));
+        long money = Math.Max(income.Money, (long)Math.Floor(original.Money * production));
+        long industry = Math.Max(income.Industry, (long)Math.Floor(original.Industry * production));
+        long food = Math.Max(income.Food, (long)Math.Floor(original.Food * production));
+        if (money != income.Money || industry != income.Industry || food != income.Food)
+            income = new(money, industry, food);
+        if (effects == null) return income;
         return new(checked(income.Money + effects.Where(p => p.Key.Resource == "money").Sum(p => p.Value)),
             checked(income.Industry + effects.Where(p => p.Key.Resource == "industry").Sum(p => p.Value)),
             checked(income.Food + effects.Where(p => p.Key.Resource == "food").Sum(p => p.Value)));
@@ -44,6 +51,7 @@ public static partial class CommandOrders
         {
             long basis = r.Resource == "money" ? original.Money : r.Resource == "industry" ? original.Industry : original.Food;
             long amount = Math.Min(r.IncomeCap, checked((long)Math.Floor(basis * r.Income)));
+            effects ??= new();
             var key = (skill.Id, r.Resource ?? "food"); effects[key] = Math.Max(effects.GetValueOrDefault(key), amount);
         }
     }

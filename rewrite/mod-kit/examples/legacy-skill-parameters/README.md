@@ -1,5 +1,9 @@
 # 原版技能数值模板
 
+包含本次更新的宿主和作者工程已在 `rewrite/SkillSettings.json` 按每技能一条提供Id、中文Name及具名数值，definitions/numeric-skills.md列出完整对照。无需从 `{}` 开始填写。保持 `emptyTemplates:true` 和内置路径时，完整且未改的原值表与空模板一样继承原规则，保持原扩展、账户和战局身份。下文legacySkillParameters继续作为兼容的高级覆盖接口；新条目格式见[完整属性配置](../../docs/porting/NUMERIC_SETTINGS.md)。
+
+仓库维护的原数值来源为SkillSettings.json；`tools/sync_numeric_defaults.py` 从它生成不可变的C#缺省表及本例旧格式，避免Core新增JSON库和局内读文件。作者修改JSON无需运行生成器或重编译。运行时继续复用现有技能参数缓存，保留原浮点计算、取整及随机顺序。
+
 本目录是可打包的作者覆盖包；JSON 列出了本轮开放的 29 种原版技能，共 36 个参数，数值与原版现有实现一致。技能行为和触发顺序保留，只改变参数。需要支持 `legacySkillParameters` 的新版引擎；旧 API 2 引擎也可能因未知字段而拒绝此包。
 
 1. 在作者副本中修改 `rewrite/definitions/legacy-skill-parameters.json`。可以只保留需要修改的技能和字段，其余自动使用原版值。

@@ -8,19 +8,11 @@ using Ew4.Persistence;
 
 internal static class SaveEncodingChecks
 {
-    private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver {
-            Modifiers = { info => {
-                if (info.Type == typeof(WorldState))
-                    info.Properties.Single(p => p.Name == "armyCapacity").ShouldSerialize = (_, value) => value != null;
-                if (info.Type == typeof(MovementCell)) {
-                    info.Properties.Single(p => p.Name == "barrier").ShouldSerialize = (_, value) => (TerrainBarrier)value! != TerrainBarrier.None;
-                    info.Properties.Single(p => p.Name == "minimumEntryCost").ShouldSerialize = (_, value) => (int)value! != 0;
-                }
-            } }
-        },
-        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) } };
+    // Share only the evolving format schema, not the encoder implementation.
+    // The old hand-copied resolver omitted newer default-field rules and failed
+    // against the unchanged perf.11 assemblies as well as the candidate.
+    private static readonly JsonSerializerOptions Options = (JsonSerializerOptions)typeof(WorldSave)
+        .GetField("Options", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
     // Frozen reference encoder from before the pooled-buffer change.
     private static byte[] Envelope(string format, int version, byte[] payload)
     {
@@ -56,6 +48,24 @@ internal static class SaveEncodingChecks
         var content=new ClientContent(Read,["conquest1.btl"]);
         var original=content.Start("conquest1","fra").Session;
         var binding=new SessionContentBinding(original.ContentRevision,original.World.ContentRevision,original.Account.ContentRevision);
+        var parser = typeof(WorldSave).Assembly.GetType("Ew4.Persistence.SaveJson")!
+            .GetMethod("ParseOwned", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        byte[] input = System.Text.Encoding.UTF8.GetBytes("{\"owned\":\"original\"}");
+        using (var document = (JsonDocument)parser.Invoke(null, [input, 64])!)
+        {
+            Array.Fill(input, (byte)' ');
+            Check(document.RootElement.GetProperty("owned").GetString() == "original", "Decode document borrows mutable caller bytes");
+        }
+        void RejectTrailing(byte[] bytes)
+        {
+            try { SessionSave.Decode(bytes, binding); throw new InvalidOperationException("Trailing content accepted"); }
+            catch (RuleViolation error) { Check(error.Code == "save.malformed", "Trailing content changed rejection code"); }
+        }
+        byte[] canonical = SessionSave.Encode(original);
+        RejectTrailing(canonical.Concat("{}"u8.ToArray()).ToArray());
+        RejectTrailing(canonical.Concat("x"u8.ToArray()).ToArray());
+        Check(SessionSave.Encode(SessionSave.Decode(canonical.Concat(" \r\n\t"u8.ToArray()).ToArray(), binding)).SequenceEqual(canonical),
+            "Trailing whitespace no longer roundtrips");
         for(int i=0;i<12;i++)
         {
             var state=original with { BattleId="保存<>&\"\\"+i,Revision=i,World=original.World with { Revision=i,RandomState=(ulong)i } };

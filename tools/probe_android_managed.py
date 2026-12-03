@@ -14,6 +14,9 @@ parser.add_argument("--dotnet", required=True)
 parser.add_argument("--checks-directory", type=Path, help="Built desktop ModChecks directory; defaults to the project output")
 parser.add_argument("--output", type=Path, default=Path("build/android-startup-20261024/package-runtime"))
 parser.add_argument("--abi", choices=("arm64-v8a", "x86_64"), default="arm64-v8a")
+parser.add_argument("--fixture-root", type=Path, help="Project input root for disposable package-check fixtures")
+parser.add_argument("--extract-only", action="store_true", help="Extract assemblies without running the current package checks against an older package")
+parser.add_argument("--include-entry-assembly", action="store_true", help="Also extract the Android entry assembly for release diagnostics checks")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 output = (root / args.output).resolve()
@@ -42,6 +45,8 @@ for _ in range(count):
     names.append(blob[offset:offset + size].decode("utf-8"))
     offset += size
 expected = {"Ew4." + name + ".dll" for name in ("Core", "Legacy", "Persistence", "Client", "Mods")}
+if args.include_entry_assembly:
+    expected.add("Ew4.Android.dll")
 for name, descriptor in zip(names, descriptors):
     if name not in expected:
         continue
@@ -65,9 +70,11 @@ for name in sorted(expected):
         struct.pack_into("<H", data, header + 4, 0x8664)
     source.write_bytes(data)
 assert b"LegacyCatalogFiles" in (output / "Ew4.Legacy.dll").read_bytes(), "APK contains a pre-split rules assembly"
-subprocess.run([args.dotnet, str(output / "Ew4.ModChecks.dll"), str(root),
-    "--android-package-only", str(args.apk.resolve())], cwd=root, check=True)
+if not args.extract_only:
+    subprocess.run([args.dotnet, str(output / "Ew4.ModChecks.dll"), str(args.fixture_root.resolve() if args.fixture_root else root),
+        "--android-package-only", str(args.apk.resolve())], cwd=root, check=True)
 (output.parent / "extracted-assemblies.json").write_text(json.dumps({"apk": str(args.apk), "abi": args.abi,
     "sha256": hashlib.sha256(args.apk.read_bytes()).hexdigest(), "assemblies": hashes,
     "scope": "Exact APK store extraction; disposable PE architecture normalization for desktop IL execution; no device execution",
+    "packageChecksExecuted": not args.extract_only,
     "errors": 0}, indent=2) + "\n", encoding="utf-8")

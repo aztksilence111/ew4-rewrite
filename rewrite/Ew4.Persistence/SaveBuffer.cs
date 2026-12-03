@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Ew4.Core;
 
 namespace Ew4.Persistence;
 
@@ -24,15 +25,30 @@ internal sealed class SaveBuffer : IBufferWriter<byte>, IDisposable
         if (needed <= buffer.Length) return;
         var next = ArrayPool<byte>.Shared.Rent(Math.Max(needed, checked(buffer.Length * 2)));
         buffer.AsSpan(0, length).CopyTo(next);
+        RuleMetrics.Count("save.buffer.growthCopiedBytes", length);
         ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         buffer = next;
     }
-    internal static void Envelope(Utf8JsonWriter writer, string format, int version, ReadOnlySpan<byte> payload)
+    // Reserve the checksum in the same owned buffer as its payload. Offsets, not
+    // spans, survive buffer growth and nested envelopes patch before their parent.
+    internal (int Hash, int Payload) BeginEnvelope(Utf8JsonWriter writer, string format, int version)
     {
         writer.WriteStartObject();
         writer.WriteString("format", format); writer.WriteNumber("version", version);
-        writer.WriteString("sha256", Convert.ToHexStringLower(SHA256.HashData(payload)));
-        writer.WritePropertyName("payload"); writer.WriteRawValue(payload, skipInputValidation: true);
+        writer.WritePropertyName("sha256"); writer.Flush();
+        int hash = checked(length + 1); // Opening quote of the fixed ASCII string.
+        writer.WriteStringValue("0000000000000000000000000000000000000000000000000000000000000000");
+        writer.WritePropertyName("payload"); writer.Flush();
+        return (hash, length);
+    }
+    internal void EndEnvelope(Utf8JsonWriter writer, (int Hash, int Payload) start)
+    {
+        writer.Flush();
+        using (RuleMetrics.Measure("save.encode.checksum"))
+        {
+            string hash = Convert.ToHexStringLower(SHA256.HashData(WrittenSpan[start.Payload..]));
+            for (int i = 0; i < hash.Length; i++) buffer[start.Hash + i] = (byte)hash[i];
+        }
         writer.WriteEndObject();
     }
     public void Dispose()

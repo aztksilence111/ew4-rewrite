@@ -43,8 +43,9 @@ public sealed class ModBase(Func<string, byte[]> read, IEnumerable<string> files
     public string Revision => revision ??= ModFiles.Hash(Read("legacy/catalog.json").Concat(Read("client/manifest.json"))
         .Concat(Files.Where(p => p.StartsWith("legacy/", StringComparison.Ordinal) && LegacyCatalogFiles.PartNames.Contains(p[7..]))
             .Order(StringComparer.Ordinal).SelectMany(Read)).ToArray());
-    public ClientContent Content(Func<string, byte[]> reader, IEnumerable<string> scenarios, bool showHiddenCampaigns = false) => new(path => reader(
-        path.StartsWith("data/", StringComparison.Ordinal) ? "legacy/" + path[5..] : path), scenarios.Select(s => s + ".btl"), showHiddenCampaigns: showHiddenCampaigns);
+    public ClientContent Content(Func<string, byte[]> reader, IEnumerable<string> scenarios, bool showHiddenCampaigns = false, Action<string>? reportProgress = null) => new(path => reader(
+        path.StartsWith("data/", StringComparison.Ordinal) ? "legacy/" + path[5..] : path), scenarios.Select(s => s + ".btl"), showHiddenCampaigns: showHiddenCampaigns,
+        reportProgress: reportProgress);
 }
 
 internal static class ModFiles
@@ -87,7 +88,7 @@ internal static class ModFiles
         "legacy/catalog.json" or "legacy/runtime_rule_tables.json" or "legacy/metagame_rule_tables.json" => true,
         _ when path.StartsWith("legacy/", StringComparison.Ordinal) && LegacyCatalogFiles.PartNames.Contains(path[7..]) => true,
         "frontend/conquest-pages.json" or "frontend/city-names.json" => true,
-        _ when path.StartsWith("rewrite/", StringComparison.Ordinal) => new[] { ".json", ".lua", ".png" }.Contains(Path.GetExtension(path)),
+        _ when path.StartsWith("rewrite/", StringComparison.Ordinal) => new[] { ".json", ".lua", ".png", ".md" }.Contains(Path.GetExtension(path)),
         _ when path.StartsWith("original/", StringComparison.Ordinal) => new[] { ".btl", ".bin", ".xml", ".ini" }.Contains(Path.GetExtension(path)),
         _ when path.StartsWith("client/", StringComparison.Ordinal) => new[] { ".png", ".json", ".ttf", ".woff", ".woff2", ".mp3", ".wav", ".ogg" }.Contains(Path.GetExtension(path)),
         _ => false

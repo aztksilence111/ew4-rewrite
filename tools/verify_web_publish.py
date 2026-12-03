@@ -8,7 +8,10 @@ ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("directory")
 parser.add_argument("--report", required=True)
+parser.add_argument("--source-root", type=Path)
 args = parser.parse_args()
+if args.source_root:
+    ROOT = args.source_root.resolve()
 web = ROOT / args.directory
 checks = 0
 

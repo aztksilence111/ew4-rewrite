@@ -6,7 +6,7 @@ public sealed partial class ClientGame
 {
     private string ItemDescription(Equipment item, string name, UnitState? unit = null, TrainingRules? training = null)
     {
-        string original = content.Label("desc_" + name);
+        string original = content.EquipmentDescription(int.Parse(item.Id[9..]), content.Label("desc_" + name));
         if (!item.Consumable) return original;
         string result = item.Effect switch
         {
@@ -41,7 +41,7 @@ public sealed partial class ClientGame
             var item = content.Catalogs.Items.Items[(int)e.Attribute("id")!].Equipment;
             string name = (string)e.Attribute("name")!;
             string? reason = ConsumableItems.UnavailableReason(session, unit.Id, item, current.Rules.Training, content.Extensions.Bus);
-            return new { id = item.Id, name = content.Label("name_" + name), image = name + ".png",
+            return new { id = item.Id, name = content.EquipmentName((int)e.Attribute("id")!, content.Label("name_" + name)), image = name + ".png",
                 description = ItemDescription(item, name, unit, current.Rules.Training), item.Consumable,
                 quantity = session.Account.Inventory.GetValueOrDefault(item.Id), available = reason == null, reason };
         }).Where(i => i.Consumable).ToArray() };

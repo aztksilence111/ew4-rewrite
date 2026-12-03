@@ -62,7 +62,7 @@ public static partial class WorldAi
             for (int i = 0; i < state.Cells.Count; i++)
                 if (state.Cells[i].Owner is string owner) targets[owner].Add(i);
             foreach (var soldier in state.Units) targets[soldier.Owner].Add(soldier.Cell);
-            targetCells = targets.ToDictionary(p => p.Key, p => p.Value.OrderBy(i => i).ToArray(), StringComparer.Ordinal);
+            targetCells = targets.ToDictionary(p => p.Key, p => (IReadOnlyList<int>)p.Value.OrderBy(i => i).ToArray(), StringComparer.Ordinal);
         }
         var goalFacts = !layered ? queries?.Ai(rules).Goals ?? new Dictionary<int, AiStrategyGoal>() : new Dictionary<int, AiStrategyGoal>();
         bool Hostile(string owner) => WorldDiplomacy.Hostile(state, faction.Id, owner, rules.NeutralCamps) && !factions[owner].Defeated;
@@ -82,7 +82,8 @@ public static partial class WorldAi
             var reachable = Movement.Reachable(map, context.Cells, unit.Cell, context.Actor, rules.Movement.Search);
             if (reachable.Count <= 1) continue;
             var orderedLandings = reachable.Keys.OrderBy(i => i).ToArray();
-            bool landingMayDraw = orderedLandings.Any(i => !occupants.ContainsKey(i)
+            // On the extension path, a layered cell can admit another unit even when occupied.
+            bool landingMayDraw = orderedLandings.Any(i => (queries == null && layered || !occupants.ContainsKey(i))
                 && (!rules.Strategy.Landing.AvoidHazards || state.Cells[i].Environment == 0)
                 && (rules.Strategy.Landing.AllowDistantAlliedLanding || map.Distance(unit.Cell, i) == 1)
                 && state.Cells[i] is { Owner: { } owner, BuildingKind: { } building }
@@ -122,11 +123,15 @@ public static partial class WorldAi
                 {
                     // SelectDestination can consume draws at allied buildings. Only skip
                     // nonpositive goals when no reachable landing can consume one.
-                    if (queries != null && !landingMayDraw)
+                    if (!landingMayDraw)
                     {
                         long? earlyWeight = null;
-                        try { earlyWeight = AiStrategy.Weight(strategyUnit, goal.Facts, map.Distance(unit.Cell, goal.Cell), rules.Strategy.Scoring); }
-                        catch (OverflowException) { } // Preserve the original exception boundary for unreachable goals.
+                        try
+                        {
+                            long rawWeight = AiStrategy.Weight(strategyUnit, goal.Facts, map.Distance(unit.Cell, goal.Cell), rules.Strategy.Scoring);
+                            earlyWeight = queries == null && purchase ? checked(rawWeight - rules.Strategy.TransportScorePenalty) : rawWeight;
+                        }
+                        catch (OverflowException) { } // Preserve the original exception boundary for unreachable or duplicate goals.
                         if (earlyWeight <= 0) continue;
                     }
                     var endpoints = new List<int>();

@@ -13,7 +13,10 @@ public sealed record ExtensionBinding(string Target, string Mode, SkillSlot[]? S
 public sealed partial class ExtensionLoader
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
-    { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
+    { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver { Modifiers = { info => {
+            if (info.Type == typeof(SkillSlot)) info.Properties.Single(p => p.Name == "nativeEffects").ShouldSerialize = (_, value) => value != null;
+        } } } };
     public RuleEventBus Bus { get; }
     public string Revision { get; }
     public IReadOnlyList<ExtensionBinding> UnitBindings { get; }
@@ -34,7 +37,10 @@ public sealed partial class ExtensionLoader
     public IReadOnlyDictionary<string, BuildingIncomePatch[]> Economy { get; private init; } = new Dictionary<string, BuildingIncomePatch[]>();
     public IReadOnlyDictionary<string, Dictionary<string, AiDefendOrder>> AiOrders { get; private init; } = new Dictionary<string, Dictionary<string, AiDefendOrder>>();
     public CommanderAbilityConfiguration? CommanderAbilities { get; private init; }
+    public UnitTypeConfiguration? UnitTypes { get; private init; }
     public LegacySkillParameters? LegacySkills { get; private init; }
+    public EquipmentSettings? EquipmentSettings { get; private init; }
+    public IReadOnlyDictionary<int, string> SkillSettingNames { get; private init; } = new Dictionary<int, string>();
     public IReadOnlyDictionary<string, int?> DeploymentLimits { get; private init; } = new Dictionary<string, int?>();
     public IReadOnlyDictionary<string, int> FormationCounts { get; private init; } = new Dictionary<string, int>();
     public IReadOnlyDictionary<string, string> CampaignVisibility { get; private init; } = new Dictionary<string, string>();
@@ -55,7 +61,8 @@ public sealed partial class ExtensionLoader
         string? StageIntroPresentation = null, string? FormationCounts = null, string? CampaignVisibility = null,
         string? Geography = null, string? PauseObjectivesPresentation = null, string? MapColors = null, string? AiControl = null,
         string? StoryPresentation = null, string? HeadquartersPresentation = null, string? UnitLayers = null, string? Construction = null,
-        string? Economy = null, string? CommanderAbilities = null, string? UnitRecruitment = null, string? AiOrders = null);
+        string? Economy = null, string? CommanderAbilities = null, string? UnitRecruitment = null, string? AiOrders = null,
+        string? UnitTypes = null, bool EmptyTemplates = false, string? EquipmentSettings = null, string? SkillSettings = null);
     private sealed record AiOrdersFile(int Schema, Dictionary<string, Dictionary<string, AiDefendOrder>> Scenarios);
     private sealed record EconomyFile(int Schema, Dictionary<string, BuildingIncomePatch[]> Scenarios);
     private sealed record CampaignVisibilityFile(int Schema, Dictionary<string, string>? Visibility);
@@ -94,6 +101,13 @@ public sealed partial class ExtensionLoader
         }
         var m = Read<Manifest>("rewrite/extension.json");
         if (m.Schema != 1 || m.ApiVersion is not (1 or 2 or 3)) throw new RuleViolation("extension.version", "Unsupported extension schema/API version");
+        bool emptyTemplates = m.EmptyTemplates;
+        if (emptyTemplates)
+        {
+            if (m.ApiVersion < 3) throw new RuleViolation("extension.version", "Empty interface templates require API 3");
+            bytes = ExtensionTemplates.Normalize(bytes, read);
+            m = Read<Manifest>("rewrite/extension.json");
+        }
         CommanderAbilityConfiguration? commanderAbilities = null;
         if (m.CommanderAbilities != null)
         {
@@ -105,6 +119,13 @@ public sealed partial class ExtensionLoader
                 .Concat(commanderAbilities.Stars?.Palette.Values ?? Enumerable.Empty<string>()).Distinct()
                 .Where(icon => icon.StartsWith("rewrite/", StringComparison.Ordinal)))
                 if (read(icon).Length > 4 * 1024 * 1024) throw new RuleViolation("extension.size", icon);
+        }
+        UnitTypeConfiguration? unitTypes = null;
+        if (m.UnitTypes != null)
+        {
+            if (m.ApiVersion < 3) throw new RuleViolation("extension.version", "Multiple unit types require API 3");
+            unitTypes = Read<UnitTypeConfiguration>(m.UnitTypes);
+            unitTypes.Validate(commanderAbilities);
         }
         UnitLayerRules? unitLayers = null;
         ModConstructionRules? construction = null;
@@ -203,13 +224,25 @@ public sealed partial class ExtensionLoader
             commanderDialogues = dialogues.Commanders;
         }
         LegacySkillParameters? legacySkills = null;
+        var skillSettings = m.SkillSettings == null ? null : new SkillSettings(Read<SkillSetting[]>(m.SkillSettings));
+        var parameterValues = skillSettings?.Parameters ?? new Dictionary<string, Dictionary<string, double>>(StringComparer.Ordinal);
+        if ((m.SkillSettings != null || m.EquipmentSettings != null) && m.ApiVersion < 3)
+            throw new RuleViolation("extension.version", "Numeric settings require API 3");
         if (m.LegacySkillParameters != null)
         {
             if (m.ApiVersion < 2) throw new RuleViolation("extension.version", "Original skill parameters require API 2");
             var parameters = Read<LegacySkillFile>(m.LegacySkillParameters);
             if (parameters.Schema != 1) throw new RuleViolation("legacy.skill_parameters", "Unsupported skill parameter schema");
-            legacySkills = LegacySkillParameters.FromOverrides(parameters.Skills);
+            if (parameters.Skills == null) throw new RuleViolation("legacy.skill_parameters", "Missing skill parameter map");
+            foreach (var skill in parameters.Skills)
+            {
+                if (skill.Value == null) throw new RuleViolation("legacy.skill_parameters", "Missing skill parameters");
+                if (!parameterValues.TryGetValue(skill.Key, out var values)) parameterValues.Add(skill.Key, values = new(StringComparer.Ordinal));
+                foreach (var value in skill.Value) values[value.Key] = value.Value;
+            }
         }
+        if (parameterValues.Count > 0 || m.LegacySkillParameters != null) legacySkills = LegacySkillParameters.FromOverrides(parameterValues);
+        var equipmentSettings = m.EquipmentSettings == null ? null : new EquipmentSettings(Read<EquipmentSetting[]>(m.EquipmentSettings));
         var skills = new Dictionary<string, ExtensionSkill>(StringComparer.Ordinal);
         foreach (string path in (m.Skills ?? []).Concat(m.Traits ?? []))
             foreach (var skill in Read<ExtensionSkill[]>(path))
@@ -221,9 +254,14 @@ public sealed partial class ExtensionLoader
                     || skill.Icon != null && (!PathValid(skill.Icon) || !skill.Icon.EndsWith(".png", StringComparison.Ordinal)))
                     throw new RuleViolation("extension.skill", "Invalid/duplicate skill: " + skill?.Id);
                 skill.Cost.Validate();
+                NativeSkillComposition.Validate(skill.NativeEffects);
+                if (skill.NativeEffects.Count > 0 && (m.ApiVersion < 3 || skill.Kind != "passive"))
+                    throw new RuleViolation("extension.native_effects", "Native composition requires an API 3 passive skill: " + skill.Id);
                 if (skill.NativeSkills == null || skill.NativeSkills.Any(id => !id.StartsWith("ew4.skill.", StringComparison.Ordinal)
                     || !int.TryParse(id[10..], out int native) || native is < 0 or > 39) || skill.NativeSkills.Distinct().Count() != skill.NativeSkills.Length)
                     throw new RuleViolation("extension.native_skills", skill.Id);
+                if (skill.NativeEffects.Any(e => skill.NativeSkills.Contains(e.Type)))
+                    throw new RuleViolation("extension.native_effects", "Duplicate type across nativeEffects and nativeSkills: " + skill.Id);
                 TacticalSkills.Validate(skill, m.ApiVersion);
                 CommandOrders.Validate(skill, m.ApiVersion);
                 if (skill.Cost.Money < 0 || skill.Cost.Industry < 0 || skill.Cost.Food < 0) throw new RuleViolation("extension.cost", skill.Id);
@@ -260,14 +298,18 @@ public sealed partial class ExtensionLoader
                 throw new RuleViolation("extension.status_reference", effect.Status ?? "Missing status");
         var units = m.UnitBindings == null ? [] : Read<ExtensionBinding[]>(m.UnitBindings);
         var commanders = m.CommanderBindings == null ? [] : Read<ExtensionBinding[]>(m.CommanderBindings);
-        var items = m.ItemBindings == null ? [] : Read<ExtensionItemBinding[]>(m.ItemBindings);
+        var items = (m.ItemBindings == null ? [] : Read<ExtensionItemBinding[]>(m.ItemBindings))
+            .Concat(equipmentSettings?.Bindings() ?? []).ToArray();
         if (m.ItemBindings != null && m.ApiVersion < 2) throw new RuleViolation("extension.version", "Item bindings require API 2");
         ValidateItems(items, skills);
+        items = items.Select(b => b with { Skills = b.Skills?.Select(s => NativeSkillComposition.Bind(s, skills)).ToArray() }).ToArray();
         foreach (var binding in units.Concat(commanders))
         {
             if (binding == null || string.IsNullOrWhiteSpace(binding.Target) || binding.Mode is not ("append" or "replace" or "remove"))
                 throw new RuleViolation("extension.binding", "Invalid binding target/mode");
             var slots = binding.Skills ?? [];
+            if (slots.Any(s => s?.NativeEffects != null) || (binding.Traits ?? []).Any(t => skills.TryGetValue(t, out var definition) && definition.NativeEffects.Count > 0))
+                throw new RuleViolation("extension.native_effects", "Bind native compositions through skill slots, not traits or inline slot effects");
             if (slots.Any(s => s == null || string.IsNullOrWhiteSpace(s.Id) || !Known(s.Id) || s.Level < 1 || string.IsNullOrWhiteSpace(s.InstanceId) || s.InstanceId.Contains('/')
                 || s.InstanceId.Length > 64 || s.InstanceId.StartsWith("status.", StringComparison.Ordinal)
                 || s.X.HasValue != s.Y.HasValue || !float.IsFinite(s.X ?? 0) || !float.IsFinite(s.Y ?? 0))
@@ -344,7 +386,9 @@ public sealed partial class ExtensionLoader
         byte[]? skinBytes = null;
         try { skinBytes = read(CommanderSkinLibrary.Path); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or KeyNotFoundException) { }
-        if (skinBytes != null)
+        bool emptySkinTemplate = skinBytes != null && ParseJson<JsonElement>(skinBytes) is { ValueKind: JsonValueKind.Object } skinObject
+            && !skinObject.EnumerateObject().Any();
+        if (skinBytes != null && !emptySkinTemplate)
         {
             if (m.ApiVersion < 3) throw new RuleViolation("extension.version", "Commander skins require API 3");
             // Appearance changes must not invalidate a battle's rule fingerprint.
@@ -379,11 +423,14 @@ public sealed partial class ExtensionLoader
         string revision = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', loaded.Select(p => p.Key + ":" + Convert.ToHexStringLower(SHA256.HashData(p.Value)))))));
         return new(new(skills, runtime, statuses), revision, units, commanders, victories, layouts, scenarioEvents)
             { ApiVersion = m.ApiVersion, VictoryPresentations = victoryScreens, LegacySkills = legacySkills, CommanderDialogues = commanderDialogues,
-                ItemBindings = items, DeploymentLimits = deploymentLimits, FormationCounts = formationCounts, CampaignVisibility = campaignVisibility,
+                ItemBindings = items, EquipmentSettings = equipmentSettings,
+                SkillSettingNames = skillSettings?.Names ?? new Dictionary<int, string>(),
+                itemBindingsById = items.ToDictionary(b => b.Target, StringComparer.Ordinal),
+                DeploymentLimits = deploymentLimits, FormationCounts = formationCounts, CampaignVisibility = campaignVisibility,
                 Metagame = metagame, StageIntroPresentations = introScreens, PauseObjectivesPresentations = pauseScreens, Geography = geography,
                 MapColors = mapColors, AiControl = aiControl, Stories = stories, HeadquartersPresentation = headquartersPresentation,
                 UnitLayers = unitLayers, Construction = construction, Economy = economy, AiOrders = aiOrders, CommanderAbilities = commanderAbilities,
-                UnitRecruitment = unitRecruitment, CommanderSkins = commanderSkins };
+                UnitRecruitment = unitRecruitment, CommanderSkins = commanderSkins, UnitTypes = unitTypes };
         bool Known(string id) => skills.ContainsKey(id) || id.StartsWith("ew4.skill.", StringComparison.Ordinal)
             && int.TryParse(id[10..], out int value) && value is >= 0 and < 40 || BuiltinTraits.Contains(id);
     }
@@ -442,6 +489,13 @@ public sealed partial class ExtensionLoader
 
     public void ConfigureRuntime(LegacyRuntimeCatalog runtime)
     {
+        if (EquipmentSettings != null)
+            foreach (var entry in EquipmentSettings.Changed)
+            {
+                if (!runtime.Items.ContainsKey(entry.Key)) throw new RuleViolation("extension.item_target", "Unknown equipment ID: " + entry.Key);
+                if (entry.Value.TargetCategory != "all" && !runtime.Profiles.Values.Any(p => Ew4.Core.UnitTypes.Has(p.Profile, entry.Value.TargetCategory)))
+                    throw new RuleViolation("extension.item_binding", "Unknown equipment target category: " + entry.Value.TargetCategory);
+            }
         if (FormationCounts.Keys.Any(id => !runtime.Profiles.ContainsKey(id)))
             throw new RuleViolation("extension.formation_count", "Unknown formation profile");
         foreach (var binding in ItemBindings)
@@ -450,7 +504,7 @@ public sealed partial class ExtensionLoader
                 ?? throw new RuleViolation("extension.item_target", "Unknown item: " + binding.Target);
             if (item.Consumable ? item.SkillSlots?.Count > 0 : item.UseSkill != null)
                 throw new RuleViolation("extension.item_binding", "Consumables use useSkill; equipment uses skills: " + item.Id);
-            if (item.TargetCategory != null && !runtime.Profiles.Values.Any(p => p.Profile.Category == item.TargetCategory))
+            if (item.TargetCategory != null && !runtime.Profiles.Values.Any(p => Ew4.Core.UnitTypes.Has(p.Profile, item.TargetCategory)))
                 throw new RuleViolation("extension.item_binding", "Unknown item target category: " + item.TargetCategory);
         }
         var commanders = runtime.Commanders.Values.Select(c => c.Definition.Id).ToHashSet(StringComparer.Ordinal);
@@ -476,7 +530,7 @@ public sealed partial class ExtensionLoader
 
     public string PatchCatalog(string json)
     {
-        if (!Enabled || Geography.Maps.Length > 0 && Bus.Skills.Count == 0 && UnitBindings.Count == 0 && CommanderBindings.Count == 0 && CommanderAbilities == null) return json;
+        if (!Enabled || Geography.Maps.Length > 0 && Bus.Skills.Count == 0 && UnitBindings.Count == 0 && CommanderBindings.Count == 0 && CommanderAbilities == null && UnitTypes == null) return json;
         var catalog = JsonNode.Parse(json)!.AsObject();
         catalog["overridden_skills"] = JsonSerializer.SerializeToNode(Bus.Skills.Keys.Where(s => s.StartsWith("ew4.skill.", StringComparison.Ordinal)).ToArray());
         foreach (var definition in Bus.Skills.Values)
@@ -484,6 +538,15 @@ public sealed partial class ExtensionLoader
                 catalog["skills"]!.AsArray().Add(new JsonObject { ["id"] = definition.Id });
         Apply("profiles", UnitBindings, true); Apply("commanders", CommanderBindings, false);
         CommanderAbilities?.Patch(catalog, Bus.Skills.Keys);
+        UnitTypes?.Patch(catalog);
+        foreach (string collection in new[] { "profiles", "commanders" })
+            foreach (var entry in catalog[collection]!.AsArray())
+                if (entry!["skill_slots"] is JsonArray configuredSlots)
+                {
+                    var slots = configuredSlots.Deserialize<SkillSlot[]>(Json)!;
+                    var bound = slots.Select(s => NativeSkillComposition.Bind(s, Bus.Skills)).ToArray();
+                    if (!slots.SequenceEqual(bound)) entry["skill_slots"] = JsonSerializer.SerializeToNode(bound, Json);
+                }
         return catalog.ToJsonString();
         void Apply(string collection, IReadOnlyList<ExtensionBinding> bindings, bool unit)
         {

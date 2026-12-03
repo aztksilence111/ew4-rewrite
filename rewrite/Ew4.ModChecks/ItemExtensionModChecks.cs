@@ -35,7 +35,7 @@ internal static class ItemExtensionModChecks
         var imported = store.Import(author, "ignored", "ignored"); store.Activate(imported.Key);
         var content = baseline.Content(store.Read, ["conquest1"]);
         Check(content.Catalogs.Runtime.Items[8].SkillSlots!.Count == 2 && content.Catalogs.Items.Items[13].Equipment.UseSkill != null, "installed package reaches both item paths");
-        string fixture = Path.Combine(run, "saves/mods", imported.Id, imported.LogicRevision); Directory.CreateDirectory(fixture);
+        string fixture = Path.Combine(run, "saves/mods", imported.Id, "progress"); Directory.CreateDirectory(fixture);
         File.Copy(Path.Combine(report, "fixture-slot.json"), Path.Combine(fixture, "session.json"));
         File.Copy(Path.Combine(report, "fixture-account.json"), Path.Combine(fixture, "account.json"));
         var view = Call("load", new { });

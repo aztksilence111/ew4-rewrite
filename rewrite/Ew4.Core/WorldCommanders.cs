@@ -83,7 +83,7 @@ public static class WorldCommanders
         var original = Unassigned(unit);
         if (rules.Extensions != null) original = rules.Extensions.RefreshAttributes(original);
         var support = unit.CommanderBase?.Support ?? unit.Support;
-        var effects = Ew4Commander.Resolve(definition, original.Profile.Category, rules.LegacySkills);
+        var effects = Ew4Commander.Resolve(definition, original.Profile, rules.LegacySkills);
         var attached = Ew4Commander.Attach(original, definition, rules.LegacySkills);
         int maximum = checked(original.Profile.MaxHealth + commander.RankHealthBonus);
         int movement = !WorldUnitLayers.Air(state, unit) && rules.ImmobileCategories.Contains(original.Profile.Category) ? 0 : attached.Profile.Movement;
@@ -109,6 +109,7 @@ public static class WorldCommanders
             }
         };
         updated = RefreshMorale(state, updated);
+        state = CommanderRecords.Observe(state, unit);
         var next = (state with { Units = state.Units.Select(u => u.Id == unitId ? updated : u).ToArray(), Revision = checked(state.Revision + 1) }).Copy();
         next.Validate();
         var notices = new List<WorldNotice>();
@@ -144,6 +145,7 @@ public static class WorldCommanders
             ExtensionMovementLimit = unit.ExtensionMovementLimit.HasValue || rules.Extensions != null ? budget : null
         };
         detached = RefreshMorale(state, detached);
+        state = CommanderRecords.Observe(state, unit);
         var next = (state with { Units = state.Units.Select(u => u.Id == unitId ? detached : u).ToArray(), Revision = checked(state.Revision + 1) }).Copy();
         next.Validate();
         return new(TacticalSkills.Prune(next, rules.Extensions), new[] { new WorldNotice("commander.detached", unit.CommanderId, unit.Cell) });

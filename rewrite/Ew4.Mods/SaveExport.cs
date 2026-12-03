@@ -28,7 +28,7 @@ public sealed partial class ModStore
                         || file.StartsWith(Path.Combine(saves, "startup-assets") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
                     string name = "saves/" + Path.GetRelativePath(saves, file).Replace('\\', '/');
                     using var input = File.OpenRead(file);
-                    using var target = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
+                    using var target = archive.CreateEntry(name, CompressionLevel.Optimal).Open();
                     using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                     long bytes = 0; int count;
                     while ((count = input.Read(buffer)) > 0) { target.Write(buffer, 0, count); hash.AppendData(buffer, 0, count); bytes += count; }
@@ -40,6 +40,7 @@ public sealed partial class ModStore
             using (var info = archive.CreateEntry("export-info.json").Open())
                 JsonSerializer.Serialize(info, new { format = "ew4-save-export", version = 1, applicationVersion, createdAt = DateTimeOffset.UtcNow,
                     platform, frontendSource = ExportFrontendSource(), baseRevision = baseline.Revision, saveNamespace = baseline.SaveNamespace,
+                    activeSaveIdentity = SaveIdentity(activeManifest), activeContentName = ContentName(activeManifest),
                     activeMod = activeManifest == null ? null : new { activeManifest.Id, activeManifest.Name, activeManifest.Version, activeManifest.LogicRevision }, files = records }, ModFiles.Json);
             return new(records.Count, total);
         }

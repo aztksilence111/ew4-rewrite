@@ -1,10 +1,13 @@
 'use strict';
 window.Ew4SkillUI={
-  icon(skill,size,uiImage){
+  icon(skill,size,uiImage,active=false){
     const legacy=/^ew4\.skill\.(\d+)$/.exec(skill.id||'');
     const number=legacy?Number(legacy[1])+1:0;
     const icon=skill.icon||(number>=1&&number<=40?'skill_'+String(number).padStart(2,'0')+'.png':null);
-    if(!icon)return uiImage('button_generalinfo.png',size);
+    if(!icon){
+      if(!active)return uiImage('button_generalinfo.png',size);
+      const mark=document.createElement('span');mark.textContent='✦';mark.setAttribute('aria-hidden','true');return mark;
+    }
     if(!icon.startsWith('extensions/'))return uiImage(icon,size);
     const img=new Image(size,size);img.alt='';img.src='/content/'+icon;return img;
   },

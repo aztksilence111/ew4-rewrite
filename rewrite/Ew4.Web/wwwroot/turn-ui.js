@@ -3,6 +3,7 @@
   class Turns {
     constructor(api){this.api=api;this.seen=new Set();this.pending=null;this.open=false;this.generation=0;}
     hasNewTurn(state){
+      if(state?.playerAi?.autoBattle)return false;
       const summary=state?.factions.find(f=>f.id===state.playerFaction)?.turnSummary;
       return !!summary&&summary.round>1&&summary.round===state.round&&state.activeFaction===state.playerFaction&&state.phase!=='Finished'
         &&!this.seen.has([state.battleId,state.playerFaction,summary.round].join(':'));
@@ -11,6 +12,7 @@
       const faction=state.factions.find(f=>f.id===state.playerFaction),summary=faction?.turnSummary;
       const key=summary&&[state.battleId,faction.id,summary.round].join(':');
       if(reset){this.generation++;this.seen.clear();this.pending=null;this.open=false;if(key)this.seen.add(key);return;}
+      if(key&&state.playerAi?.autoBattle&&state.activeFaction===state.playerFaction){this.seen.add(key);this.pending=null;return;}
       if(state.phase==='Finished'){this.pending=null;return;}
       if(!summary||summary.round<=1||summary.round!==state.round||this.seen.has(key))return;
       if(state.activeFaction===state.playerFaction&&state.phase!=='Finished')this.pending={key,summary,faction:faction.id};

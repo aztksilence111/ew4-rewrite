@@ -216,15 +216,15 @@ public static class WorldBattle
             bool defenderDead = Damage(defender.Id, battle.Dealt, attacker);
             if (defenderDead) RecordKill(attacker, defender);
             else AwardUnit(defender.Id, battle.Taken);
-            if (Unit(attacker.Id) is UnitState survivor && !(defenderDead && rules.RetainActionOnKill.Contains(attacker.Combatant.Profile.Category)))
+            if (Unit(attacker.Id) is UnitState survivor && !(defenderDead && UnitTypes.Any(attacker.Combatant.Profile, rules.RetainActionOnKill)))
                 SetUnit(survivor with { RemainingMovement = 0, Acted = true });
             if (defenderDead)
             {
                 if (!WorldUnitLayers.Air(state, defender)) ClearInstallation(defender.Cell);
                 if (Unit(attacker.Id) != null && Roll() < rules.KillMoraleProbability) SetMorale(attacker.Id, 1);
             }
-            else if (rules.SuppressingCategories.Contains(attacker.Combatant.Profile.Category)
-                && rules.SuppressibleCategories.Contains(defender.Combatant.Profile.Category)
+            else if (UnitTypes.Any(attacker.Combatant.Profile, rules.SuppressingCategories)
+                && UnitTypes.Any(defender.Combatant.Profile, rules.SuppressibleCategories)
                 && Unit(defender.Id) is UnitState target && target.Morale.Effective != -3 && Roll() < rules.SuppressionProbability)
                 SetMorale(defender.Id, -1, true);
             if (splash != null && battle.SplashDamage > 0 && Damage(splash.Id, battle.SplashDamage, attacker))
@@ -320,6 +320,8 @@ public static class WorldBattle
             if (unit == null) return false;
             notices.Add(new("battle.damage", id, amount));
             int health = (int)Math.Max(0, (long)unit.Combatant.Health - amount);
+            if (amount > 0 && killer.Owner != unit.Owner)
+                state = CommanderRecords.Observe(state, killer, amount, health == 0);
             if (health > 0)
             {
                 SetUnit(unit with { Combatant = unit.Combatant with { Health = health } });
@@ -374,7 +376,7 @@ public static class WorldBattle
             var track = title ? rules.TitleProgression : rules.RankProgression;
             var prior = title ? commander.Title : commander.Rank;
             long adjusted = Ew4Experience.CommanderGain(amount, title, unit.Combatant.Skills,
-                title ? commander.TitleExperiencePercent : commander.RankExperiencePercent, skillParameters: rules.Combat.LegacySkills);
+                title ? commander.TitleExperiencePercent : commander.RankExperiencePercent, skillParameters: rules.Combat.LegacySkills, source: unit.Combatant);
             var progression = Progression.Award(prior, adjusted, track);
             commander = title ? commander with { Title = progression.State } : commander with { Rank = progression.State };
             if (progression.LevelsGained > 0)

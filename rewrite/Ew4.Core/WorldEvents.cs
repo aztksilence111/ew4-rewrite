@@ -12,6 +12,7 @@ public sealed record WorldMovement(string Unit, IReadOnlyList<int> Path);
 public sealed record WorldChange(WorldState State, IReadOnlyList<WorldNotice> Notices)
 {
     public IReadOnlyList<WorldMovement> Movements { get; init; } = Array.Empty<WorldMovement>();
+    internal WorldState? ScenarioCheckedState { get; init; }
 }
 public sealed record EventContext(TriggerKind Trigger, string? UnitId = null, int? Cell = null,
     string? PreviousOwner = null, string? NewOwner = null, bool HasCommander = false);

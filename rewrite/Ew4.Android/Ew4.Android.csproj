@@ -6,8 +6,8 @@
     <Nullable>enable</Nullable>
     <ApplicationId>org.ew4.reconstruction</ApplicationId>
     <ApplicationTitle>欧陆战争4 重构</ApplicationTitle>
-    <ApplicationVersion>48</ApplicationVersion>
-    <ApplicationDisplayVersion>0.2.45</ApplicationDisplayVersion>
+    <ApplicationVersion>70</ApplicationVersion>
+    <ApplicationDisplayVersion>0.2.56</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <AndroidCreatePackagePerAbi>false</AndroidCreatePackagePerAbi>
@@ -19,6 +19,33 @@
     <!-- Register JNI callbacks at runtime when publishing untrimmed assemblies. -->
     <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
   </PropertyGroup>
+  <PropertyGroup>
+    <Ew4SigningConfiguration Condition="'$(Ew4SigningConfiguration)' == ''">$(UserProfile)/.codex/keys/mt-default-signing.props</Ew4SigningConfiguration>
+  </PropertyGroup>
+  <Import Project="$(Ew4SigningConfiguration)" Condition="Exists('$(Ew4SigningConfiguration)')" />
+  <Target Name="ValidateMtSigningIdentity" BeforeTargets="_Sign;SignAndroidPackage" Condition="'$(Configuration)' == 'Release' And '$(Ew4AllowUnsignedBuild)' != 'true'">
+    <Error Condition="'$(Ew4SigningProfile)' != 'mt-default' Or '$(Ew4SigningCertificateSha256)' != 'a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc'" Text="MT默认签名尚未核对配置。先用 tools/configure_mt_signing.ps1 验证参考APK和匹配私钥；本构建不回退到旧R自有密钥。" />
+  </Target>
+  <PropertyGroup Condition="'$(Ew4PerformanceDiagnostics)' == 'true'">
+    <ApplicationId>org.ew4.reconstruction.diagnostics</ApplicationId>
+    <DefineConstants>$(DefineConstants);EW4_PERFORMANCE_DIAGNOSTICS</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- Keep the existing diagnostic build arguments compatible. Bundling is independent of sampling. -->
+    <Ew4PackagedModRoot Condition="'$(Ew4PackagedModRoot)' == ''">$(Ew4PerformanceModRoot)</Ew4PackagedModRoot>
+    <Ew4PackagedModDescriptor Condition="'$(Ew4PackagedModDescriptor)' == ''">$(Ew4PerformanceModDescriptor)</Ew4PackagedModDescriptor>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Ew4PackagedModRoot)' != ''">
+    <DefineConstants>$(DefineConstants);EW4_PACKAGED_MOD</DefineConstants>
+    <ApplicationTitle Condition="'$(Ew4PerformanceDiagnostics)' == 'true'">欧陆战争4：颓垣饿鸠 性能测试</ApplicationTitle>
+    <ApplicationTitle Condition="'$(Ew4PerformanceDiagnostics)' != 'true'">欧陆战争4：颓垣饿鸠</ApplicationTitle>
+    <ApplicationId Condition="'$(Ew4PerformanceDiagnostics)' != 'true'">org.ew4.reconstruction.republic</ApplicationId>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Ew4PackagedModRoot)' != ''">
+    <!-- Stable asset names allow normal and diagnostic packages to carry identical sealed content. -->
+    <AndroidAsset Include="$(Ew4PackagedModRoot)/**/*" Link="performance-mod/%(RecursiveDir)%(Filename)%(Extension)" />
+    <AndroidAsset Include="$(Ew4PackagedModDescriptor)" Link="performance-test.json" />
+  </ItemGroup>
   <!-- Copy-mode linking keeps the A/B assembly surface intact. The Android SDK
        requires its linker pipeline even for an otherwise untrimmed AOT build. -->
   <PropertyGroup Condition="'$(Ew4AotExperiment)' == 'aot' Or '$(Ew4AotExperiment)' == 'jit'">

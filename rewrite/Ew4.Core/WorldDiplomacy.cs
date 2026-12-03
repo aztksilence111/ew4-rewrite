@@ -24,6 +24,44 @@ public static class WorldDiplomacy
         return Hostile(state, first, second, camps ?? state.DiplomacyNeutralCamps) ? "hostile" : "neutral";
     }
 
+    public static Resources? AidLimit(WorldState state, string actor, string? target)
+    {
+        if (actor == target || state.ActiveFaction != actor || state.Phase != TurnPhase.Active
+            || state.Outcome != BattleOutcome.Continue || state.PendingDialogue != null || state.PendingOrderAction != null
+            || StoryPlayback.Current(state) != null || PlayerAi.Pending(state))
+            return null;
+        var sender = state.Factions.SingleOrDefault(f => f.Id == actor);
+        var recipient = state.Factions.SingleOrDefault(f => f.Id == target);
+        if (sender is not { Human: true, Defeated: false } || recipient is not { Defeated: false }
+            || !Allied(state, actor, recipient.Id))
+            return null;
+
+        static long Limit(long available, long balance) => Math.Min(Math.Max(available, 0), long.MaxValue - Math.Max(balance, 0));
+        return new(Limit(sender.Resources.Money, recipient.Resources.Money),
+            Limit(sender.Resources.Industry, recipient.Resources.Industry), Limit(sender.Resources.Food, recipient.Resources.Food));
+    }
+
+    public static WorldChange SendAid(WorldState state, long revision, string actor, string? target, Resources? amount)
+    {
+        if (state.Revision != revision) throw new RuleViolation("world.stale", "外交局势已变化");
+        var limit = AidLimit(state, actor, target)
+            ?? throw new RuleViolation("diplomacy.aid_target", "只能在己方回合援助仍在作战的盟友");
+        if (amount == null || amount.Money < 0 || amount.Industry < 0 || amount.Food < 0 || amount == new Resources(0, 0, 0))
+            throw new RuleViolation("diplomacy.aid_amount", "请输入至少一项大于零的援助数量");
+        if (amount.Money > limit.Money || amount.Industry > limit.Industry || amount.Food > limit.Food)
+            throw new RuleViolation("diplomacy.aid_limit", "援助数量超过可转出的上限");
+
+        Resources Transfer(Resources balance, long direction) => new(balance.Money + direction * amount.Money,
+            balance.Industry + direction * amount.Industry, balance.Food + direction * amount.Food);
+        var next = state with
+        {
+            Revision = checked(revision + 1),
+            Factions = state.Factions.Select(f => f.Id == actor ? f with { Resources = Transfer(f.Resources, -1) }
+                : f.Id == target ? f with { Resources = Transfer(f.Resources, 1) } : f).ToArray()
+        };
+        return new(next, new[] { new WorldNotice("diplomacy.aid", actor) { Target = target } });
+    }
+
     public static WorldState Set(WorldState state, string first, string second, string relation)
     {
         if (first == second || !state.Factions.Any(f => f.Id == first) || !state.Factions.Any(f => f.Id == second)

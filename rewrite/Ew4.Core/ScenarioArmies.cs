@@ -42,7 +42,7 @@ public static class ScenarioArmies
             || e.Type is not ("unit_remove" or "commander_detach") && e.Disposition != null
             || e.Disposition != null && e.Disposition is not ("available" or "withdrawn")
             || e.Health < 1 || e.Experience < 0 || e.ExpectedOwner != null && (string.IsNullOrWhiteSpace(e.ExpectedOwner)
-                || e.Type is not ("cells_owner" or "unit_owner" or "unit_remove" or "commander_assign" or "commander_detach")))
+                || e.Type is not ("cells_owner" or "unit_owner" or "units_owner" or "unit_remove" or "commander_assign" or "commander_detach")))
             throw new RuleViolation("scenario.army_effect", "Invalid army effect fields");
         e.Cost?.Validate();
         e.UnitTemplate?.Combatant.Validate();
@@ -87,9 +87,14 @@ public static class ScenarioArmies
         foreach (var ids in new[] { world.RetiredScenarioUnits, world.SpawnedScenarioUnits })
             if (ids.Any(string.IsNullOrWhiteSpace) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Count)
                 throw new RuleViolation("scenario.army_state", "Invalid army identity history");
-        if (world.RetiredScenarioUnits.Any(id => world.Units.Any(u => u.Id == id)))
+        HashSet<string>? unitIds = null;
+        if (world.RetiredScenarioUnits.Count != 0)
+            unitIds = world.Units.Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
+        if (world.RetiredScenarioUnits.Any(id => unitIds!.Contains(id)))
             throw new RuleViolation("scenario.army_state", "A retired army cannot remain on the map");
-        var effects = Effects(world).ToArray();
+        var effects = (world.ScenarioEvents is ScenarioEventCatalog catalog ? catalog.ArmyEffects
+            : world.ScenarioEvents.SelectMany(ScenarioRules.Effects))
+            .Concat(StoryEffects(world)).Where(e => e.Type is "unit_spawn" or "unit_remove" or "commander_assign" or "commander_detach").ToArray();
         foreach (var effect in effects.Where(e => e.Type is "unit_spawn" or "unit_remove" or "commander_assign" or "commander_detach"))
         {
             ValidateEffect(effect);
@@ -100,13 +105,18 @@ public static class ScenarioArmies
         if (declarations.Any(e => string.IsNullOrWhiteSpace(e.Unit))
             || declarations.Select(e => e.Unit).Distinct(StringComparer.Ordinal).Count() != declarations.Length)
             throw new RuleViolation("scenario.army_identity", "Each reinforcement needs one unique declaration");
-        if (declarations.Any(e => world.Units.Any(u => Declared(e.Unit!, u.Id) && !world.SpawnedScenarioUnits.Contains(u.Id))))
+        if (declarations.Length == 0) return;
+        unitIds ??= world.Units.Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
+        var spawned = world.SpawnedScenarioUnits.ToHashSet(StringComparer.Ordinal);
+        var initialIds = unitIds.Where(id => !spawned.Contains(id)).ToArray();
+        if (declarations.Any(e => initialIds.Any(id => Declared(e.Unit!, id))))
             throw new RuleViolation("scenario.army_identity", "A reinforcement declaration collides with an initial army");
     }
 
-    public static IEnumerable<ScenarioEffect> Effects(WorldState world) => world.ScenarioEvents.SelectMany(ScenarioRules.Effects)
-        .Concat(world.Story?.Library.Scenes.Values.SelectMany(s => s.Steps!).SelectMany(s => s.Choices).SelectMany(c => c.Effects)
-            ?? Enumerable.Empty<ScenarioEffect>());
+    private static IEnumerable<ScenarioEffect> StoryEffects(WorldState world) => world.Story?.Library.Scenes.Values
+        .SelectMany(s => s.Steps!).SelectMany(s => s.Choices).SelectMany(c => c.Effects) ?? Enumerable.Empty<ScenarioEffect>();
+    public static IEnumerable<ScenarioEffect> Effects(WorldState world) => (world.ScenarioEvents is ScenarioEventCatalog catalog
+        ? catalog.Effects : world.ScenarioEvents.SelectMany(ScenarioRules.Effects)).Concat(StoryEffects(world));
 
     internal static bool ValidLocation(WorldState world, ScenarioEffect effect, int cell) =>
         effect.Type == "unit_spawn" && effect.UnitTemplate != null
@@ -147,6 +157,7 @@ public static class ScenarioArmies
             return effect.Disposition == "withdrawn" ? detached.State with
             { Commanders = detached.State.Commanders.Select(c => c.Id == unit.CommanderId ? c with { Withdrawn = true } : c).ToArray() } : detached.State;
         }
+        world = CommanderRecords.Observe(world, unit);
         if (unit.CommanderId != null && effect.Disposition == null)
             throw new RuleViolation("scenario.army_disposition", "Removing a commanded army requires an explicit commander disposition");
         var next = world with

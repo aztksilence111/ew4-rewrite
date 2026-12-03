@@ -15,15 +15,26 @@ public sealed partial class ClientContent
         {
             int id = (int)element.Attribute("id")!;
             var equipment = Catalogs.Items.Items[id].Equipment;
-            if (bindings.Contains(equipment.Id)) return equipment.Id;
+            var setting = Extensions.EquipmentSettings?.Find(id);
+            bool groupBinding = setting != null && (setting.Skills.Length > 0 || setting.UseSkill != null || setting.ReplaceLegacyEffect);
+            if (bindings.Contains(equipment.Id) && !groupBinding) return equipment.Id;
+            if (setting != null) return "equipment-settings/" + setting.Id;
             var attributes = new XElement("item", element.Attributes().Where(a => a.Name != "id").OrderBy(a => a.Name.ToString(), StringComparer.Ordinal)
                 .Select(a => new XAttribute(a)));
-            return attributes.ToString(SaveOptions.DisableFormatting) + "\n" + JsonSerializer.Serialize(equipment with { Id = "" });
+            string name = (string)element.Attribute("name")!;
+            return attributes.ToString(SaveOptions.DisableFormatting) + "\n" + JsonSerializer.Serialize(equipment with { Id = "" })
+                + "\n" + Catalogs.Items.Items[id].Price + "\n" + EquipmentName(id, Label("name_" + name)) + "\n" + EquipmentDescription(id, Label("desc_" + name));
         }
         return ItemDefinitions.GroupBy(Key, StringComparer.Ordinal).SelectMany(group =>
         {
-            string canonical = "ew4.item." + group.Min(e => (int)e.Attribute("id")!);
+            var firstSetting = Extensions.EquipmentSettings?.Find((int)group.First().Attribute("id")!);
+            int main = firstSetting != null && group.Any(e => (int)e.Attribute("id")! == firstSetting.Id)
+                ? firstSetting.Id : group.Min(e => (int)e.Attribute("id")!);
+            string canonical = "ew4.item." + main;
             return group.Select(e => new KeyValuePair<string, string>("ew4.item." + (int)e.Attribute("id")!, canonical));
         }).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
     }
+
+    public string EquipmentName(int id, string fallback) => Extensions.EquipmentSettings?.Find(id)?.Name ?? fallback;
+    public string EquipmentDescription(int id, string fallback) => Extensions.EquipmentSettings?.Find(id)?.Description ?? fallback;
 }

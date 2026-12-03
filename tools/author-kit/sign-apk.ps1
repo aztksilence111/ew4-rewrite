@@ -1,6 +1,7 @@
 param(
     [string]$Apk = '',
     [string]$OutputDirectory = '',
+    [string]$SigningRoot = '',
     [switch]$NonInteractive
 )
 $ErrorActionPreference = 'Stop'
@@ -45,12 +46,15 @@ try {
     }
     $inputApk = (Resolve-Path -LiteralPath $Apk).Path
     if ([IO.Path]::GetExtension($inputApk) -ine '.apk') { throw '输入必须是 APK 文件。' }
-    $settings = Get-Content -LiteralPath (Join-Path $kitRoot 'signing/signing-info.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    $keyFile = Join-Path $kitRoot 'signing/ew4-release-debug.keystore'
+    if ([string]::IsNullOrWhiteSpace($SigningRoot)) { $SigningRoot = Join-Path $kitRoot 'signing' }
+    $settings = Get-Content -LiteralPath (Join-Path $SigningRoot 'signing-info.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $keyName = if ($settings.keystoreFile) { [string]$settings.keystoreFile } else { 'ew4-release-debug.keystore' }
+    if ($keyName -ne [IO.Path]::GetFileName($keyName) -or $keyName.Contains('/') -or $keyName.Contains('\')) { throw '签名配置中的密钥须是 signing 目录内文件名。' }
+    $keyFile = Join-Path $SigningRoot $keyName
     if ((Hash-File $keyFile) -ne $settings.keystoreSha256) { throw '密钥文件与作者包登记摘要不一致，请恢复作者包原文件。' }
-    $java = Join-Path $kitRoot 'signing/java/bin/java.exe'
-    $zipalign = Join-Path $kitRoot 'signing/build-tools/zipalign.exe'
-    $jar = Join-Path $kitRoot 'signing/build-tools/lib/apksigner.jar'
+    $java = Join-Path $SigningRoot 'java/bin/java.exe'
+    $zipalign = Join-Path $SigningRoot 'build-tools/zipalign.exe'
+    $jar = Join-Path $SigningRoot 'build-tools/lib/apksigner.jar'
     foreach ($file in @($java, $zipalign, $jar)) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw ('签名组件缺失，请完整解压作者包：' + $file) }
     }
@@ -65,7 +69,7 @@ try {
     $aligned = Join-Path $runRoot 'aligned.tmp.apk'
     $signed = Join-Path $runRoot 'signed.tmp.apk'
     $temporaryFiles = @($aligned, $signed)
-    Write-Host '正在对齐并使用 R 版原发行密钥签名……'
+    Write-Host '正在对齐并使用 signing-info.json 登记的证书签名……'
     $null = Invoke-SigningTool $zipalign @('-f', '-P', '16', '4', $inputApk, $aligned)
     $null = Invoke-SigningTool $java @('-jar', $jar, 'sign', '--ks', $keyFile,
         '--ks-key-alias', $settings.alias, '--ks-pass', ('pass:' + $settings.storePassword),
@@ -73,7 +77,7 @@ try {
     $verification = Invoke-SigningTool $java @('-jar', $jar, 'verify', '--verbose', '--print-certs', $signed)
     $matches = [regex]::Matches($verification, 'certificate SHA-256 digest:\s*([0-9a-fA-F]{64})')
     if ($matches.Count -ne 1 -or $matches[0].Groups[1].Value.ToLowerInvariant() -ne $settings.certificateSha256) {
-        throw '输出证书不是 R 版原发行证书，未交付 APK。'
+        throw '输出证书与已登记的目标证书不一致，未交付 APK。'
     }
     $null = Invoke-SigningTool $zipalign @('-c', '-P', '16', '4', $signed)
     $after = Payload-Hashes $signed

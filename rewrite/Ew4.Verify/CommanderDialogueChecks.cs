@@ -67,11 +67,14 @@ internal static class CommanderDialogueChecks
             new[] { new { id = "a", when = (object?)null, lines = new[] { "line" } } },
             new[] { new { id = "a", when = new { minRound = 5, maxRound = 4 }, lines = new[] { "line" } } },
             new[] { new { id = "a", when = new { killerHealthPercentAtMost = 101 }, lines = new[] { "line" } } },
-            new[] { new { id = "a", when = new { victimCategories = new[] { "typo" } }, lines = new[] { "line" } } },
+            new[] { new { id = "a", when = new { victimCategories = new[] { "bad category" } }, lines = new[] { "line" } } },
             new[] { new { id = "a", when = new { victimCommanders = new[] { "ew4.commander.1", "ew4.commander.1" } }, lines = new[] { "line" } } },
             new[] { new { id = "a", when = new { victimHasCommander = false, victimCommanders = new[] { "ew4.commander.1" } }, lines = new[] { "line" } } },
             new[] { new { id = "a", lines = new[] { "one" } }, new { id = "a", lines = new[] { "two" } } } })
         { RuleFile(invalid); Reject(() => ExtensionLoader.Load(Read), "invalid conditional rule"); }
+        RuleFile(new[] { new { id = "custom", when = new { victimCategories = new[] { "custom_infantry" } }, lines = new[] { "line" } } });
+        Check(ExtensionLoader.Load(Read).CommanderDialogues["ew4.commander.1"].KillRules.Single().When.VictimCategories.Single() == "custom_infantry",
+            "custom Mod unit types remain valid dialogue filters");
         RuleFile(new[] { new { id = "a", lines = new[] { "line" } } });
         var defaultRule = ExtensionLoader.Load(Read).CommanderDialogues["ew4.commander.1"].KillRules.Single();
         Check(defaultRule.Chance == 100 && defaultRule.Selection == "random" && defaultRule.When.MinRound == 1, "rule defaults");

@@ -10,7 +10,7 @@ public sealed record StartupAssetResult(ModBase Content, string Fingerprint, boo
 
 public static class StartupAssets
 {
-    private const int Schema = 1;
+    private const int Schema = 2;
     private static readonly object Gate = new();
     private sealed record Receipt(int Schema, string Fingerprint, bool Rebuilt, Dictionary<string, string> Files, string? SaveNamespace = null);
     private sealed record PackageReceipt(string Key, string Fingerprint, string[] Files, int CheckedFiles);
@@ -68,13 +68,18 @@ public static class StartupAssets
         report(new("working", "检查游戏资源"));
         var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
         var originals = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var generated = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         int hashed = 0;
         foreach (string path in baseline.Files)
         {
-            if (path.StartsWith("original/", StringComparison.Ordinal))
+            bool original = path.StartsWith("original/", StringComparison.Ordinal);
+            bool json = path.EndsWith(".json", StringComparison.Ordinal);
+            if (original || json)
             {
                 byte[] bytes = baseline.Read(path);
-                hashes.Add(path, ModFiles.Hash(bytes)); originals.Add(path, bytes);
+                hashes.Add(path, ModFiles.Hash(bytes));
+                if (original) originals.Add(path, bytes);
+                if (json && bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble)) generated[path] = bytes[Encoding.UTF8.Preamble.Length..];
             }
             else hashes.Add(path, baseline.Hash(path));
             if (++hashed % 128 == 0 || hashed == baseline.Files.Length)
@@ -111,7 +116,6 @@ public static class StartupAssets
             return new(cached.Content, fingerprint, true, cached.Rebuilt, originals.Count);
         }
 
-        var generated = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         byte[] Read(string path) => generated.TryGetValue(path, out var bytes) ? bytes
             : originals.TryGetValue(path, out bytes) ? bytes : baseline.Read(path);
         XElement Xml(string name) => ModFiles.Xml(Read("original/" + name)).Root ?? throw new InvalidDataException(name + ": 缺少XML根节点");
@@ -126,7 +130,7 @@ public static class StartupAssets
                         if (changed) generated[path] = normalized;
                         break;
                     case ".btl": LegacyBattle.Read(bytes); break;
-                    case ".json": using (JsonDocument.Parse(bytes)) { } break;
+                    case ".json": using (JsonDocument.Parse(Read(path))) { } break;
                 }
             });
         var mapFiles = Xml("def_map.xml").Elements("map").Select(e => "original/" + (string)e.Attribute("file")!).ToHashSet(StringComparer.Ordinal);
@@ -139,8 +143,8 @@ public static class StartupAssets
         var bundle = LegacyCatalogFiles.Load(p => Read(p.StartsWith("data/", StringComparison.Ordinal) ? "legacy/" + p[5..] : p));
         var changedSources = bundle.Catalog["source_sha256"]!.AsObject()
             .Where(p => !string.Equals((string?)p.Value, ModFiles.Hash(Read("original/" + p.Key)), StringComparison.OrdinalIgnoreCase))
-            .Select(p => p.Key).ToArray();
-        if (changedSources.Length > 0)
+            .Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
+        if (changedSources.Count > 0)
         {
             report(new("working", "重建游戏规则"));
             JsonObject catalog = null!;
@@ -149,12 +153,14 @@ public static class StartupAssets
                 catalog = LegacyCatalogConverter.Convert(name => Read("original/" + name), bundle.Catalog);
                 LegacyRuntimeCatalog.FromJson(catalog.ToJsonString()).VerifySources(name => Read("original/" + name));
             });
-            foreach (var (name, bytes) in LegacyCatalogFiles.Split(catalog, bundle.RuntimeRules, bundle.MetagameRules))
-                generated["legacy/" + name] = bytes;
+            var parts = LegacyCatalogFiles.Split(catalog, bundle.RuntimeRules, bundle.MetagameRules);
+            var names = bundle.IsSplit ? LegacyCatalogFiles.PartsFromChangedSources(changedSources) : parts.Keys;
+            foreach (string name in names) generated["legacy/" + name] = parts[name];
         }
+        if (originalChanges || generated.Keys.Any(path => path.StartsWith("original/", StringComparison.Ordinal)))
+            RefreshPresentation(baseline, Read, generated, expectedOriginals);
         if (originalChanges || generated.Count > 0)
         {
-            RefreshPresentation(baseline, Read, generated, expectedOriginals);
             var manifest = ModFiles.Object(Read("client/manifest.json"));
             manifest["startupAssetsRevision"] = assetRevision;
             generated["client/manifest.json"] = LegacyCatalogFiles.Encode(manifest);
@@ -171,7 +177,7 @@ public static class StartupAssets
                 foreach (var cell in map.Cells) terrain.Resolve(cell);
             });
         ContentValidation.Check(baseline, Read, baseline.Scenarios, baseline.Files.Union(generated.Keys).ToHashSet(StringComparer.Ordinal),
-            startScenarios: originalChanges || logicChanges || generated.Count > 0);
+            startScenarios: !immutablePackage && (originalChanges || logicChanges || generated.Count > 0));
 
         // A source directory can change while a desktop startup is validating it.
         if (!immutablePackage) foreach (var (path, hash) in hashes)
@@ -185,7 +191,7 @@ public static class StartupAssets
             foreach (var (path, bytes) in generated) ModFiles.Write(stage, path, bytes);
             var receipt = new Receipt(Schema, fingerprint, generated.Count > 0,
                 generated.ToDictionary(p => p.Key, p => ModFiles.Hash(p.Value), StringComparer.Ordinal),
-                logicChanges || expectedLogic == null && changedSources.Length > 0 ? "builtin/" + logicRevision : null);
+                logicChanges || expectedLogic == null && changedSources.Count > 0 ? "builtin/" + logicRevision : null);
             ModFiles.WriteJson(stage, "receipt.json", receipt);
             // An unusable cache is replaced only after the replacement has passed validation.
             if (Directory.Exists(target)) Directory.Delete(target, true);
@@ -229,7 +235,7 @@ public static class StartupAssets
         Dictionary<string, string>? expectedOriginals)
     {
         XElement Xml(string name) => ModFiles.Xml(read("original/" + name)).Root!;
-        var before = ModFiles.Object(baseline.Read("client/manifest.json"));
+        var before = ModFiles.Object(read("client/manifest.json"));
         var manifest = (JsonObject)before.DeepClone();
         var strings = LegacyCatalogConverter.Strings(read("original/stringtable_cn.ini"));
         manifest["strings"] = JsonSerializer.SerializeToNode(strings);

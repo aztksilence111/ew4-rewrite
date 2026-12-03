@@ -24,3 +24,11 @@
 .diplomacy-confirm{min-height:0;overflow:auto;padding:12px;box-sizing:border-box}.diplomacy-confirm>p{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}.diplomacy-confirm-actions{display:flex;justify-content:flex-end;gap:12px}.diplomacy-confirm-actions>button{width:96px;min-height:44px;font:inherit}
 .diplomacy-result{flex:none;margin:0;padding:8px;border-top:1px solid var(--diplomacy-border-color);overflow-wrap:anywhere;line-height:1.4;max-height:72px;overflow:auto;font-size:12px}
 @media(max-width:440px){.diplomacy-row{grid-template-columns:76px minmax(0,1fr) var(--diplomacy-action-hit,44px);padding:4px;gap:4px}.diplomacy-player{grid-template-columns:76px minmax(0,1fr);padding:6px 4px}.diplomacy-resources{gap:1px 3px}.diplomacy-resource>img{width:11px;height:11px}.diplomacy-row{min-height:94px}}
+.diplomacy-row-with-aid{min-height:calc(2 * var(--diplomacy-action-hit,44px) + 11px)}
+.diplomacy-action>.diplomacy-aid-face{display:grid;place-items:center;font:inherit;font-size:12px;white-space:nowrap}
+.diplomacy-aid-fields[hidden]{display:none}
+.diplomacy-aid-fields{display:grid;gap:8px;margin:0 0 12px;padding:0;border:0;min-width:0}
+.diplomacy-aid-field{display:grid;grid-template-columns:3em minmax(0,1fr);align-items:center;gap:2px 8px}
+.diplomacy-aid-field>input{width:100%;height:44px;box-sizing:border-box;padding:0 8px;font:inherit;font-size:16px;color:#252624;background:#f5f4ee;border:1px solid var(--diplomacy-border-color,#999b94);border-radius:3px}
+.diplomacy-aid-field>input[aria-invalid=true]{border-color:#9d2924;outline:1px solid #9d2924}
+.diplomacy-aid-limit{grid-column:2;font-size:12px;overflow-wrap:anywhere}

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml;
 using System.Xml.Linq;
 using Ew4.Core;
 
@@ -36,6 +37,13 @@ public sealed class LegacyCatalogFiles
     private LegacyCatalogFiles(JsonObject catalog, bool split) { Catalog = catalog; IsSplit = split; }
     private static JsonObject Object(byte[] bytes) => JsonNode.Parse(bytes)?.AsObject()
         ?? throw new RuleViolation("legacy.catalog_file", "Expected a JSON object");
+    private static XElement SourceRoot(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
+            MaxCharactersInDocument = 16 * 1024 * 1024 });
+        return XDocument.Load(reader).Root!;
+    }
     public static byte[] Encode(JsonNode node) => Encoding.UTF8.GetBytes(node.ToJsonString(Output).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n");
 
     public static LegacyCatalogFiles Load(Func<string, byte[]> read)
@@ -68,7 +76,7 @@ public sealed class LegacyCatalogFiles
             Element("commander", c!["legacy_attributes"]!.AsObject())));
         result.xml.Add("def_commander.xml", commanderRoot.ToString()); trees["def_commander.xml"] = Tree(commanderRoot);
         // Preserve source-only army metadata for old research readers; gameplay uses units.json.
-        trees["def_army.xml"] = Tree(XDocument.Parse(Encoding.UTF8.GetString(read("original/def_army.xml"))).Root!);
+        trees["def_army.xml"] = Tree(SourceRoot(read("original/def_army.xml")));
         catalog["source_trees"] = trees;
         var native = parts["combat-rules.json"]["tables"]!.DeepClone().AsObject();
         var progression = result.RuntimeRules;
@@ -88,8 +96,22 @@ public sealed class LegacyCatalogFiles
     public bool ItemsMatchSource(Func<string, byte[]> read)
     {
         if (!IsSplit) return true;
-        var original = XDocument.Parse(Encoding.UTF8.GetString(read("original/def_item.xml"))).Root!;
+        var original = SourceRoot(read("original/def_item.xml"));
         return JsonNode.DeepEquals(Tree(original), Catalog["source_trees"]!["def_item.xml"]);
+    }
+
+    public static IEnumerable<string> PartsFromChangedSources(IReadOnlySet<string> sources)
+    {
+        yield return "catalog.json";
+        if (sources.Contains("def_army.xml"))
+        {
+            yield return "units.json";
+            yield return "unit-variants.json";
+        }
+        if (sources.Contains("def_commander.xml")) yield return "commanders.json";
+        if (sources.Contains("stringtable_cn.ini")) yield return "skills.json";
+        foreach (var part in XmlParts)
+            if (sources.Contains(part.Source)) yield return part.File;
     }
 
     public static JsonObject Rules(Func<string, byte[]> read, string file)

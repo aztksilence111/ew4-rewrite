@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 namespace Ew4.Core;
 
@@ -72,6 +73,12 @@ public sealed record AiProductionPlan(long ExpectedRevision, ulong InitialRandom
 
 public static partial class WorldAi
 {
+    private sealed class OfferIdentityComparer : IEqualityComparer<RecruitmentOffer>
+    {
+        internal static readonly OfferIdentityComparer Instance = new();
+        public bool Equals(RecruitmentOffer? x, RecruitmentOffer? y) => ReferenceEquals(x, y);
+        public int GetHashCode(RecruitmentOffer value) => RuntimeHelpers.GetHashCode(value);
+    }
     private static bool CanPay(Resources funds, Resources cost) =>
         AiProduction.AffordableCopies(funds, cost) is not 0;
 
@@ -86,10 +93,25 @@ public static partial class WorldAi
 
     public static AiProductionPlan PlanProduction(WorldState state, WorldAiRules ai, WorldProductionRules production, WorldTurnRules turns)
     {
+        using var work = ProductionSequence(state, ai, production, turns).GetEnumerator();
+        while (work.MoveNext())
+            if (work.Current is { } plan) return plan;
+        throw new InvalidOperationException("Production sequence did not complete");
+    }
+
+    private static IEnumerable<AiProductionPlan?> ProductionSequence(WorldState state, WorldAiRules ai,
+        WorldProductionRules production, WorldTurnRules turns)
+    {
+        using var validationDiagnostic = RuleMetrics.Measure("ai.production.validate");
         var faction = WorldActions.Ready(state, state.Revision);
         ai.Validate(); production.Validate(); turns.Validate();
+        validationDiagnostic?.Dispose();
+        using var constructionDiagnostic = RuleMetrics.Measure("ai.production.construction");
         if (EmergencyDisbandCandidate(state, ai, production) is { } disband)
-            return new(state.Revision, state.AiRandomState, state.AiRandomState, "disband", new AiDisbandCommand(state.Revision, disband.Id));
+        {
+            yield return new(state.Revision, state.AiRandomState, state.AiRandomState, "disband", new AiDisbandCommand(state.Revision, disband.Id));
+            yield break;
+        }
         if (state.Construction?.Enabled == true)
             foreach (var building in state.Construction.Buildings.OrderBy(p => p.Key, StringComparer.Ordinal))
             {
@@ -97,9 +119,16 @@ public static partial class WorldAi
                     || !building.Value.Recruitment.Any(r => faction.Recruitment.ContainsKey(r.Id))) continue;
                 var builder = state.Units.Where(u => u.Owner == faction.Id && state.Cells[u.Cell].Environment == 0)
                     .OrderBy(u => u.Cell).ThenBy(u => u.Id, StringComparer.Ordinal).FirstOrDefault(u => WorldConstruction.CanBuild(state, u.Id, building.Key, extensions: ai.Movement.Extensions));
-                if (builder != null) return new(state.Revision, state.AiRandomState, state.AiRandomState, "building",
-                    new AiBuildingCommand(state.Revision, builder.Id, building.Key));
+                if (builder != null)
+                {
+                    yield return new(state.Revision, state.AiRandomState, state.AiRandomState, "building",
+                        new AiBuildingCommand(state.Revision, builder.Id, building.Key));
+                    yield break;
+                }
             }
+        constructionDiagnostic?.Dispose();
+        yield return null;
+        using var prepareDiagnostic = RuleMetrics.Measure("ai.production.prepare");
         var random = new AiRandom(state.AiRandomState);
         var map = new HexMap(state.Width, state.Height);
         var owned = Enumerable.Range(0, state.Cells.Count).Where(i => state.Cells[i].Owner == faction.Id && state.Cells[i].Terrain.Active).ToArray();
@@ -146,10 +175,24 @@ public static partial class WorldAi
                 || turns.Extensions?.RefreshAttributes(offer.Template).FoodExempt == true ? 0 : offer.Support.FoodConsumption;
             return food >= (decimal)upkeep + added;
         }
-        bool EligibleOffer(RecruitmentOffer offer) => !(armySize >= armyLimit) && !faction.TurnUses.ContainsKey(EmergencyDisbandUse)
+        bool EligibleOfferCore(RecruitmentOffer offer) => !(armySize >= armyLimit) && !faction.TurnUses.ContainsKey(EmergencyDisbandUse)
             && faction.Recruitment.ContainsKey(offer.Id) && CanPay(faction.Resources, offer.Cost)
             && CanSupply(offer)
             && (!offer.PerTurnLimit.HasValue || !faction.TurnUses.TryGetValue(offer.TurnGroup, out int count) || count < offer.PerTurnLimit);
+        // Eligibility here reads the same source faction/offer for every site.
+        // Known adapters cannot mutate its CLR containers during relocation.
+        // Keep first-use evaluation order and every site's legality check.
+        var eligibility = PlanningScope.CanSnapshotStep(ai, production, turns)
+            ? new Dictionary<RecruitmentOffer, bool>(OfferIdentityComparer.Instance) : null;
+        var constructionIndex = eligibility != null && state.Construction?.Enabled == true
+            ? new RecruitmentConstructionIndex(state.Construction) : null;
+        bool EligibleOffer(RecruitmentOffer offer)
+        {
+            if (eligibility == null) return EligibleOfferCore(offer);
+            if (eligibility.TryGetValue(offer, out bool eligible)) return eligible;
+            eligible = EligibleOfferCore(offer);
+            eligibility.Add(offer, eligible); return eligible;
+        }
 
         // Availability is derived from configured offers and legal world sites, never legacy byte slots.
         var installationUnits = state.Units.Where(u => u.Owner == faction.Id && !u.Acted && u.Combatant.ConstructionTurns == 0
@@ -176,121 +219,159 @@ public static partial class WorldAi
             "transport" => transports != null ? transports.Length > 0 : transportUnits.Any(),
             _ => false
         };
+        prepareDiagnostic?.Dispose();
+        yield return null;
+        using var availabilityDiagnostic = RuleMetrics.Measure("ai.production.availability");
         string? task = AiProduction.SelectTask(production.Tasks.Where(t => t.Weight > 0 && Available(t.Id)).ToArray(), random.Next);
-        WorldProductionCommand? command = null;
-
-        if (task == "recruit" || task == "naval")
+        availabilityDiagnostic?.Dispose();
+        yield return null;
+        var candidateDiagnostic = RuleMetrics.Measure("ai.production.candidates");
+        try
         {
-            if (AiProduction.AttemptRecruit(faction.Resources.Food, income.Food, upkeep, random.Next(100), production.Recruit))
+            WorldProductionCommand? command = null;
+            int sitesSinceYield = 0;
+
+            if (task == "recruit" || task == "naval")
             {
-                var groups = production.Groups.Where(g => g.Naval == (task == "naval")).ToArray();
-                var projections = new Dictionary<int, (WorldState State, string? UnitId, int? Destination)>();
-                var legal = new Dictionary<int, HashSet<string>>();
-                foreach (int cell in owned)
+                if (AiProduction.AttemptRecruit(faction.Resources.Food, income.Food, upkeep, random.Next(100), production.Recruit))
                 {
-                    if (!groups.SelectMany(g => g.HighestFirst).Any(id => EligibleOffer(production.Offers[id])
-                        && WorldActions.CanRecruitValidated(state, faction, cell, production.Offers[id], 0))) continue;
-                    WorldState projected = state;
-                    string? relocating = null;
-                    int? destination = null;
-                    if (!WorldUnitLayers.Enabled(state) && At(cell).Length >= state.Limits.UnitsPerCell)
+                    var groups = production.Groups.Where(g => g.Naval == (task == "naval")).ToArray();
+                    var projections = new Dictionary<int, (WorldState State, string? UnitId, int? Destination)>();
+                    var legal = new Dictionary<int, HashSet<string>>();
+                    foreach (int cell in owned)
                     {
-                        foreach (var unit in At(cell).Where(u => u.Owner == faction.Id && u.RemainingMovement > 0 && u.Morale.Effective != -3
-                            && !production.HoldBehaviors.Contains(u.Behavior)))
+                        // Yield only private planning progress. Draws and candidate order remain unchanged.
+                        if (sitesSinceYield++ % 64 == 0)
                         {
-                            var range = WorldActions.MovementRange(state, unit, ai.Movement);
-                            int? target = Neighbors(cell).Where(i => At(i).Length < state.Limits.UnitsPerCell && range.ContainsKey(i)
-                                && state.Cells[i].Owner == faction.Id && state.Cells[i].BuildingKind == null).Select(i => (int?)i).FirstOrDefault();
-                            if (!target.HasValue) continue;
-                            projected = WorldActions.Move(state, state.Revision, unit.Id, target.Value, ai.Movement).State;
-                            relocating = unit.Id; destination = target; break;
+                            candidateDiagnostic?.Dispose();
+                            yield return null;
+                            candidateDiagnostic = RuleMetrics.Measure("ai.production.candidates");
                         }
+                        if (!groups.SelectMany(g => g.HighestFirst).Any(id => EligibleOffer(production.Offers[id])
+                            && WorldActions.CanRecruitValidated(state, faction, cell, production.Offers[id], 0, constructionIndex))) continue;
+                        WorldState projected = state;
+                        string? relocating = null;
+                        int? destination = null;
+                        if (!WorldUnitLayers.Enabled(state) && At(cell).Length >= state.Limits.UnitsPerCell)
+                        {
+                            foreach (var unit in At(cell).Where(u => u.Owner == faction.Id && u.RemainingMovement > 0 && u.Morale.Effective != -3
+                                && !production.HoldBehaviors.Contains(u.Behavior)))
+                            {
+                                var range = WorldActions.MovementRange(state, unit, ai.Movement);
+                                int? target = Neighbors(cell).Where(i => At(i).Length < state.Limits.UnitsPerCell && range.ContainsKey(i)
+                                    && state.Cells[i].Owner == faction.Id && state.Cells[i].BuildingKind == null).Select(i => (int?)i).FirstOrDefault();
+                                if (!target.HasValue) continue;
+                                projected = WorldActions.Move(state, state.Revision, unit.Id, target.Value, ai.Movement).State;
+                                relocating = unit.Id; destination = target; break;
+                            }
+                        }
+                        var offers = groups.SelectMany(g => g.HighestFirst).Where(id => EligibleOffer(production.Offers[id])
+                            && WorldActions.CanRecruitValidated(projected, faction, cell, production.Offers[id],
+                                At(cell).Length - (relocating == null ? 0 : 1), constructionIndex)).ToArray();
+                        if (offers.Length == 0) continue;
+                        projections[cell] = (projected, relocating, destination);
+                        legal[cell] = new HashSet<string>(offers, StringComparer.Ordinal);
                     }
-                    var offers = groups.SelectMany(g => g.HighestFirst).Where(id => EligibleOffer(production.Offers[id])
-                        && WorldActions.CanRecruitValidated(projected, faction, cell, production.Offers[id],
-                            At(cell).Length - (relocating == null ? 0 : 1))).ToArray();
-                    if (offers.Length == 0) continue;
-                    projections[cell] = (projected, relocating, destination);
-                    legal[cell] = new HashSet<string>(offers, StringComparer.Ordinal);
+                    var sites = legal.Keys.OrderBy(i => i).Select(cell =>
+                    {
+                        var occupant = At(cell).FirstOrDefault();
+                        return new AiRecruitSite(cell, true, projections[cell].UnitId != null, true, false, false, projections[cell].Destination,
+                            AiTactics.Location(Site(state, cell, ai), occupant == null ? null : Facts(state, occupant, ai), ai.Tactics),
+                            At(cell).Aggregate(0L, (sum, u) => checked(sum + Strength(u))), Pressure(cell, true), state.Cells[cell].Environment);
+                    }).ToArray();
+                    var choice = AiProduction.SelectRecruitSite(sites, production.Recruit, random.Next);
+                    if (choice != null)
+                    {
+                        var pool = AiProduction.RecruitPool(groups.Select(g => new AiRecruitOfferGroup(g.Id, true,
+                            g.HighestFirst.Select(id => new AiRecruitOfferEntry(id, legal[choice.Cell].Contains(id))).ToArray())).ToArray(), production.Pool, random.Next);
+                        string? selected = AiProduction.SelectRecruitOffer(pool, production.Pool, random.Next);
+                        if (selected != null) command = new AiRecruitCommand(state.Revision, choice.Cell, selected, RecruitIdentity(state), false,
+                            projections[choice.Cell].UnitId, choice.Relocation);
+                    }
                 }
-                var sites = legal.Keys.OrderBy(i => i).Select(cell =>
+            }
+            else if (task == "installation")
+            {
+                installations ??= BuildInstallations();
+                var stock = new Dictionary<string, long>(StringComparer.Ordinal);
+                foreach (var recipe in production.Installations)
                 {
-                    var occupant = At(cell).FirstOrDefault();
-                    return new AiRecruitSite(cell, true, projections[cell].UnitId != null, true, false, false, projections[cell].Destination,
-                        AiTactics.Location(Site(state, cell, ai), occupant == null ? null : Facts(state, occupant, ai), ai.Tactics),
-                        At(cell).Aggregate(0L, (sum, u) => checked(sum + Strength(u))), Pressure(cell, true), state.Cells[cell].Environment);
-                }).ToArray();
-                var choice = AiProduction.SelectRecruitSite(sites, production.Recruit, random.Next);
+                    long best = 0;
+                    foreach (var unit in installationUnits.Where(u => installations[u.Id].Contains(recipe.Key)))
+                        best = Math.Max(best, AiProduction.AffordableCopies(faction.Resources, WorldSupportActions.Price(unit, recipe.Value.Purchase)) ?? long.MaxValue);
+                    stock[recipe.Key] = best;
+                }
+                var sites = installationUnits.Select(unit => new AiInstallationSite(unit.Cell, installations[unit.Id].Length > 0,
+                    Nearby(unit.Cell, production.InstallationRadius).Where(Enemy)
+                        .GroupBy(u => u.Combatant.Profile.Category).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal), installations[unit.Id])).ToArray();
+                var choice = AiProduction.SelectInstallation(sites, stock, production.InstallationScoring!, random.Next);
                 if (choice != null)
                 {
-                    var pool = AiProduction.RecruitPool(groups.Select(g => new AiRecruitOfferGroup(g.Id, true,
-                        g.HighestFirst.Select(id => new AiRecruitOfferEntry(id, legal[choice.Cell].Contains(id))).ToArray())).ToArray(), production.Pool, random.Next);
-                    string? selected = AiProduction.SelectRecruitOffer(pool, production.Pool, random.Next);
-                    if (selected != null) command = new AiRecruitCommand(state.Revision, choice.Cell, selected, RecruitIdentity(state), false,
-                        projections[choice.Cell].UnitId, choice.Relocation);
+                    var unit = installationUnits.First(u => u.Cell == choice.Cell && installations[u.Id].Contains(choice.RecipeId));
+                    command = new AiInstallationCommand(state.Revision, unit.Id, choice.RecipeId);
                 }
             }
-        }
-        else if (task == "installation")
-        {
-            installations ??= BuildInstallations();
-            var stock = new Dictionary<string, long>(StringComparer.Ordinal);
-            foreach (var recipe in production.Installations)
+            else if (task == "fortress")
             {
-                long best = 0;
-                foreach (var unit in installationUnits.Where(u => installations[u.Id].Contains(recipe.Key)))
-                    best = Math.Max(best, AiProduction.AffordableCopies(faction.Resources, WorldSupportActions.Price(unit, recipe.Value.Purchase)) ?? long.MaxValue);
-                stock[recipe.Key] = best;
+                bool pureNeighborhood = PlanningScope.CanSnapshotStep(ai, production, turns);
+                var stock = production.Fortresses.ToDictionary(p => p.Key,
+                    p => EligibleOffer(p.Value) ? AiProduction.AffordableCopies(faction.Resources, p.Value.Cost) ?? long.MaxValue : 0, StringComparer.Ordinal);
+                var sites = new List<AiFortressSite>();
+                foreach (int cell in owned)
+                {
+                        // Yield only private planning progress. Draws and candidate order remain unchanged.
+                        if (sitesSinceYield++ % 64 == 0)
+                        {
+                            candidateDiagnostic?.Dispose();
+                            yield return null;
+                            candidateDiagnostic = RuleMetrics.Measure("ai.production.candidates");
+                        }
+
+                    using var fortressDiagnostic = RuleMetrics.Measure("ai.production.fortress");
+                    var allowed = production.Fortresses.Where(p => EligibleOffer(p.Value)
+                        && WorldActions.CanRecruitValidated(state, faction, cell, p.Value, At(cell).Length, constructionIndex)).Select(p => p.Key).ToArray();
+                    bool eligible = !state.Cells[cell].Terrain.Sea && state.Cells[cell].Environment == 0 && state.Cells[cell].BuildingKind == null
+                        && state.Cells[cell].InstallationKind == null && At(cell).Length == 0
+                        && !Neighbors(cell).Any(i => At(i).Any(u => u.Combatant.Profile.Category == production.FortressCategory));
+                    // Admission and legal-recipe callbacks above keep their original
+                    // order. The selector never scores or draws for these sites.
+                    // Unknown CLR adapters retain all original neighborhood reads.
+                    if (pureNeighborhood && (!eligible || allowed.Length == 0))
+                    {
+                        RuleMetrics.Count("ai.production.fortressSkippedNeighborhoods");
+                        sites.Add(new AiFortressSite(cell, false, false, false, 0, 0, 0, Array.Empty<AiFortressNearby>(), allowed));
+                        continue;
+                    }
+                    var nearby = map.Within(cell, production.FortressSupportRadius).Where(i => state.Cells[i].Terrain.Active && state.Cells[i].Owner != null
+                        && camps[state.Cells[i].Owner!] == faction.Camp && !state.Cells[i].Terrain.Sea
+                        && At(i).Length == 0)
+                        .Select(i => new AiFortressNearby(true, state.Cells[i].BuildingKind == null ? null : state.Cells[i].BuildingLevel, state.Cells[i].Terrain.Sea)).ToArray();
+                    sites.Add(new AiFortressSite(cell, eligible, Coastal(cell), state.Cells[cell].Terrain.Sea,
+                        Nearby(cell, production.FortressEnemyRadius).Count(Enemy),
+                        Nearby(cell, production.PressureRadius).Count(u => Enemy(u) && u.Combatant.Profile.Category == ai.Tactics.NavalCategory),
+                        map.Within(cell, production.PressureRadius).Count(i => state.Cells[i].Terrain.Active && state.Cells[i].Terrain.Sea
+                            && state.Cells[i].Owner != null && camps[state.Cells[i].Owner!] == faction.Camp), nearby, allowed));
+                }
+                var choice = AiProduction.SelectFortress(sites, stock, true, production.FortressScoring!, random.Next);
+                if (choice != null) command = new AiRecruitCommand(state.Revision, choice.Cell, choice.RecipeId, RecruitIdentity(state), true);
             }
-            var sites = installationUnits.Select(unit => new AiInstallationSite(unit.Cell, installations[unit.Id].Length > 0,
-                Nearby(unit.Cell, production.InstallationRadius).Where(Enemy)
-                    .GroupBy(u => u.Combatant.Profile.Category).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal), installations[unit.Id])).ToArray();
-            var choice = AiProduction.SelectInstallation(sites, stock, production.InstallationScoring!, random.Next);
-            if (choice != null)
+            else if (task == "upgrade")
             {
-                var unit = installationUnits.First(u => u.Cell == choice.Cell && installations[u.Id].Contains(choice.RecipeId));
-                command = new AiInstallationCommand(state.Revision, unit.Id, choice.RecipeId);
+                upgradeCells ??= upgradeSites.ToArray();
+                var choice = AiProduction.SelectUpgrade(upgradeCells.Select(cell => new AiUpgradeSite(cell, state.Cells[cell].BuildingKind,
+                    state.Cells[cell].Environment, Pressure(cell, true), Pressure(cell, false), true)).ToArray(), production.Upgrade, random.Next);
+                if (choice.HasValue) command = new AiUpgradeCommand(state.Revision, choice.Value);
             }
-        }
-        else if (task == "fortress")
-        {
-            var stock = production.Fortresses.ToDictionary(p => p.Key,
-                p => EligibleOffer(p.Value) ? AiProduction.AffordableCopies(faction.Resources, p.Value.Cost) ?? long.MaxValue : 0, StringComparer.Ordinal);
-            var sites = owned.Select(cell =>
+            else if (task == "transport")
             {
-                var allowed = production.Fortresses.Where(p => EligibleOffer(p.Value)
-                    && WorldActions.CanRecruitValidated(state, faction, cell, p.Value, At(cell).Length)).Select(p => p.Key).ToArray();
-                bool eligible = !state.Cells[cell].Terrain.Sea && state.Cells[cell].Environment == 0 && state.Cells[cell].BuildingKind == null
-                    && state.Cells[cell].InstallationKind == null && At(cell).Length == 0
-                    && !Neighbors(cell).Any(i => At(i).Any(u => u.Combatant.Profile.Category == production.FortressCategory));
-                var nearby = map.Within(cell, production.FortressSupportRadius).Where(i => state.Cells[i].Terrain.Active && state.Cells[i].Owner != null
-                    && camps[state.Cells[i].Owner!] == faction.Camp && !state.Cells[i].Terrain.Sea
-                    && At(i).Length == 0)
-                    .Select(i => new AiFortressNearby(true, state.Cells[i].BuildingKind == null ? null : state.Cells[i].BuildingLevel, state.Cells[i].Terrain.Sea)).ToArray();
-                return new AiFortressSite(cell, eligible, Coastal(cell), state.Cells[cell].Terrain.Sea,
-                    Nearby(cell, production.FortressEnemyRadius).Count(Enemy),
-                    Nearby(cell, production.PressureRadius).Count(u => Enemy(u) && u.Combatant.Profile.Category == ai.Tactics.NavalCategory),
-                    map.Within(cell, production.PressureRadius).Count(i => state.Cells[i].Terrain.Active && state.Cells[i].Terrain.Sea
-                        && state.Cells[i].Owner != null && camps[state.Cells[i].Owner!] == faction.Camp), nearby, allowed);
-            }).ToArray();
-            var choice = AiProduction.SelectFortress(sites, stock, true, production.FortressScoring!, random.Next);
-            if (choice != null) command = new AiRecruitCommand(state.Revision, choice.Cell, choice.RecipeId, RecruitIdentity(state), true);
+                transports ??= transportUnits.ToArray();
+                var choice = AiProduction.SelectTransport(transports.Select(u => new AiTransportSite(u.Cell, true, false, false, true, true, 0,
+                    Neighbors(u.Cell).Count(i => state.Cells[i].Terrain.Active && state.Cells[i].Terrain.Sea))).ToArray(), true);
+                if (choice.HasValue) command = new AiTransportCommand(state.Revision, transports.First(u => u.Cell == choice.Value).Id);
+            }
+            yield return new(state.Revision, state.AiRandomState, random.State, task, command);
         }
-        else if (task == "upgrade")
-        {
-            upgradeCells ??= upgradeSites.ToArray();
-            var choice = AiProduction.SelectUpgrade(upgradeCells.Select(cell => new AiUpgradeSite(cell, state.Cells[cell].BuildingKind,
-                state.Cells[cell].Environment, Pressure(cell, true), Pressure(cell, false), true)).ToArray(), production.Upgrade, random.Next);
-            if (choice.HasValue) command = new AiUpgradeCommand(state.Revision, choice.Value);
-        }
-        else if (task == "transport")
-        {
-            transports ??= transportUnits.ToArray();
-            var choice = AiProduction.SelectTransport(transports.Select(u => new AiTransportSite(u.Cell, true, false, false, true, true, 0,
-                Neighbors(u.Cell).Count(i => state.Cells[i].Terrain.Active && state.Cells[i].Terrain.Sea))).ToArray(), true);
-            if (choice.HasValue) command = new AiTransportCommand(state.Revision, transports.First(u => u.Cell == choice.Value).Id);
-        }
-        return new(state.Revision, state.AiRandomState, random.State, task, command);
+        finally { candidateDiagnostic?.Dispose(); }
     }
 
     public static WorldChange ExecuteProduction(WorldState state, AiProductionPlan plan, WorldProductionRules production, WorldAiRules ai)

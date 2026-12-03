@@ -21,7 +21,7 @@
     // Corner size depends on the viewport, never on the space removed by safe insets.
     const legacyScale=Math.min(Math.max(Math.min(width/568,height/320)*preference,48/27,height/300),width/420,height/180);
     const baseCornerSize=clamp(16*legacyScale,tablet?48:40,tablet?68:60)*1.06;
-    const cornerSize=Math.min(baseCornerSize*factor('buttons'),safeWidth/5,safeHeight/3);
+    const cornerSize=Math.min(baseCornerSize*factor('buttons'),width/5,viewportHeight/3);
     const battleScale=cornerSize/20;
     const baseActionSize=clamp(baseCornerSize*1.15,tablet?48:40,tablet?60:56);
     const actionSize=baseActionSize*factor('actions');

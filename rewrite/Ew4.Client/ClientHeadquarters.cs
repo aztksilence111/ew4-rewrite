@@ -21,6 +21,8 @@ public sealed partial class ClientGame
         }
         else account = new PlayerAccount { Id = "local", ContentRevision = content.Catalogs.Accounts.SourceRevision,
             Medals = content.Extensions.Metagame.InitialMedals, Badges = content.Extensions.Metagame.InitialBadges };
+        var previousBases = account.CommanderBases;
+        account = RefreshAccountDefinitions(account);
         ValidateReusableAccount(account);
         bool migrated = account.ContentRevision != content.Catalogs.Accounts.SourceRevision;
         if (migrated) account = account with { ContentRevision = content.Catalogs.Accounts.SourceRevision,
@@ -32,8 +34,9 @@ public sealed partial class ClientGame
         var balances = account.RefreshBalances.ToDictionary(p => p.Key, p => p.Value);
         foreach (var (key, policy) in content.Extensions.Metagame.Refresh.Where(p => p.Value.Limit.HasValue))
             if (!balances.ContainsKey(key)) balances[key] = new(policy.Initial ?? policy.Limit!.Value, Now(), RefreshUses.Victories(account));
-        if (migrated || balances.Count != account.RefreshBalances.Count)
-            StoreAccount(account with { Revision = migrated ? account.Revision : checked(account.Revision + 1), RefreshBalances = balances });
+        if (migrated || previousBases == null || balances.Count != account.RefreshBalances.Count)
+            StoreAccount(account with { Revision = migrated || balances.Count == account.RefreshBalances.Count
+                ? account.Revision : checked(account.Revision + 1), RefreshBalances = balances });
         else localAccount = account;
         return localAccount!;
     }
@@ -49,6 +52,8 @@ public sealed partial class ClientGame
     {
         next.Validate();
         if (localAccount != null && next.Revision == localAccount.Revision && File.Exists(Profile)) return;
+        next = RefreshAccountDefinitions(next);
+        next = next with { CommanderOffers = AvailableCommanderOffers(next) };
         Directory.CreateDirectory(saveDirectory);
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Json);
         string temporary = Profile + ".tmp";
@@ -70,7 +75,7 @@ public sealed partial class ClientGame
             commanderAbilityStars = content.Extensions.CommanderAbilities?.Stars,
             commanderAbilityPresentation = content.Extensions.CommanderAbilities?.Presentation.ToDictionary(p => p.Key,
                 p => new { name = p.Value.NameKey == null ? null : content.Label(p.Value.NameKey), p.Value.Icon }),
-            skillLayout = content.Extensions.Layouts.GetValueOrDefault("commander"), offers = account.CommanderOffers, roster = account.Roster.Select(c => new { c.Id, c.DefinitionId, c.Learning, c.Training, c.Items, c.Tag,
+            skillLayout = content.Extensions.Layouts.GetValueOrDefault("commander"), offers = AvailableCommanderOffers(account), roster = account.Roster.Select(c => new { c.Id, c.DefinitionId, c.Learning, c.Training, c.Items, c.Tag,
             locked = locked.Contains(c.Id), rankPrice = PromotionPrice(c, false), titlePrice = PromotionPrice(c, true), fullPrice = FullPromotionPrice(c),
             healthBonus = content.Catalogs.Combat.RankHealth[c.Learning.Rank.Level.ToString(CultureInfo.InvariantCulture)],
             healing = content.Catalogs.Combat.TitleHealing[c.Learning.Title.Level.ToString(CultureInfo.InvariantCulture)] }),
@@ -93,13 +98,23 @@ public sealed partial class ClientGame
                     abilities = content.Catalogs.Accounts.FromDefinition(id, "preview").Learning.Abilities };
             }),
             items = ItemViews(account), equipmentCapacity = content.Catalogs.Accounts.Rules().EquipmentCapacity,
+            equipmentPolicy = content.Extensions.Metagame.Equipment,
             princesses = content.PrincessDefinitions.Select(p => new { id = "princess." + (string)p.Attribute("id")!,
                 definitionId = "ew4.commander." + (string)p.Attribute("commanderid")!, image = (string)p.Attribute("name")! + ".png",
                 unlocked = content.Extensions.Metagame.CommanderRewardUnlocked("princess." + (string)p.Attribute("id")!, account),
                 unlockDescription = content.Extensions.Metagame.CommanderRewardUnlocks.TryGetValue("princess." + (string)p.Attribute("id")!, out string? objective)
                     ? objective == null ? "暂未开放" : content.Label(content.Extensions.Metagame.Objectives.Single(o => o.Id == objective).Description) : "",
                 claimed = account.ClaimedRewards.Contains("princess." + (string)p.Attribute("id")!)
-                    || account.Roster.Any(c => c.DefinitionId == "ew4.commander." + (string)p.Attribute("commanderid")!) }) };
+                    || content.Extensions.Metagame.OwnsCommander(account, "ew4.commander." + (string)p.Attribute("commanderid")!) }) };
+    }
+    // A Mod may retain scenario-specific IDs for one person. Only ownership uses the alias;
+    // saved definitions, portraits, progression and battlefield references keep their original ID.
+    private IReadOnlyDictionary<int, IReadOnlyList<string>> AvailableCommanderOffers(PlayerAccount account)
+    {
+        var metagame = content.Extensions.Metagame;
+        var seen = account.Roster.Select(c => metagame.CommanderIdentity(c.DefinitionId)).ToHashSet(StringComparer.Ordinal);
+        return account.CommanderOffers.OrderBy(p => p.Key).ToDictionary(p => p.Key,
+            p => (IReadOnlyList<string>)p.Value.Where(id => seen.Add(metagame.CommanderIdentity(id))).ToArray());
     }
     // Original 60030/195150: three offer pools, distinct from individual ability stars.
     private static readonly int[] BadgePrices = [0, 0, 0, 3, 3, 4, 6, 8];
@@ -120,11 +135,14 @@ public sealed partial class ClientGame
     {
         if (group is < 0 or > 2) throw new RuleViolation("account.offer_group", "Unknown original recruitment section");
         int[] counts = [6, 4, 2];
-        var excluded = account.Roster.Select(c => c.DefinitionId).Concat(account.CommanderOffers.Values.SelectMany(v => v)).ToHashSet(StringComparer.Ordinal);
+        var metagame = content.Extensions.Metagame;
+        var excluded = account.Roster.Select(c => c.DefinitionId).Concat(account.CommanderOffers.Values.SelectMany(v => v))
+            .Select(metagame.CommanderIdentity).ToHashSet(StringComparer.Ordinal);
         var pool = content.Catalogs.Runtime.SourceTrees.GetProperty("def_commander.xml").GetProperty("children").EnumerateArray()
             .Select(e => e.GetProperty("attributes")).Where(a => a.GetProperty("drawlots").GetString() == "1"
                 && int.Parse(a.GetProperty("star").GetString()!, CultureInfo.InvariantCulture) is int rating && rating >= group * 3 + 1 && rating <= group * 3 + 3)
-            .Select(a => "ew4.commander." + a.GetProperty("id").GetString()).Where(id => !excluded.Contains(id)).ToArray();
+            .Select(a => "ew4.commander." + a.GetProperty("id").GetString()).Where(id => !excluded.Contains(metagame.CommanderIdentity(id)))
+            .GroupBy(metagame.CommanderIdentity).Select(g => g.FirstOrDefault(id => id == g.Key) ?? g.First()).ToArray();
         Random.Shared.Shuffle(pool);
         var offers = account.CommanderOffers.ToDictionary(p => p.Key, p => p.Value);
         offers[group] = pool.Take(counts[group]).ToArray();
@@ -159,7 +177,7 @@ public sealed partial class ClientGame
             if (!content.Extensions.Metagame.CommanderRewardUnlocked(command.Offer!, account))
                 throw new RuleViolation("account.reward_locked", "尚未满足该参谋的获取条件");
             int id = (int)reward.Attribute("commanderid")!;
-            if (account.ClaimedRewards.Contains(command.Offer!) || account.Roster.Any(c => c.DefinitionId == "ew4.commander." + id))
+            if (account.ClaimedRewards.Contains(command.Offer!) || content.Extensions.Metagame.OwnsCommander(account, "ew4.commander." + id))
                 throw new RuleViolation("account.reward_claimed", "Princess already claimed");
             if (account.Roster.Count >= rules.MaximumRoster) throw new RuleViolation("account.capacity", "Roster is full");
             var owned = content.Catalogs.Accounts.FromDefinition(id, "local.commander." + id + "." + Guid.NewGuid().ToString("N"));
@@ -186,9 +204,10 @@ public sealed partial class ClientGame
             bool badge = command.Op == "recruit_badge";
             long price = source.ValueKind == JsonValueKind.Undefined ? 0 : badge ? BadgePrice(int.Parse(source.GetProperty("star").GetString()!, CultureInfo.InvariantCulture))
                 : source.TryGetProperty("price", out var rawPrice) && long.TryParse(rawPrice.GetString(), out long medals) ? medals : 0;
+            if (command.Commander != null && content.Extensions.Metagame.OwnsCommander(account, command.Commander))
+                throw new RuleViolation("account.recruit", "已拥有该将领，无法重复购买");
             if (source.ValueKind == JsonValueKind.Undefined || source.GetProperty("drawlots").GetString() != "1" || price <= 0
-                || !account.CommanderOffers.TryGetValue(command.Group, out var offers) || !offers.Contains(command.Commander!)
-                || account.Roster.Any(c => c.DefinitionId == command.Commander))
+                || !account.CommanderOffers.TryGetValue(command.Group, out var offers) || !offers.Contains(command.Commander!))
                 throw new RuleViolation("account.recruit", "Commander has no available medal offer");
             if ((badge ? account.Badges : account.Medals) < price) throw new RuleViolation("account.medals", "Insufficient recruitment currency");
             int legacyId = int.Parse(source.GetProperty("id").GetString()!, CultureInfo.InvariantCulture);

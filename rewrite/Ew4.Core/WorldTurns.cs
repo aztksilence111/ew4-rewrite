@@ -88,7 +88,11 @@ public static class WorldTurns
         if (state.Factions.Single(f => f.Id == state.ActiveFaction).Defeated)
             throw new RuleViolation("action.defeated", "Active faction has been defeated");
         var notices = new List<WorldNotice>();
-        var next = EndFaction(state.Copy(), rules, notices);
+        var ending = state.Copy();
+        if (ending.Factions.Single(f => f.Id == ending.ActiveFaction).PlayerAi is { AutoBattle: true } automatic)
+            ending = ending with { Factions = ending.Factions.Select(f => f.Id == ending.ActiveFaction ? f with {
+                PlayerAi = automatic with { AutoBattleTurnInProgress = true } } : f).ToArray() };
+        var next = EndFaction(ending, rules, notices);
         next = Continue(next with { Phase = TurnPhase.EndFactionEvents }, rules, notices);
         return Commit(state, next, notices);
     }
@@ -114,6 +118,9 @@ public static class WorldTurns
         }
         next = next with { ActiveFaction = next.Factions[selected].Id, Round = wrapped ? checked(next.Round + 1) : next.Round,
             Phase = wrapped ? TurnPhase.RoundEvents : TurnPhase.StartFaction };
+        if (next.Factions[selected].PlayerAi is { AutoBattleTurnInProgress: true } returning)
+            next = next with { Factions = next.Factions.Select(f => f.Id == next.ActiveFaction ? f with {
+                PlayerAi = PlayerAi.CompleteAutoBattleTurn(returning) } : f).ToArray() };
         if (wrapped) notices.Add(new("round.started", next.ScenarioId, next.Round));
         return next;
     }
