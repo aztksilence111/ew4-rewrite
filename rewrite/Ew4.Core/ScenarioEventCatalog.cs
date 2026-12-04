@@ -19,6 +19,7 @@ internal sealed class ScenarioEventCatalog : IReadOnlyList<ScriptedScenarioEvent
     internal IReadOnlyList<ScriptedScenarioEvent> ReferenceDefinitions { get; }
     internal IReadOnlyList<ScenarioEffect> Effects { get; }
     internal IReadOnlyList<ScenarioEffect> ArmyEffects { get; }
+    internal bool? SupportsPlanningQueries { get; }
 
     private ScenarioEventCatalog(ScriptedScenarioEvent[] events, ScenarioEventCatalog? identity = null)
     {
@@ -31,6 +32,10 @@ internal sealed class ScenarioEventCatalog : IReadOnlyList<ScriptedScenarioEvent
         ReferenceDefinitions = Array.AsReadOnly(events.Where(ScenarioRules.NeedsWorldReferences).ToArray());
         Effects = Array.AsReadOnly(events.SelectMany(ScenarioRules.Effects).ToArray());
         ArmyEffects = Array.AsReadOnly(Effects.Where(e => e.Type is "unit_spawn" or "unit_remove" or "commander_assign" or "commander_detach").ToArray());
+        // Only fully owned payloads can certify the adapters of this catalog.
+        // Raw and partially frozen templates continue to be inspected on use.
+        SupportsPlanningQueries = MutableDefinitions.Count == 0
+            ? Effects.All(e => e.CommanderTemplate?.Extensions?.Scripts?.SupportsPlanningQueries != false) : null;
     }
 
     internal static IReadOnlyList<ScriptedScenarioEvent> Copy(IReadOnlyList<ScriptedScenarioEvent> source)

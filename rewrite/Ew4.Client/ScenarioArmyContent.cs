@@ -24,6 +24,8 @@ internal static class ScenarioArmyContent
             if (group.Select(e => e.CommanderDefinition).Distinct().Count() != 1)
                 throw new RuleViolation("scenario.army_definition", "A commander instance cannot change its definition");
 
+        bool sharedParameters = content.Extensions.Bus.Scripts == null || content.Extensions.Bus.Scripts.SupportsPlanningQueries;
+        var parameters = sharedParameters ? new PreparedSkillOverrides(rules.LegacySkills ?? LegacySkillParameters.Default) : null;
         ScenarioEffect PrepareEffect(ScenarioEffect effect)
         {
             var next = effect;
@@ -59,7 +61,8 @@ internal static class ScenarioArmyContent
                 if (template == null) throw new RuleViolation("scenario.army_definition", "Declare a source definition for future commanders: " + effect.Commander);
                 next = next with { CommanderTemplate = template with { Extensions = content.Extensions.Bus,
                     TitleHealing = rules.TitleHealing,
-                    Skills = (rules.LegacySkills ?? LegacySkillParameters.Default).Skills.ToDictionary(p => p.Key, p => p.Value.ToDictionary(v => v.Key, v => v.Value)) } };
+                    Skills = parameters ?? (IReadOnlyDictionary<string, Dictionary<string, double>>)
+                        (rules.LegacySkills ?? LegacySkillParameters.Default).Skills.ToDictionary(p => p.Key, p => p.Value.ToDictionary(v => v.Key, v => v.Value)) } };
             }
             return next;
         }

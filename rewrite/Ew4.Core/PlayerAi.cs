@@ -282,23 +282,48 @@ public static partial class PlayerAi
 
     public static PlayerAiStep PlanStep(WorldState world, WorldAiRules ai)
     {
+        using var planning = PlanningScope.Begin(ai);
+        using var work = new StepWork(world, ai);
+        while (!work.Advance()) { }
+        return work.Result!;
+    }
+    internal sealed class StepWork(WorldState source, WorldAiRules ai, PlanningInputOwnership ownership = PlanningInputOwnership.Caller)
+        : PlanningWork<PlayerAiStep>(source, ownership)
+    {
+        private IEnumerator<PlayerAiStep?>? sequence;
+        internal bool Matches(WorldState world, WorldAiRules rules) => MatchesSource(world) && ReferenceEquals(ai, rules);
+        protected override bool AdvanceCore()
+        {
+            using var planning = PlanningScope.Begin(ai);
+            sequence ??= PlanStepSequence(State, ai).GetEnumerator();
+            if (!sequence.MoveNext()) throw new InvalidOperationException("Player planning did not complete");
+            Result = sequence.Current;
+            return Result != null;
+        }
+        protected override void Release() { sequence?.Dispose(); sequence = null; }
+    }
+    private static IEnumerable<PlayerAiStep?> PlanStepSequence(WorldState world, WorldAiRules ai)
+    {
         Ready(world, world.Revision);
         if (!Pending(world)) throw new RuleViolation("player_ai.inactive", "尚未开始回合托管");
         var control = Control(world);
-        if (control.Queue.Length == 0) return new(null, null);
+        if (control.Queue.Length == 0) { yield return new(null, null); yield break; }
         string id = control.Queue[0];
         var unit = world.Units.SingleOrDefault(u => u.Id == id && u.Owner == world.ActiveFaction);
         if (unit == null || !Managed(world, unit) || unit.Combatant.ConstructionTurns > 0 || unit.Morale.Effective == -3 || control.Steps >= 8)
-            return new(null, id);
+        { yield return new(null, id); yield break; }
         var order = Order(unit); var targets = Targets(order); bool reached = order.Goal.HasValue && AtGoal(world, unit, order.Goal.Value);
         var task = control.Tasks?.SingleOrDefault(t => t.Enabled && t.Draft.Units.Contains(unit.Id));
-        if (task != null && task.Draft.Kind != "attack") return PlanTask(world, unit, task, ai);
+        if (task != null && task.Draft.Kind != "attack")
+        { foreach (var step in PlanTaskSequence(world, unit, task, ai)) yield return step; yield break; }
         int? target = reached ? targets.Skip(1).Select(g => (int?)g).FirstOrDefault() : order.Goal;
         string policy = order.Policy == "manual" && control.AutoBattle ? "free" : order.Policy;
         WorldAiCommand? command;
         if (target.HasValue)
         {
-            command = GoalMove(world, unit, target.Value, ai);
+            command = null;
+            foreach (var next in GoalMoveSequence(world, unit, target.Value, ai))
+            { command = next; if (next == null) yield return null; }
             if (command == null && policy is not ("manual" or "retreat"))
                 command = WorldAi.StrikeCandidates(world, id, ai).Where(c => world.Units.Any(u => u.Id == c.Action.TargetId && u.Cell == target))
                     .OrderByDescending(c => c.Score).Select(c => (WorldAiCommand)c.Action).FirstOrDefault();
@@ -309,10 +334,13 @@ public static partial class PlayerAi
         {
             string behavior = policy switch { "aggressive" => "1", "cautious" => "2", "hold" => "3", _ => "0" };
             var projected = world with { Units = world.Units.Select(u => u.Id == id ? u with { Behavior = behavior } : u).ToArray() };
-            var plan = WorldAi.PlanUnit(projected, id, ai with { Strategy = ai.Strategy with { Transport = null } });
-            return new(plan.Candidates.Count == 0 ? null : plan, id, reached);
+            using var work = new WorldAi.UnitWork(projected, id, ai with { Strategy = ai.Strategy with { Transport = null } });
+            while (!work.Advance()) yield return null;
+            var plan = work.Result!;
+            yield return new(plan.Candidates.Count == 0 ? null : plan, id, reached);
+            yield break;
         }
-        return new(command == null ? null : new(world.Revision, id, world.AiRandomState, world.AiRandomState,
+        yield return new(command == null ? null : new(world.Revision, id, world.AiRandomState, world.AiRandomState,
             new[] { new AiCandidate<WorldAiCommand>(command, 1) }), id, reached);
     }
     public static WorldChange ExecuteStep(WorldState world, PlayerAiStep step, WorldAiRules ai, WorldBattleRules battle, WorldTurnRules turns)
@@ -350,18 +378,27 @@ public static partial class PlayerAi
 
     private static WorldAiCommand? GoalMove(WorldState world, UnitState unit, int goal, WorldAiRules ai, HashSet<int>? allowed = null)
     {
-        if (unit.RemainingMovement < 1 || unit.Combatant.Profile.Category == "fort" || !world.Cells[goal].Terrain.Active) return null;
+        WorldAiCommand? result = null;
+        foreach (var command in GoalMoveSequence(world, unit, goal, ai, allowed)) result = command;
+        return result;
+    }
+    private static IEnumerable<WorldAiCommand?> GoalMoveSequence(WorldState world, UnitState unit, int goal, WorldAiRules ai, HashSet<int>? allowed = null)
+    {
+        if (unit.RemainingMovement < 1 || unit.Combatant.Profile.Category == "fort" || !world.Cells[goal].Terrain.Active) yield break;
         var map = new HexMap(world.Width, world.Height);
         var context = WorldActions.MovementContext(world, unit, ai.Movement);
         var occupied = new HashSet<int>(world.Units.Where(u => u.Id != unit.Id).Select(u => u.Cell));
         var range = WorldActions.MovementRange(world, unit, ai.Movement);
+        yield return null;
         var endpoints = occupied.Contains(goal) ? Enumerable.Range(0, 6).Select(d => map.Neighbor(goal, d)).Where(c => c >= 0 && !occupied.Contains(c)).ToArray() : new[] { goal };
-        var distances = Movement.DistancesForAdvance(map, context.Cells, endpoints, context.Actor, ai.Movement.Search, unit.Cell, range.Keys.ToArray());
-        if (!distances.TryGetValue(unit.Cell, out long origin)) return null;
+        using var search = new Movement.AdvanceSearch(map, context.Cells, endpoints, context.Actor, ai.Movement.Search, unit.Cell, range.Keys.ToArray());
+        while (!search.Advance()) yield return null;
+        var distances = search.Result;
+        if (!distances.TryGetValue(unit.Cell, out long origin)) yield break;
         int destination = range.Keys.Where(c => c != unit.Cell && !occupied.Contains(c) && (allowed == null || allowed.Contains(c))
                 && (allowed == null || range[c].Path.All(allowed.Contains)) && distances.TryGetValue(c, out long cost) && cost < origin)
             .OrderBy(c => distances[c]).ThenBy(c => c).DefaultIfEmpty(-1).First();
-        return destination < 0 ? null : new AiMoveCommand(world.Revision, unit.Id, destination);
+        if (destination >= 0) yield return new AiMoveCommand(world.Revision, unit.Id, destination);
     }
     private static WorldAiCommand? Retreat(WorldState world, UnitState unit, WorldAiRules ai, HashSet<int>? allowed = null)
     {

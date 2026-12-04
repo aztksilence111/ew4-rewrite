@@ -206,6 +206,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             throw new RuleViolation("construction.save", "Saved construction rules do not match the active Mod");
         state = state with { World = ScenarioArmyContent.Prepare(content,
             state.World with { ArmyCapacity = start.Session.World.ArmyCapacity?.Copy() }, start.Rules.Commanders) };
+        state = state with { World = content.PrepareRuntimeContent(state.World, start.Rules) };
         if (content.Scenarios.Single(s => s.Id == slot.Scenario).Mode == 2 && state.World.Demands == null)
             state = state with { World = state.World with { Demands = new DemandState { Legacy = true,
                 Rules = (start.Session.World.Demands?.Rules ?? new DemandRules()) with { } } } };
@@ -430,7 +431,8 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             command.Unit ?? world.Units.FirstOrDefault(u => u.Owner == active.Id && u.Cell == command.Cell)?.Id) };
         Commit(action, scenarioChecked: scenarioChecked);
         if (movedPath != null)
-            movementHistory.Record(world, game!.Session.World, command.Unit!, movedPath, game.Notices);
+            movementHistory.RecordObserved(world, game!.Session.World, command.Unit!, movedPath, game.Notices,
+                Changes(world, game.Session.World));
         if (command.Op == "attack") movementHistory.Attack(command.Unit!);
         if (command.Op == "skill") movementHistory.Reset(action.State);
         if (command.Op == "disband") { movementHistory.Forget(command.Unit!); AutoSave(); }
@@ -458,11 +460,13 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             var world = change.State;
             if (dispatchEvents)
             {
-                var previousIds = current.Session.World.Units.Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
-                foreach (string id in world.Units.Where(u => !previousIds.Contains(u.Id)).Select(u => u.Id).ToArray())
+                var facts = Changes(current.Session.World, world);
+                var previousIds = facts == null ? current.Session.World.Units.Select(u => u.Id).ToHashSet(StringComparer.Ordinal) : null;
+                foreach (string id in facts?.AddedUnits ?? world.Units.Where(u => !previousIds!.Contains(u.Id)).Select(u => u.Id).ToArray())
                     world = content.Extensions.Bus.Dispatch(world, "unit.recruited", id, new Ew4Random(world.RandomState));
                 foreach (var notice in change.Notices.Where(n => n.Kind is "unit.destroyed" or "battle.damage"))
-                    if (current.Session.World.Units.FirstOrDefault(u => u.Id == notice.Subject) is UnitState before)
+                    if ((facts?.OldUnits.GetValueOrDefault(notice.Subject)
+                        ?? current.Session.World.Units.FirstOrDefault(u => u.Id == notice.Subject)) is UnitState before)
                         world = content.Extensions.Bus.Dispatch(world, notice.Kind == "unit.destroyed" ? "unit.destroyed" : "unit.damaged",
                             before.Id, new Ew4Random(world.RandomState), eventSource: before);
             }
@@ -509,12 +513,14 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
     }
     private void InstallSession(LegacyScenarioStart current, GameSession next, IReadOnlyList<WorldNotice> notices, bool autoSave = true)
     {
+        ClearPendingAiStep();
         using var phase = ClientRequestMetrics.Measure("sessionInstall");
         var settled = SettleBattle(next, current.Session.World);
         StoreAccount(settled.Account);
         game = current with { Session = settled, Notices = notices };
         movementHistory.Observe(next.World);
-        if (MovementHistory.EventTriggered(current.Session.World, next.World, notices)
+        var changes = Changes(current.Session.World, next.World);
+        if (MovementHistory.EventTriggered(current.Session.World, next.World, notices, changes)
             || next.World.ScenarioChoices.Count != current.Session.World.ScenarioChoices.Count
             || next.PlayerFaction != current.Session.PlayerFaction) movementHistory.Invalidate(next.World);
         if(autoSave && (next.World.Round != current.Session.World.Round || next.World.ActiveFaction != current.Session.World.ActiveFaction || next.World.Outcome != current.Session.World.Outcome
@@ -522,6 +528,11 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             || next.World.PendingDialogue != current.Session.World.PendingDialogue
                 && (next.World.ScenarioEvents.Count > 0 || next.World.Phase == TurnPhase.Finished)))
             AutoSave();
+    }
+    private WorldChangeFacts? Changes(WorldState before, WorldState after)
+    {
+        bool safe = PlanningScope.Queries(before) != null && PlanningScope.Queries(after) != null;
+        return safe ? WorldExecutionContext.Compare(before, after) : null;
     }
     private object Selection(int cell, string? unitId = null)
     {
@@ -654,11 +665,12 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
                 && content.Catalogs.Runtime.Commanders.TryGetValue(army.Commander, out var definition) ? definition.Definition.Id
                 : tavernCommanders.GetValueOrDefault(unit.CommanderId ?? "")?.Definition.Id);
         var movements = new List<object>();
-        var previousUnitIds = previous?.Units.Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
+        var transition = previous == null ? null : Changes(previous, world);
+        var previousUnitIds = transition == null ? previous?.Units.Select(u => u.Id).ToHashSet(StringComparer.Ordinal) : null;
         if (previous != null)
         {
             if (ReferenceEquals(previous, movementBase)) movements.AddRange(executedMovements);
-            var before = previous.Units.ToDictionary(u => u.Id);
+            var before = transition?.OldUnits ?? previous.Units.ToDictionary(u => u.Id);
             foreach (var unit in world.Units)
                 if (before.TryGetValue(unit.Id, out var old) && old.Cell != unit.Cell
                     && !executedMovements.Any(m => ReferenceEquals(previous, movementBase) && m.Unit == unit.Id)
@@ -798,7 +810,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             movements = movementOverride ?? movements,
             combat,
             suppliedUnit,
-            recruited = previousUnitIds == null ? [] : world.Units.Where(u => !previousUnitIds.Contains(u.Id)).Select(u => u.Id).ToArray(),
+            recruited = transition?.AddedUnits ?? (previousUnitIds == null ? [] : world.Units.Where(u => !previousUnitIds.Contains(u.Id)).Select(u => u.Id).ToArray()),
             undoUnit = movementHistory.Available(world)?.Unit,
             world.Round, phase = world.Phase.ToString(), outcome = world.Outcome.ToString(), world.ActiveFaction, session.PlayerFaction,
             startCountry = country, ending = world.ScenarioEnding, victoryRules = world.ScenarioVictory ?? current.Rules.Turns.Victory.Custom,

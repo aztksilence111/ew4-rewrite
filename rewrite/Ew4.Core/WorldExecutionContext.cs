@@ -12,8 +12,31 @@ internal sealed class WorldExecutionContext : IDisposable
 {
     [ThreadStatic] private static WorldExecutionContext? current;
     private readonly WorldExecutionContext? previous = current;
+    private readonly object requestIdentity = new();
     private readonly Queue<(FrozenWorldCells Before, FrozenWorldCells After, IReadOnlyList<int> Changes)> cells = new();
+    private readonly Queue<WorldChangeFacts> transitions = new();
     internal WorldExecutionContext() { current = this; }
+    internal static object? RequestIdentity => current?.requestIdentity;
+    internal static WorldChangeFacts Compare(WorldState before, WorldState after)
+    {
+        if (current != null)
+            foreach (var fact in current.transitions)
+                if (ReferenceEquals(fact.Before, before) && ReferenceEquals(fact.After, after))
+                { RuleMetrics.Count("changes.transaction.reused"); return fact; }
+        var result = new WorldChangeFacts(before, after);
+        if (current != null)
+        {
+            if (current.transitions.Count == 4) current.transitions.Dequeue();
+            current.transitions.Enqueue(result);
+        }
+        RuleMetrics.Count("changes.transaction.observed");
+        return result;
+    }
+    internal static void InvalidateChanges()
+    {
+        for (var context = current; context != null; context = context.previous)
+        { context.transitions.Clear(); context.cells.Clear(); }
+    }
     // Preserve what was actually presented, even if a later unknown callback
     // changes the live array. This grants no rule-validation or query proof.
     internal static IReadOnlyList<CellState> CaptureCells(IReadOnlyList<CellState> source) => source is FrozenWorldCells

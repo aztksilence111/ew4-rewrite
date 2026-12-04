@@ -5,16 +5,20 @@ using System.Runtime.CompilerServices;
 
 namespace Ew4.Core;
 
-// Each context belongs to a validated world (or its RNG-only projection), within one synchronous scope.
+// Queries belong to one world or its RNG-only projection. The host may retain
+// them only for a task's detached world; rule-derived facts remain slice-local.
 internal sealed class PlanningQueries(WorldState state)
 {
     internal bool Supported { get; } = PlanningScope.CanQueryWorld(state);
     private bool ready;
+    private object? readEpoch;
     internal void ValidateReadSource()
     {
-        if (ready) { RuleMetrics.Count("planning.readValidationReuse"); return; }
+        var epoch = PlanningScope.QueryRulesEpoch;
+        if (ready && ReferenceEquals(readEpoch, epoch)) { RuleMetrics.Count("planning.readValidationReuse"); return; }
         WorldActions.Ready(state, state.Revision);
         ready = true;
+        readEpoch = epoch;
     }
     private Dictionary<string, FactionState>? factions;
     private Dictionary<int, UnitState[]>? occupants;
@@ -27,6 +31,7 @@ internal sealed class PlanningQueries(WorldState state)
     private readonly Dictionary<string, (MovementCell[] Cells, string Camp)> movement = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Owner, int Layers, int AirCost), (MovementCell[] Cells, string Camp)> layeredMovement = new();
     private readonly Dictionary<WorldAiRules, AiQueries> ai = new(ReferenceComparer<WorldAiRules>.Instance);
+    private object? rulesEpoch;
     internal Dictionary<string, FactionState> Factions => factions ??= state.Factions.ToDictionary(f => f.Id, StringComparer.Ordinal);
     internal Dictionary<int, UnitState[]> Occupants => occupants ??= state.Units.GroupBy(u => u.Cell).ToDictionary(g => g.Key, g => g.ToArray());
     internal Dictionary<int, UnitState[]> OrderedOccupants => orderedOccupants ??= Occupants.ToDictionary(p => p.Key,
@@ -77,6 +82,8 @@ internal sealed class PlanningQueries(WorldState state)
     }
     internal AiQueries Ai(WorldAiRules rules)
     {
+        if (!ReferenceEquals(rulesEpoch, PlanningScope.QueryRulesEpoch))
+        { ai.Clear(); rulesEpoch = PlanningScope.QueryRulesEpoch; }
         if (!ai.TryGetValue(rules, out var result)) ai.Add(rules, result = new());
         return result;
     }

@@ -55,7 +55,7 @@
     return badge;
   };
   proto.reopenCommander=function(id){const held=this.held(id);if(held)this.commanderInfo(this.definition(held),held,this.commanderReturn);};
-  proto.updateAccount=async function(args){this.data=await this.api.rpc('commander',{revision:this.data.revision,...args});this.drawRoster();};
+  proto.updateAccount=async function(args,{refreshRoster=true}={}){this.data=await this.api.rpc('commander',{revision:this.data.revision,...args});if(refreshRoster)this.drawRoster();};
   proto.acquiredCommanders=function(previous,onClose){
     const known=new Set(previous.map(c=>c.id)),added=this.data.roster.filter(c=>!known.has(c.id));
     const show=index=>{
@@ -188,20 +188,25 @@
     if(item&&Number.isFinite(quantity)&&(item.consumable||quantity>1)){const n=document.createElement('span');n.className='item-quantity';n.append(this.lettering(quantity,'font_char_2_hd','#ebe6e1'));b.append(n);}
     return b;
   };
-  proto.equipment=function(id){
-    const held=this.held(id),definition=this.definition(held),l=this.native('form_deployitem',()=>this.reopenCommander(id));
+  proto.equipment=function(id,layout=null){
+    const held=this.held(id),definition=this.definition(held),l=layout||this.native('form_deployitem',()=>this.reopenCommander(id));
     const description=l.get('group_desc'),equip=l.get('btn_equip');
     description.append(equip);
     Object.assign(equip.style,{left:'50%',transform:'translateX(-50%)',top:'auto',bottom:'4px',width:'83px',height:'30px'});
     Object.assign(l.get('text_desc').style,{height:(parseFloat(description.style.height)-60)+'px',overflowY:'auto'});
     l.text('btn_equip',this.text('btn_equip'),{size:15});
-    l.fill('tcmder',this.card(definition,held,()=>{}));
+    if(!layout){
+      const portrait=this.card(definition,held,()=>{});
+      portrait.querySelector('.commander-info').onclick=e=>{e.stopPropagation();this.reopenCommander(id);};
+      l.fill('tcmder',portrait);
+    }
+    l.get('lbox_equipitem').replaceChildren();l.get('grid_items').replaceChildren();
     const list=this.data.roster,index=list.indexOf(held);
     for(const [name,offset] of [['btn_prev',-1],['btn_next',1]])l.action(name,offset<0?'上一位将领':'下一位将领',()=>this.equipment(list[index+offset].id),index+offset>=0&&index+offset<list.length);
     for(const [key,track] of [['rank_military','rank'],['rank_nobility','title']])l.fill(key,this.progressionBadge(track,held.learning[track]));
     l.text('text_life',held.healthBonus);l.text('text_apply',held.healing);
     let chosen=null,removing=false;
-    const choose=(item,remove,b)=>{chosen=item;removing=remove;for(const n of l.body.querySelectorAll('.native-item'))n.setAttribute('aria-pressed',String(n===b));l.text('intitle_desc',item.name);l.text('text_desc',item.description);l.text('btn_equip',this.text(remove?'text_unequip':'btn_equip').replace('text_unequip','卸下'));l.action('btn_equip',remove?'卸下 '+item.name:'装备 '+item.name,async()=>{await this.updateAccount({op:remove?'unequip':'equip',commander:id,item:item.id});this.equipment(id);},!held.locked&&(remove||this.canEquipItem(held,item)));};
+    const choose=(item,remove,b)=>{chosen=item;removing=remove;for(const n of l.body.querySelectorAll('.native-item'))n.setAttribute('aria-pressed',String(n===b));l.text('intitle_desc',item.name);l.text('text_desc',item.description);l.text('btn_equip',this.text(remove?'text_unequip':'btn_equip').replace('text_unequip','卸下'));l.action('btn_equip',remove?'卸下 '+item.name:'装备 '+item.name,async()=>{await this.updateAccount({op:remove?'unequip':'equip',commander:id,item:item.id},{refreshRoster:false});if(l.current())this.equipment(id,l);},!held.locked&&(remove||this.canEquipItem(held,item)));};
     for(let i=0;i<(this.data.equipmentCapacity??2);i++){
       const item=this.data.items.find(d=>d.id===held.items[i]);let b=this.itemButton(item,0,()=>item&&choose(item,true,b));b.disabled=!item;l.get('lbox_equipitem').append(b);
     }
@@ -210,13 +215,16 @@
     }
     l.action('btn_equip',this.text('btn_equip'),()=>{},false);l.text('intitle_desc','');
   };
-  proto.battleEquipment=async function(held,onClose){
-    const l=this.native('form_deployitem',onClose),definition=this.definition(held);
-    const portrait=this.card(definition,held,()=>{});delete portrait.dataset.locked;portrait.querySelector('.commander-info').remove();l.fill('tcmder',portrait);
+  proto.battleEquipment=async function(held,onClose,layout=null){
+    const l=layout||this.native('form_deployitem',onClose),definition=this.definition(held);
+    const editable=!!held.editableEquipment,consumables=editable?await this.api.rpc('items',{unit:held.unit}):null;
+    if(!l.current())return;
+    if(!layout){const portrait=this.card(definition,held,()=>{});delete portrait.dataset.locked;portrait.querySelector('.commander-info').remove();l.fill('tcmder',portrait);}
+    l.get('lbox_equipitem').replaceChildren();l.get('grid_items').replaceChildren();
     for(const [key,track] of [['rank_military','rank'],['rank_nobility','title']])l.fill(key,this.progressionBadge(track,held.learning[track]));
     l.text('text_life',held.healthBonus);l.text('text_apply',held.healing);
     for(const key of ['btn_prev','btn_next'])l.action(key,key==='btn_prev'?'上一位将领':'下一位将领',()=>{},false);
-    const editable=!!held.editableEquipment,description=l.get('group_desc'),equip=l.get('btn_equip');
+    const description=l.get('group_desc'),equip=l.get('btn_equip');
     description.append(equip);
     Object.assign(equip.style,{left:'50%',transform:'translateX(-50%)',top:'auto',bottom:'4px',width:'83px',height:'30px'});
     Object.assign(l.get('text_desc').style,{height:(parseFloat(description.style.height)-(editable?60:30))+'px',overflowY:'auto'});
@@ -232,15 +240,14 @@
         await this.api.act(remove?'unequip':consume?'use_item':'equip',{unit:held.unit,commander:held.id,item:item.id});
         this.data=await this.api.rpc('headquarters');
         const info=await this.api.rpc('unit-info',{unit:held.unit,revision:this.api.state().revision});
+        if(!l.current())return;
         if(!info.commander)return onClose();
-        Object.assign(held,info.commander);await this.battleEquipment(held,onClose);
+        Object.assign(held,info.commander);await this.battleEquipment(held,onClose,l);
       },editable&&available);
     };
     for(let i=0;i<Math.max(this.data.equipmentCapacity??2,held.items.length);i++){
       const item=this.data.items.find(d=>d.id===held.items[i]);let b=this.itemButton(item,0,()=>choose(item,true,b));b.disabled=!item;l.get('lbox_equipitem').append(b);
     }
-    const consumables=editable?await this.api.rpc('items',{unit:held.unit}):null;
-    if(!l.current())return;
     for(const item of this.inventoryItems(this.data.items,held.items).filter(i=>editable&&(i.consumable||i.available>0)).map(i=>i.consumable?{...i,...consumables.items.find(c=>c.id===i.id)}:i)){
       let b=this.itemButton(item,item.available,()=>choose(item,false,b));l.get('grid_items').append(b);
     }

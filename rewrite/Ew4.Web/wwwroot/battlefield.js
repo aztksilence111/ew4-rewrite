@@ -273,6 +273,33 @@
       this.labelIndex=new SpatialIndex(map.labels||[],mapLabelBounds);
     }
     resetMotions(){this.unitMotions=new Map();this.motionSelection=null;this.moraleTransitions=new Map();}
+    releaseLibrary(library){
+      for(const [key,frame] of this.unitFrames)if(frame.lib===library){
+        if(frame.canvas)this.gpuDraw?.release?.(frame.canvas);
+        this.unitFramePixels-=frame.pixels||0;this.unitFrames.delete(key);
+      }
+    }
+    releaseScene(){
+      this.sceneGeneration=(this.sceneGeneration||0)+1;
+      for(const timer of ['warmTimer','markerWarmTimer','groundDetailTimer']){clearTimeout(this[timer]);this[timer]=0;}
+      this.markerWarmQueue=[];this.markerWarmState=null;
+      this.libraryRequests?.clear();this.failedLibraries?.clear();
+      this.invalidateGround();
+      for(const key of ['cityLabels','mapLabels','healthArcs','unitFrames','districtCanvases','ownedTerrainSprites','farBadges','constructionLabels']){
+        const cache=this[key];if(!cache)continue;
+        for(const value of cache.values()){const source=value?.canvas??value;if(source)this.gpuDraw?.release?.(source);}
+        cache.clear();
+      }
+      this.unitFramePixels=0;this.farBadgePixels=0;this.unitLibraryIds=new WeakMap();
+      this.preparedState=this.groundState=this.state=this.preparedMap=this.map=this.surfaceMap=null;
+      this.surface=new Ew4MapSurface.Surface();this.cityLayout=this.unitIndex=null;
+      this.pendingCityLabels?.clear();this.pendingGroundImages?.clear();this.resetMotions();
+      this.factions=this.stationed=this.unitById=this.unitIds=this.unitOrder=null;
+      this.orderedUnits=[];this.visibleUnits=[];this.visibleCells=[];this.namedSites=[];
+      this.selected=this.selection=this.pendingSelection=this.aiOverlay=null;
+      this.indexedMap=this.tileIndex=this.overlayIndex=this.waterTileIndex=this.labelIndex=null;
+      this.projection=null;this.territoryRevisions?.clear();this.territoryDirty?.clear();
+    }
     observeMorale(previous,next,{animate=true,speed=1,time=performance.now()}={}){
       if(!animate||!previous){this.moraleTransitions.clear();return;}
       if(next.revision<=previous.revision)return;
@@ -387,12 +414,14 @@
           if(this.projection.sync(this.state,this.map,false))this.invalidateGround();
           else if(this.projection.changedDisplayCells.length)this.invalidateTerritory(this.projection.changedDisplayCells);
         }
-        this.stationed=new Map(this.state.units.filter(u=>!this.state.unitLayers||u.layer!=='air').map(u=>[u.cell,u]));
-        this.unitById=new Map(this.state.units.map(u=>[u.id,u]));
-        this.unitIds=new Set(this.unitById.keys());
-        this.orderedUnits=[...this.state.units].sort((a,b)=>a.cell-b.cell);
-        this.unitOrder=new Map(this.orderedUnits.map((u,i)=>[u.id,i]));
-        this.unitIndex=new SpatialIndex(this.orderedUnits,u=>{const p=point(u.cell,this.state.width);return paddedBounds(p.x,p.y,120);});
+        if(newMap||!this.unitIndex||prior?.units!==this.state.units||prior?.unitLayers!==this.state.unitLayers){
+          this.stationed=new Map(this.state.units.filter(u=>!this.state.unitLayers||u.layer!=='air').map(u=>[u.cell,u]));
+          this.unitById=new Map(this.state.units.map(u=>[u.id,u]));
+          this.unitIds=new Set(this.unitById.keys());
+          this.orderedUnits=[...this.state.units].sort((a,b)=>a.cell-b.cell);
+          this.unitOrder=new Map(this.orderedUnits.map((u,i)=>[u.id,i]));
+          this.unitIndex=new SpatialIndex(this.orderedUnits,u=>{const p=point(u.cell,this.state.width);return paddedBounds(p.x,p.y,120);});
+        }
         if(!prior||prior.width!==this.state.width||prior.height!==this.state.height){
           this.siteObjectives=new Set();this.state.cells.forEach((site,cell)=>{if(site.objectiveMarker||site.objective)this.siteObjectives.add(cell);});
         }else if(prior.cells!==this.state.cells){
@@ -438,6 +467,7 @@
       this.staticGround();this.grid();this.objectives();this.units();this.flags();this.unitMarkers();this.labels();this.highlights();this.playerOrders();this.tutorialArrow();this.scheduleCityLabels();this.scheduleUnitMarkers();
     }
     async prewarm(state,map,rect){
+      const generation=this.sceneGeneration||0;
       const surface=new Ew4MapSurface.Surface(),factions=new Map(state.factions.map(f=>[f.id,f]));
       const rules=this.api.manifest.mapDrawing,texture=rules&&this.api.image(rules.borderTexture);
       let started=performance.now();
@@ -447,7 +477,7 @@
         const site=state.cells[i],neighbors=Array.from({length:6},(_,d)=>{const c=state.cells[neighbor(i,d,state.width,state.height)];return c?{...c,color:factions.get(c.owner)?.color||0}:null;});
         if(!site.owner||site.sea){if(neighbors.some(n=>n?.active&&!n.sea&&n.color))surface.coast(neighbors);}
         if(rules&&site.active&&!site.sea&&site.owner){const mask=Ew4MapSurface.borderMask(site,neighbors);if(mask)surface.border(mask,rules,texture);}
-        if(performance.now()-started>=4){await new Promise(resolve=>setTimeout(resolve,0));started=performance.now();}
+        if(performance.now()-started>=4){await new Promise(resolve=>setTimeout(resolve,0));if(generation!==(this.sceneGeneration||0))return;started=performance.now();}
       }
       this.surface=surface;this.surfaceMap=map;
     }
@@ -1023,7 +1053,8 @@
       this.libraryRequests??=new Set();this.failedLibraries??=new Set();
       if(this.libraryRequests.has(name)||this.failedLibraries.has(name))return;
       this.libraryRequests.add(name);
-      this.api.loadLibrary(name).then(()=>{this.libraryRequests.delete(name);this.api.requestFrame?.();},()=>{this.libraryRequests.delete(name);this.failedLibraries.add(name);});
+      const generation=this.sceneGeneration||0;
+      this.api.loadLibrary(name).then(()=>{if(generation!==(this.sceneGeneration||0))return;this.libraryRequests.delete(name);this.api.requestFrame?.();},()=>{if(generation!==(this.sceneGeneration||0))return;this.libraryRequests.delete(name);this.failedLibraries.add(name);});
     }
     unitBadge(unit,p,profile,death,scale=1){
       const {draw,state,time}=this,color=badgeColor(state,unit.owner);

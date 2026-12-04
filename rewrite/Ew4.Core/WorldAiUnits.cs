@@ -12,13 +12,13 @@ public static partial class WorldAi
     public static AiUnitPlan PlanUnit(WorldState state, string unitId, WorldAiRules rules)
     {
         using var planning = PlanningScope.Begin(rules);
-        var work = new UnitWork(state, unitId, rules);
+        using var work = new UnitWork(state, unitId, rules);
         while (!work.Advance()) { }
         return work.Result!;
     }
 
     // Candidates and private random draws retain their original order across yields.
-    internal sealed class UnitWork
+    internal sealed class UnitWork : IDisposable
     {
         private readonly WorldState state;
         private readonly string unitId;
@@ -30,6 +30,7 @@ public static partial class WorldAi
         private ulong finalRandom;
         private int index;
         private IEnumerator<AiCandidate<AiMoveCommand>?>? tactical;
+        public void Dispose() { tactical?.Dispose(); tactical = null; }
         internal AiUnitPlan? Result { get; private set; }
         internal UnitWork(WorldState state, string unitId, WorldAiRules rules)
         {

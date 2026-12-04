@@ -1,5 +1,7 @@
 # 原包入库与 rewrite 入口对照
 
+[内容准备与规划任务生命周期](PLANNING_AND_CONTENT_LIFECYCLE.md) 的共用入口：`ClientContent.Start`／`ClientGame.Load` → `ClientContent.PrepareRuntimeContent` → `PreparedScenarioContent`／`ScenarioEventCatalog`；玩家与敌方 `StepWork` → `PlanningWork<T>` → 请求内激活 `PlanningScope` → 原有规则提交／`ClientGame.InstallSession`。静态证书、任务查询和当前世界校验分别管理，新增内容不要求作者增加性能开关。
+
 API 3 禁行地形：`rewrite/extension.json.geography` → `GeographyCatalog.Validate/Apply` → `ClientContent.Start`；核心 `Movement.EntryCost`、`Geography.Validate`；显示 `ClientGame.CellView`、`battlefield.geography`。见[配置指南](GEOGRAPHY.md)。
 
 2026-10-24：规则数据已拆为[独立 JSON](SPLIT_CATALOG.md)。下表的 catalog 字段指旧格式或内存合成视图；

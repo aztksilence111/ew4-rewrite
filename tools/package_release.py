@@ -16,6 +16,8 @@ parser.add_argument("--date", default="20261020")
 parser.add_argument("--notes", default="rewrite/RELEASE_0.2.4_20261020.md")
 parser.add_argument("--rule-api", type=int, choices=(1, 2, 3), default=1)
 parser.add_argument("--android-only", action="store_true")
+parser.add_argument("--apk-certificate", default="Android signing certificate")
+parser.add_argument("--apk-certificate-sha256")
 parser.add_argument("--android-abis", nargs="+", choices=("arm64-v8a", "x86_64"), default=["arm64-v8a", "x86_64"])
 args = parser.parse_args()
 build = ROOT / args.build
@@ -37,7 +39,11 @@ assert hashlib.sha256(source_apk.read_bytes()).hexdigest() == report["sha256"]
 maps = [node.attrib["file"].removesuffix(".bin") for node in ET.parse(ROOT / "rewrite/data/original/def_map.xml").getroot() if "file" in node.attrib]
 info = dict(version=args.version, source=head, ruleApi=args.rule_api, builtinMaps=maps,
             formalScenarios=95, androidDeviceExecution=False, androidAbis=sorted(set(args.android_abis)),
-            apkCertificate="Android development certificate")
+            apkCertificate=args.apk_certificate)
+if args.apk_certificate_sha256:
+    certificate = args.apk_certificate_sha256.lower().replace(":", "")
+    assert len(certificate) == 64 and all(c in "0123456789abcdef" for c in certificate), "Invalid certificate SHA-256"
+    info["apkCertificateSha256"] = certificate
 with zipfile.ZipFile(source_apk) as archive:
     packaged_abis = {name.split("/")[1] for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")}
 assert packaged_abis == set(args.android_abis), "APK ABI inventory does not match this release"

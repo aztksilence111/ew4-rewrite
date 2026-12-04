@@ -49,10 +49,13 @@ public sealed partial class ClientContent
                 // Keep the established Windows binding on every platform; old Android used LF.
                 ? System.Text.Encoding.UTF8.GetBytes(value.ReplaceLineEndings(catalogNewLine)) : originalRead(path);
         this.read = originalRead;
+        var sourceTexts = new Dictionary<string, string>(StringComparer.Ordinal);
         string Text(string name)
         {
+            if (sourceTexts.TryGetValue(name, out var text)) return text;
             using var reader = new StreamReader(new MemoryStream(read("original/" + name)), System.Text.Encoding.UTF8, true);
-            return reader.ReadToEnd();
+            sourceTexts.Add(name, text = reader.ReadToEnd());
+            return text;
         }
         Countries = CountryCatalog.Load(read);
         reportProgress?.Invoke("加载 Mod 扩展与脚本");
@@ -382,6 +385,11 @@ public sealed partial class ClientContent
                 started = started with { Rules = started.Rules with { Production = production, Recruitment = recruitment } };
                 Extensions.Bus.RegisterOrderRecruitment(id, started.Rules.Recruitment);
                 Extensions.Bus.RegisterOrderEconomy(id,started.Rules.Turns);
+                // Content is final before the first scenario transaction. Every
+                // startup projection now consumes the same prepared templates.
+                world = PrepareRuntimeContent(world, started.Rules);
+                using var preparing = PlanningScope.BeginContentStep(Extensions.Bus, started.Rules.Ai,
+                    started.Rules.Production[world.ActiveFaction], started.Rules.Turns, started.Rules.Battle);
                 foreach (string unit in world.Units.Select(u => u.Id).ToArray())
                     world = Extensions.Bus.Dispatch(world, "scenario.start", unit, new Ew4Random(world.RandomState));
                 if (Extensions.ApiVersion >= 3 && world.Phase == TurnPhase.Active)
@@ -444,7 +452,17 @@ public sealed partial class ClientContent
                 Seed = capacityWorld.RandomState, Rules = Diplomacy.ResolveRules(id, capacityCountries, started.Session.PlayerFaction) } });
         }
         started = started with { Session = started.Session with { World = capacityWorld } };
-        return ConfigureConstruction(started, CapacityCountries(started.Session.World));
+        started = ConfigureConstruction(started, CapacityCountries(started.Session.World));
+        return started with { Session = started.Session with { World = PrepareRuntimeContent(started.Session.World, started.Rules) } };
+    }
+    internal WorldState PrepareRuntimeContent(WorldState world, LegacyScenarioRules rules)
+    {
+        if (world.ScenarioEvents.Count == 0) return world;
+        bool supported = (Extensions.Bus.Scripts == null || Extensions.Bus.Scripts.SupportsPlanningQueries)
+            && (rules.Commanders.Extensions?.Scripts == null || rules.Commanders.Extensions.Scripts.SupportsPlanningQueries)
+            && PlanningScope.CanQueryWorld(world)
+            && rules.Production.Values.All(p => PlanningScope.CanQueryStep(rules.Ai, p, rules.Turns, rules.Battle));
+        return supported ? world with { ScenarioEvents = PreparedScenarioContent.Prepare(world.ScenarioEvents) } : world;
     }
     private static void ValidateVictoryTargets(ExtensionVictoryRules rules, WorldState world)
     {

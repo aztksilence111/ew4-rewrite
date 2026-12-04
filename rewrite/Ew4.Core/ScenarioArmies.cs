@@ -17,7 +17,8 @@ public sealed record ScenarioCommanderTemplate
     public WorldCommanderRules Rules(string instance) => new()
     {
         Definitions = new Dictionary<string, Commander> { [instance] = Definition with { Id = instance } },
-        LegacySkills = LegacySkillParameters.FromOverrides(Skills), TitleHealing = TitleHealing, Extensions = Extensions
+        LegacySkills = Skills is PreparedSkillOverrides prepared ? prepared.Parameters : LegacySkillParameters.FromOverrides(Skills),
+        TitleHealing = TitleHealing, Extensions = Extensions
     };
 }
 
@@ -30,6 +31,8 @@ public static class ScenarioArmies
 
     public static void ValidateEffect(ScenarioEffect e)
     {
+        if (PreparedScenarioContent.IsValidated(e))
+        { RuleMetrics.Count("content.scenario.armyValidationReuse"); return; }
         bool army = e.Type is "unit_spawn" or "unit_remove" or "commander_assign" or "commander_detach";
         if (army && (string.IsNullOrWhiteSpace(e.Unit) || e.Script != null)
             || army && (!StoryValidation.Id(e.Unit!.Replace("{occurrence}", "1", StringComparison.Ordinal))
@@ -61,7 +64,8 @@ public static class ScenarioArmies
                 Stars = e.CommanderTemplate.Definition.Stars.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),
                 Items = e.CommanderTemplate.Definition.Items.Select(i => i with { SkillSlots = i.SkillSlots?.ToArray() }).ToArray()
             },
-            Skills = e.CommanderTemplate.Skills.ToDictionary(p => p.Key, p => p.Value.ToDictionary(v => v.Key, v => v.Value)),
+            Skills = e.CommanderTemplate.Skills is PreparedSkillOverrides prepared ? prepared
+                : e.CommanderTemplate.Skills.ToDictionary(p => p.Key, p => p.Value.ToDictionary(v => v.Key, v => v.Value)),
             TitleHealing = e.CommanderTemplate.TitleHealing.ToDictionary(p => p.Key, p => p.Value)
         }
     };
@@ -113,7 +117,7 @@ public static class ScenarioArmies
             throw new RuleViolation("scenario.army_identity", "A reinforcement declaration collides with an initial army");
     }
 
-    private static IEnumerable<ScenarioEffect> StoryEffects(WorldState world) => world.Story?.Library.Scenes.Values
+    internal static IEnumerable<ScenarioEffect> StoryEffects(WorldState world) => world.Story?.Library.Scenes.Values
         .SelectMany(s => s.Steps!).SelectMany(s => s.Choices).SelectMany(c => c.Effects) ?? Enumerable.Empty<ScenarioEffect>();
     public static IEnumerable<ScenarioEffect> Effects(WorldState world) => (world.ScenarioEvents is ScenarioEventCatalog catalog
         ? catalog.Effects : world.ScenarioEvents.SelectMany(ScenarioRules.Effects)).Concat(StoryEffects(world));

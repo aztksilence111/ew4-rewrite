@@ -293,8 +293,23 @@
       if(frame){frame.uploads=this.stats.uploads-frame.beforeUploads;frame.evictions=this.stats.evictions-frame.beforeEvictions;
         frame.sourceAllocationRgbaBytes=(this.stats.sourceAllocatedPixels-frame.beforePixels)*4;
         delete frame.beforeUploads;delete frame.beforeEvictions;delete frame.beforePixels;}
+      if(this.resetAfterFrame)this.resetScene();
     }
     destroySource(entry){for(const texture of entry.frames.values())texture.destroy(!entry.base);entry.base?.destroy();}
+    resetScene(){
+      if(this.frameOpen){this.resetAfterFrame=true;return;}
+      const visited=new Set();
+      const clearPool=pool=>{for(const slot of pool||[])for(const object of Object.values(slot)){
+        if(!object||visited.has(object))continue;visited.add(object);
+        if(object.drawPool)clearPool(object.drawPool);
+        if(object.sources)object.sources.clear();
+        object.quads=null;object.cachedChildren=null;
+        if(!object.destroyed)object.destroy?.({children:true,texture:false,baseTexture:false});
+      }};
+      clearPool(this.pool);this.stage.removeChildren();this.pool=[];this.cursor=0;this.lastObject=null;
+      for(const source of [...this.sources.keys()])this.release(source);
+      this.resetAfterFrame=false;
+    }
     release(source){
       const entry=this.sources.get(source);if(!entry)return;
       this.sources.delete(source);this.sourcePixels-=entry.pixels;

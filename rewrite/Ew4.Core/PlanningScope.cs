@@ -17,22 +17,28 @@ internal sealed class PlanningScope : IDisposable
     private readonly HashSet<object>? projections;
     private readonly bool snapshots;
     private readonly HashSet<WorldState>? isolatedWorlds;
+    private readonly object? queryRulesEpoch;
     private PlanningScope(bool enabled, bool snapshots = false, bool reuseQueries = true, bool inheritSnapshots = true,
-        bool readQueries = false, bool ownedCandidate = false, bool isolatedExecution = false)
+        bool readQueries = false, bool ownedCandidate = false, bool isolatedExecution = false, PlanningTaskContext? task = null)
     {
         previous = current;
         validated = enabled && (ownedCandidate || previous == null || previous.validated != null)
             ? ownedCandidate ? new(IdentityComparer.Instance) : previous?.validated ?? new(IdentityComparer.Instance) : null;
-        queries = !reuseQueries || !(enabled || readQueries) || previous != null && previous.queries == null
-            ? null : previous?.queries ?? new();
+        queries = task?.Queries ?? (!reuseQueries || !(enabled || readQueries) || previous != null && previous.queries == null
+            ? null : previous?.queries ?? new());
         projections = validated == null ? null : ownedCandidate ? new(IdentityComparer.Instance) : previous?.projections ?? new(IdentityComparer.Instance);
         this.snapshots = snapshots || inheritSnapshots && previous?.snapshots == true;
         isolatedWorlds = isolatedExecution ? new(IdentityComparer.Instance) : enabled || readQueries ? previous?.isolatedWorlds : null;
+        // Rules remain caller-owned. Retain spatial facts about the private
+        // world, but never retain facts derived from mutable rules across slices.
+        queryRulesEpoch = task != null ? WorldExecutionContext.RequestIdentity ?? new object() : previous?.queryRulesEpoch;
         RuleMetrics.Count(validated == null ? "planning.scope.fullValidation" : "planning.scope.reuseValidation");
         RuleMetrics.Count(this.snapshots ? "planning.scope.frozenSnapshots" : "planning.scope.arraySnapshots");
         // A disabled subtree may invoke caller code that mutates shared input.
         // Invalidate ancestor proofs before entry, including exceptional exits.
         if (validated == null)
+        {
+            if (queries == null) WorldExecutionContext.InvalidateChanges();
             for (var ancestor = previous; ancestor != null; ancestor = ancestor.previous)
             {
                 ancestor.validated?.Clear();
@@ -40,6 +46,7 @@ internal sealed class PlanningScope : IDisposable
                 if (isolatedWorlds == null) ancestor.isolatedWorlds?.Clear();
                 ancestor.projections?.Clear();
             }
+        }
         current = this;
     }
     private static bool CanTrust(RuleEventBus? extensions) => extensions == null
@@ -51,8 +58,9 @@ internal sealed class PlanningScope : IDisposable
     private static bool CanQuery(RuleEventBus? bus) => bus?.Scripts == null || bus.Scripts.SupportsPlanningQueries;
     internal static bool CanQuery(WorldMoveRules rules) => CanQuery(rules.Extensions)
         && (rules.Victory.Scripts == null || rules.Victory.Scripts.SupportsPlanningQueries);
-    internal static bool CanQueryWorld(WorldState state) => ScenarioArmies.Effects(state)
-        .All(e => CanQuery(e.CommanderTemplate?.Extensions));
+    internal static bool CanQueryWorld(WorldState state) => state.ScenarioEvents is ScenarioEventCatalog { SupportsPlanningQueries: { } supported }
+        ? supported && ScenarioArmies.StoryEffects(state).All(e => CanQuery(e.CommanderTemplate?.Extensions))
+        : ScenarioArmies.Effects(state).All(e => CanQuery(e.CommanderTemplate?.Extensions));
     internal static bool CanQueryStep(WorldAiRules ai, WorldProductionRules production, WorldTurnRules turns,
         WorldBattleRules? battle = null) => CanQuery(ai.Movement) && CanQuery(production.Commanders?.Extensions)
         && CanQuery(turns.Extensions) && (turns.Victory.Scripts == null || turns.Victory.Scripts.SupportsPlanningQueries)
@@ -74,6 +82,9 @@ internal sealed class PlanningScope : IDisposable
             snapshots: CanSnapshot(content) && CanSnapshotStep(ai, production, turns, battle), inheritSnapshots: false,
             readQueries: CanQuery(content) && CanQueryStep(ai, production, turns, battle));
     internal static PlanningScope Suspend() => new(false, inheritSnapshots: false);
+    internal static PlanningScope BeginTask(PlanningTaskContext task) => new(current?.validated != null, snapshots: true,
+        inheritSnapshots: false, readQueries: true, task: task);
+    internal static object? QueryRulesEpoch => current?.queryRulesEpoch;
     // ClientGame owns its live world and serializes requests. Only adapters that
     // receive detached tables may use this per-request exact-object memo. It is
     // separate from validation trust used to simplify candidate projections.

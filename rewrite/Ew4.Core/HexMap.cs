@@ -209,30 +209,54 @@ public static class Movement
         IReadOnlyCollection<int> destinations, MovementActor actor, MovementRules rules, int origin,
         IReadOnlyCollection<int> landings)
     {
-        map.Check(origin);
-        if (cells.Count != map.Count || actor.FullBudget < 1 || actor.Remaining < 0 || actor.Remaining > actor.FullBudget)
-            throw new RuleViolation("movement.state", "Map/actor movement state is inconsistent");
-        var requested = new HashSet<int>(landings) { origin };
-        foreach (int cell in requested) map.Check(cell);
-        var result = new Dictionary<int, long>();
-        long[] costs = ArrayPool<long>.Shared.Rent(map.Count);
-        Array.Fill(costs, -1L, 0, map.Count);
-        try
+        using var work = new AdvanceSearch(map, cells, destinations, actor, rules, origin, landings);
+        while (!work.Advance()) { }
+        return work.Result;
+    }
+
+    internal sealed class AdvanceSearch : IDisposable
+    {
+        private readonly HexMap map;
+        private readonly IReadOnlyList<MovementCell> cells;
+        private readonly MovementActor actor;
+        private readonly MovementRules rules;
+        private readonly int origin;
+        private readonly HashSet<int> requested;
+        private long[]? costs;
+        private readonly DistanceQueue queue;
+        private bool complete;
+        internal Dictionary<int, long> Result { get; } = new();
+        internal AdvanceSearch(HexMap map, IReadOnlyList<MovementCell> cells, IReadOnlyCollection<int> destinations,
+            MovementActor actor, MovementRules rules, int origin, IReadOnlyCollection<int> landings)
         {
-            using var queue = new DistanceQueue();
+            map.Check(origin);
+            if (cells.Count != map.Count || actor.FullBudget < 1 || actor.Remaining < 0 || actor.Remaining > actor.FullBudget)
+                throw new RuleViolation("movement.state", "Map/actor movement state is inconsistent");
+            this.map = map; this.cells = cells; this.actor = actor; this.rules = rules; this.origin = origin;
+            requested = new HashSet<int>(landings) { origin };
+            foreach (int cell in requested) map.Check(cell);
+            // Validate all indices before acquiring pooled search storage.
+            foreach (int cell in destinations) map.Check(cell);
+            queue = new();
+            costs = ArrayPool<long>.Shared.Rent(map.Count);
+            Array.Fill(costs, -1L, 0, map.Count);
             foreach (int cell in destinations)
             {
-                map.Check(cell);
                 if (!cells[cell].CanTraverse() || costs[cell] == 0) continue;
                 costs[cell] = 0;
                 queue.Add((0, cell));
             }
-            while (queue.Count > 0)
+        }
+        internal bool Advance()
+        {
+            if (costs == null) throw new ObjectDisposedException(nameof(AdvanceSearch));
+            if (complete) return true;
+            for (int visits = 0; visits < 128 && queue.Count > 0; visits++)
             {
                 var current = queue.RemoveMin();
                 if (costs[current.Cell] != current.Cost) continue;
-                if (requested.Remove(current.Cell)) result.Add(current.Cell, current.Cost);
-                if (current.Cell == origin || requested.Count == 0) break;
+                if (requested.Remove(current.Cell)) Result.Add(current.Cell, current.Cost);
+                if (current.Cell == origin || requested.Count == 0) { complete = true; break; }
                 for (int direction = 0; direction < 6; direction++)
                 {
                     int previous = map.Neighbor(current.Cell, direction);
@@ -245,9 +269,16 @@ public static class Movement
                     queue.Add((total, previous));
                 }
             }
-            return result;
+            complete |= queue.Count == 0;
+            RuleMetrics.Count("planning.search.slices");
+            return complete;
         }
-        finally { ArrayPool<long>.Shared.Return(costs); }
+        public void Dispose()
+        {
+            if (costs == null) return;
+            queue.Dispose();
+            ArrayPool<long>.Shared.Return(costs); costs = null;
+        }
     }
 
     // Results own their arrays. Only the temporary heap buffer is returned to a

@@ -607,6 +607,7 @@ public static class ScenarioRules
                 e.Income?.Validate();
                 if (e.VictoryRules != null) ExtensionVictory.Validate(e.VictoryRules);
                 Handler(e.Script, e.Function, false);
+                PreparedScenarioContent.Validated(e);
             }
             if (definition != null)
             {
@@ -713,8 +714,8 @@ public static class ScenarioRules
     internal static bool IsFrozenDefinition(ScriptedScenarioEvent e) => frozen.TryGetValue(e, out var definition)
         && definition.MutableEffects.Count == 0 && Volatile.Read(ref definition.Validated) != 0;
 
-    private static bool MutablePayload(ScenarioEffect effect) => effect.UnitTemplate != null || effect.CommanderTemplate != null
-        || effect.VictoryRules != null || effect.Recruitment != null;
+    private static bool MutablePayload(ScenarioEffect effect) => !PreparedScenarioContent.Owns(effect)
+        && (effect.UnitTemplate != null || effect.CommanderTemplate != null || effect.VictoryRules != null || effect.Recruitment != null);
 
     private static void ValidateMutablePayload(ScenarioEffect effect, string eventId)
     {
@@ -733,7 +734,7 @@ public static class ScenarioRules
         // mutable. Copy and revalidate those payloads independently on every use.
         ScenarioCondition Condition(ScenarioCondition c) => c with {
             Cells = Array.AsReadOnly(c.Cells.ToArray()), Conditions = Array.AsReadOnly(c.Conditions.Select(Condition).ToArray()) };
-        ScenarioEffect Effect(ScenarioEffect effect) => (MutablePayload(effect) ? Copy(effect) : effect)
+        ScenarioEffect Effect(ScenarioEffect effect) => PreparedScenarioContent.Owns(effect) ? effect : (MutablePayload(effect) ? Copy(effect) : effect)
             with { Cells = Array.AsReadOnly(effect.Cells.ToArray()), ExcludedUnits = Array.AsReadOnly(effect.ExcludedUnits.ToArray()) };
         var copy = e with { Condition = Condition(e.Condition),
             Effects = Array.AsReadOnly(e.Effects.Select(Effect).ToArray()),
@@ -753,7 +754,7 @@ public static class ScenarioRules
         frozen.Add(copy, definition);
         return copy;
     }
-    public static ScenarioEffect CopyEffect(ScenarioEffect e) => Copy(e);
+    public static ScenarioEffect CopyEffect(ScenarioEffect e) => PreparedScenarioContent.Owns(e) ? e : Copy(e);
     private static ScenarioEffect Copy(ScenarioEffect e) => ScenarioArmies.Copy(e) with { Cells = e.Cells.ToArray(), ExcludedUnits = e.ExcludedUnits.ToArray(),
         VictoryRules = e.VictoryRules == null ? null : ExtensionVictory.Copy(e.VictoryRules),
         Recruitment = e.Recruitment?.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal) };

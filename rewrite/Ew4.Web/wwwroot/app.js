@@ -22,6 +22,10 @@ originalTextChanges.observe(document.body,{childList:true,characterData:true,att
 let view = {x: 0, y: 0, zoom: 1}, viewport = {w: 0, h: 0, dpr: 1};
 const images = new Map(), libraries = new Map();
 const imageLoads=new Map(),waterImages=new Map(),libraryLoads=new Map(),performanceLog=new Ew4Performance();
+const sceneResources=new Ew4ResourceLifetime.SceneResources({images,libraries,
+  release:source=>ctx?.release?.(source),releaseLibrary:library=>battlefield.releaseLibrary(library)});
+const getLibrary=libraries.get.bind(libraries);
+libraries.get=name=>{sceneResources.touch(name);return getLibrary(name);};
 window.ew4Performance=performanceLog;
 const movementDiagnostics=window.Ew4PerformanceReport?new Ew4MovementDiagnostics(window.Ew4PerformanceReport,{
   notice,inBattle:()=>!!state&&!$('play').hidden,build:()=>performanceLog.build,
@@ -253,6 +257,8 @@ async function showMain(immediate=false) {
     closeSingleAction();menus.dismissSkillTip();menus.deployment=null;
     motions.clear();facings.clear();arrivals.clear();deaths.clear();combatMotions.clear();
     effects?.clear();damageNumbers?.clear();finishPresentation?.();
+    battlefield.releaseScene();sceneResources.reset();ctx?.resetScene?.();
+    for(const [path,bitmap] of waterImages){images.delete(path);ctx?.release?.(bitmap);}waterImages.clear();
     $('detail-modal').hidden=true;$('pause').hidden=true;$('selection').hidden=true;
     $('play').hidden = true; $('menu').hidden = false; $('main-menu').hidden = false;
     $('scenario-menu').hidden = true; $('countries').hidden = true;
@@ -318,7 +324,12 @@ async function rpc(route, args = {}, measurement = null) {
       next.cells=next.changedCells.length?state.cells.slice():state.cells;
       for(const update of next.cellUpdates||[])next.cells[update.cell]=update.value;
     }
-    if(!next.units){const units=new Map(state.units.map(u=>[u.id,u]));for(const id of next.removedUnits||[])units.delete(id);for(const unit of next.unitUpdates||[])units.set(unit.id,unit);next.units=next.unitOrder?next.unitOrder.map(id=>units.get(id)):[...units.values()];}
+    if(!next.units){
+      const unchanged=!(next.removedUnits?.length||next.unitUpdates?.length)
+        &&(!next.unitOrder||next.unitOrder.length===state.units.length&&next.unitOrder.every((id,i)=>id===state.units[i].id));
+      if(unchanged)next.units=state.units;
+      else{const units=new Map(state.units.map(u=>[u.id,u]));for(const id of next.removedUnits||[])units.delete(id);for(const unit of next.unitUpdates||[])units.set(unit.id,unit);next.units=next.unitOrder?next.unitOrder.map(id=>units.get(id)):[...units.values()];}
+    }
     delete next.cellUpdates;delete next.unitUpdates;delete next.removedUnits;delete next.unitOrder;
   }
   if(route==='commander'||route==='objectives'||route==='action'&&args.op!=='select'&&!data.progressOnly)window.ew4Portraits?.schedule();
@@ -357,7 +368,7 @@ async function loadImage(path) {
   const task=loadImageCore(path);
   imageLoads.set(path,task);
   try{return await task;}catch(error){images.delete(path);throw error;}
-  finally{imageLoads.delete(path);}
+  finally{if(imageLoads.get(path)===task)imageLoads.delete(path);}
 }
 async function loadImageCore(path) {
   const img = image(path);
@@ -462,19 +473,22 @@ async function chooseScenario(scenario) {
   preloadBattleResources();
 }
 async function loadLibrary(name) {
-  if (libraries.has(name)) return libraries.get(name);
+  if (libraries.has(name)){const data=libraries.get(name);sceneResources.claim(name,data,data.texturePath);return data;}
   if(libraryLoads.has(name))return libraryLoads.get(name);
-  const task=loadLibraryCore(name);libraryLoads.set(name,task);
-  try{return await task;}finally{libraryLoads.delete(name);}
+  const task=loadLibraryCore(name,sceneResources.ticket());libraryLoads.set(name,task);
+  try{return await task;}finally{if(libraryLoads.get(name)===task)libraryLoads.delete(name);}
 }
-async function loadLibraryCore(name){
+async function loadLibraryCore(name,ticket){
   const response=await fetch('/content/animations/' + name + '.json');
   if(!response.ok)throw Error('图集载入失败：'+name+' ('+response.status+')');
   const data = await response.json();
   data.byName = new Map(data.items.map(item => [item.name, item]));
   data.sprites = new Map(data.atlas.sprites.map(sprite => [sprite.name, sprite]));
-  data.texture = await loadImage('images/' + data.atlas.textures[0].name.replace(/\.(?:pkm|pvr)$/i, '.png'));
-  libraries.set(name, data); return data;
+  data.texturePath='images/' + data.atlas.textures[0].name.replace(/\.(?:pkm|pvr)$/i, '.png');
+  data.texture = await loadImage(data.texturePath);
+  if(sceneResources.current(ticket)){images.set(data.texturePath,data.texture);libraries.set(name,data);sceneResources.claim(name,data,data.texturePath);}
+  else sceneResources.discard(data,data.texturePath);
+  return data;
 }
 function visualProfile(unit,world=state){return unit&&(effects?.profile(unit.profile,world?.factions.find(f=>f.id===unit.owner))||manifest.profiles[unit.profile]);}
 function battleLibraries(next,center){
@@ -498,7 +512,7 @@ async function installState(next, center = false, move = null, measurement = nul
   const previous=state;
   const nextUnitIds=new Set(next.units.map(u=>u.id));
   center=center||!!(state&&(state.map!==next.map||state.scenario!==next.scenario||state.width!==next.width||state.height!==next.height||state.playerFaction!==next.playerFaction));
-  if(center){effects?.clear();damageNumbers?.clear();facings.clear();deaths.clear();combatMotions.clear();battlefield.resetMotions();battleDialogues.length=0;unitNavigation.reset();}
+  if(center){effects?.clear();damageNumbers?.clear();facings.clear();deaths.clear();combatMotions.clear();battlefield.releaseScene();sceneResources.begin();libraryLoads.clear();ctx?.resetScene?.();battlefield.resetMotions();battleDialogues.length=0;unitNavigation.reset();}
   const keepUnit=center?null:selected?.id,keepCell=center?null:selection?.cell;
   const simpleMove=move&&!center&&next.phase==='Active'&&next.activeFaction===state.activeFaction
     &&!next.combat&&!next.dialogue&&!next.story&&!next.scenarioPopup&&!next.orderReaction
@@ -1657,6 +1671,7 @@ function render(time,forceBattlefield=false) {
   effects?.frame(ctx,time,'foreground',battlefield.visibleRect);
   damageNumbers?.frame(ctx,time,battlefield.visibleRect);
   ctx.end();
+  sceneResources.endFrame();
   if(diagnosticStarted!==null)movementDiagnostics.renderFrame(time,performance.now()-diagnosticStarted,ctx,battlefield,canvas,diagnosticQuads);
   if(movementDiagnostics?.session&&!covered)movementDiagnostics.frame(selection,motions,time,ctx,canvas,combatMotions);
   battlefieldNeedsFrame=false;

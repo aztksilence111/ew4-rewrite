@@ -31,8 +31,10 @@ public static partial class WorldAi
         return work.Result!;
     }
 
-    internal sealed class StepWork(WorldState state, WorldAiRules ai, WorldProductionRules production, WorldTurnRules turns) : IDisposable
+    internal sealed class StepWork(WorldState source, WorldAiRules ai, WorldProductionRules production, WorldTurnRules turns,
+        PlanningInputOwnership ownership = PlanningInputOwnership.Caller) : PlanningWork<AiStepPlan>(source, ownership)
     {
+        private WorldState state => State;
         private int stage;
         private AiProductionPlan? attempt;
         private WorldState? projected;
@@ -40,11 +42,14 @@ public static partial class WorldAi
         private int unitIndex;
         private UnitWork? unitWork;
         private IEnumerator<AiProductionPlan?>? productionWork;
-        public void Dispose() { productionWork?.Dispose(); productionWork = null; }
-        internal AiStepPlan? Result { get; private set; }
+        protected override void Release()
+        {
+            try { productionWork?.Dispose(); }
+            finally { productionWork = null; unitWork?.Dispose(); unitWork = null; }
+        }
         internal bool Matches(WorldState world, WorldAiRules nextAi, WorldProductionRules nextProduction, WorldTurnRules nextTurns) =>
-            ReferenceEquals(state, world) && ReferenceEquals(ai, nextAi) && ReferenceEquals(production, nextProduction) && ReferenceEquals(turns, nextTurns);
-        internal bool Advance()
+            MatchesSource(world) && ReferenceEquals(ai, nextAi) && ReferenceEquals(production, nextProduction) && ReferenceEquals(turns, nextTurns);
+        protected override bool AdvanceCore()
         {
             if (Result != null) return true;
             PlanningScope.ReadyForPlanning(state);
@@ -90,7 +95,7 @@ public static partial class WorldAi
             using (RuleMetrics.Measure("ai.unitWork")) complete = unitWork.Advance();
             if (!complete) return false;
             if (unitWork.Result!.Candidates.Count > 0) { Result = new(attempt!, unitWork.Result); return true; }
-            unitWork = null; return false;
+            unitWork.Dispose(); unitWork = null; return false;
         }
     }
 

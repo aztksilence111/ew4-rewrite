@@ -235,8 +235,19 @@ public sealed class ExtensionScriptRuntime : IRuleScriptRuntime
     private static Script NewScript() => new(CoreModules.Basic | CoreModules.Table | CoreModules.String | CoreModules.Math)
     { Options = { DebugPrint = _ => { } } };
 
-    public void ValidateHandler(string file, string function) => Execute(file, function,
-        new("validation", null, null, 1, 1, 0, new Dictionary<string, long>()), new(1), true);
+    private readonly HashSet<(string File, string Function)> validatedHandlers = new();
+    public void ValidateHandler(string file, string function)
+    {
+        // Validation uses this runtime's private compiled bytes and a fixed,
+        // detached context. Runtime calls still receive a fresh VM every time.
+        lock (validatedHandlers)
+        {
+            if (validatedHandlers.Contains((file, function)))
+            { RuleMetrics.Count("content.lua.handlerValidationReuse"); return; }
+            Execute(file, function, new("validation", null, null, 1, 1, 0, new Dictionary<string, long>()), new(1), true);
+            if (validatedHandlers.Count < 4096) validatedHandlers.Add((file, function));
+        }
+    }
     public RuleScriptResult Run(string file, string function, RuleScriptContext context, Ew4Random random) => Execute(file, function, context, random, false);
     private RuleScriptResult Execute(string file, string function, RuleScriptContext context, Ew4Random random, bool validateOnly, ConditionTrace? trace = null)
     {

@@ -203,7 +203,7 @@ public static partial class PlayerAi
         new(command == null ? null : new(world.Revision, unit.Id, world.AiRandomState, world.AiRandomState,
             new[] { new AiCandidate<WorldAiCommand>(command, 1) }), unit.Id, reached);
 
-    private static PlayerAiStep PlanTask(WorldState world, UnitState unit, PlayerAiTask task, WorldAiRules ai)
+    private static IEnumerable<PlayerAiStep?> PlanTaskSequence(WorldState world, UnitState unit, PlayerAiTask task, WorldAiRules ai)
     {
         var draft = task.Draft;
         var order = Order(unit);
@@ -214,33 +214,43 @@ public static partial class PlayerAi
             int? target = targets.Skip(reached ? 1 : 0).Select(c => (int?)c).FirstOrDefault();
             var strike = WorldAi.StrikeCandidates(world, unit.Id, ai).OrderByDescending(c => c.Score).FirstOrDefault();
             if (draft.Policy is not ("manual" or "retreat") && strike != null && strike.Score > 0)
-                return TaskStep(world, unit, strike.Action, reached);
-            if (target.HasValue) return TaskStep(world, unit, GoalMove(world, unit, target.Value, ai), reached);
-            return TaskStep(world, unit, null, reached);
+            { yield return TaskStep(world, unit, strike.Action, reached); yield break; }
+            WorldAiCommand? command = null;
+            if (target.HasValue)
+                foreach (var next in GoalMoveSequence(world, unit, target.Value, ai))
+                { command = next; if (next == null) yield return null; }
+            yield return TaskStep(world, unit, command, reached); yield break;
         }
         var area = new HashSet<int>(MissionArea(world, draft));
         if (area.Contains(unit.Cell) && draft.Policy == "retreat") {
             var retreat = Retreat(world, unit, ai, area);
-            if (retreat != null) return TaskStep(world, unit, retreat);
+            if (retreat != null) { yield return TaskStep(world, unit, retreat); yield break; }
         }
         if (area.Contains(unit.Cell) && draft.Policy is not ("manual" or "retreat")) {
             var strike = WorldAi.StrikeCandidates(world, unit.Id, ai).OrderByDescending(c => c.Score).FirstOrDefault();
-            if (strike != null && strike.Score > 0) return TaskStep(world, unit, strike.Action);
+            if (strike != null && strike.Score > 0) { yield return TaskStep(world, unit, strike.Action); yield break; }
             var threats = world.Units.Where(u => area.Contains(u.Cell) && WorldDiplomacy.Hostile(world, unit.Owner, u.Owner, ai.NeutralCamps)).ToArray();
             if (threats.Length > 0 && draft.Policy != "hold") {
                 var map = new HexMap(world.Width, world.Height);
                 int original = threats.Min(e => map.Distance(unit.Cell, e.Cell));
                 var range = WorldActions.MovementRange(world, unit, ai.Movement);
-                var move = WorldAi.TacticalMoveCandidates(world, unit.Id, ai)
-                    .Where(c => area.Contains(c.Action.Destination) && range.TryGetValue(c.Action.Destination, out var landing) && landing.Path.All(area.Contains)
-                        && threats.Min(e => map.Distance(c.Action.Destination, e.Cell)) < original)
-                    .OrderByDescending(c => c.Score).FirstOrDefault();
-                if (move != null && move.Score > 0) return TaskStep(world, unit, move.Action);
+                AiCandidate<AiMoveCommand>? move = null;
+                foreach (var candidate in WorldAi.TacticalMoveSequence(world, unit.Id, ai))
+                {
+                    if (candidate != null && area.Contains(candidate.Action.Destination)
+                        && range.TryGetValue(candidate.Action.Destination, out var landing) && landing.Path.All(area.Contains)
+                        && threats.Min(e => map.Distance(candidate.Action.Destination, e.Cell)) < original
+                        && (move == null || candidate.Score > move.Score)) move = candidate;
+                    yield return null;
+                }
+                if (move != null && move.Score > 0) { yield return TaskStep(world, unit, move.Action); yield break; }
             }
         }
+        WorldAiCommand? stationMove = null;
         if (task.Stations.TryGetValue(unit.Id, out int station) && unit.Cell != station)
-            return TaskStep(world, unit, GoalMove(world, unit, station, ai, area.Contains(unit.Cell) ? area : null));
-        return TaskStep(world, unit, null);
+            foreach (var next in GoalMoveSequence(world, unit, station, ai, area.Contains(unit.Cell) ? area : null))
+            { stationMove = next; if (next == null) yield return null; }
+        yield return TaskStep(world, unit, stationMove);
     }
     private static WorldState UpdateDeployment(WorldState world, string owner)
     {

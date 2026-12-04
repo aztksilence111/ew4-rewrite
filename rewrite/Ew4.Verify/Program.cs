@@ -317,6 +317,18 @@ if (args.ElementAtOrDefault(1) == "--r-feedback-only")
     Console.WriteLine(JsonSerializer.Serialize(new { rFeedbackChecks = RFeedbackChecks.Run(Path.GetFullPath(args[0])), errors = 0 })); return;
 }
 
+if (args.ElementAtOrDefault(1) == "--runtime-transactions-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { transactionChecks = RuntimeTransactionChecks.Run(),
+        lifecycle = PlanningLifecycleChecks.Run(), content = PreparedScenarioContentChecks.Run(),
+        search = SearchWorkspaceChecks.Run(), errors = 0 })); return;
+}
+if (args.ElementAtOrDefault(1) == "--planning-lifecycle-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { contentChecks = PreparedScenarioContentChecks.Run(), lifecycleChecks = PlanningLifecycleChecks.Run(),
+        planningChecks = AiPlanningWorkChecks.Run(), errors = 0 })); return;
+}
+
 if (args.ElementAtOrDefault(1) == "--snapshot-only")
 {
     Console.WriteLine(JsonSerializer.Serialize(new { snapshotChecks = CombatantSnapshotChecks.Run() + ValidationReuseChecks.Run()

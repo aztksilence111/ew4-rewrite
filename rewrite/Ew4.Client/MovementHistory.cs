@@ -28,13 +28,16 @@ public sealed class MovementHistory
         moves.AddRange(saved.Moves); attackers.UnionWith(saved.Attackers);
     }
     public void Record(WorldState before, WorldState after, string unitId, int[] path, IReadOnlyList<WorldNotice>? notices = null)
+        => RecordObserved(before, after, unitId, path, notices, null);
+    internal void RecordObserved(WorldState before, WorldState after, string unitId, int[] path,
+        IReadOnlyList<WorldNotice>? notices, WorldChangeFacts? changes)
     {
         Observe(before);
-        if (EventTriggered(before, after, notices)) { Invalidate(after); return; }
+        if (EventTriggered(before, after, notices, changes)) { Invalidate(after); return; }
         List<MovementOwnerChange> owners = [];
         if (!ReferenceEquals(before.Cells, after.Cells))
         {
-            for (int cell = 0; cell < before.Cells.Count; cell++)
+            foreach (int cell in changes?.Cells ?? Enumerable.Range(0, before.Cells.Count).ToArray())
             {
                 var source = before.Cells[cell];
                 string? owner = after.Cells[cell].Owner;
@@ -47,11 +50,12 @@ public sealed class MovementHistory
                 owners.Add(new(cell, source.Owner, owner));
             }
         }
-        var unit = before.Units.Single(u => u.Id == unitId);
-        var moved = after.Units.Single(u => u.Id == unitId);
-        var remainingUnits = after.Units.Select(candidate => candidate.Id).ToHashSet(StringComparer.Ordinal);
+        var unit = changes?.OldUnits[unitId] ?? before.Units.Single(u => u.Id == unitId);
+        var moved = changes?.NewUnits[unitId] ?? after.Units.Single(u => u.Id == unitId);
+        var remainingUnits = changes == null ? after.Units.Select(candidate => candidate.Id).ToHashSet(StringComparer.Ordinal) : null;
         moves.Add(new(unitId, unit.Cell, moved.Cell, unit.RemainingMovement, path, owners.ToArray(),
-            before.Units.Where(candidate => !remainingUnits.Contains(candidate.Id)).ToArray(),
+            changes == null ? before.Units.Where(candidate => !remainingUnits!.Contains(candidate.Id)).ToArray()
+                : changes.RemovedUnits.Select(id => changes.OldUnits[id]).ToArray(),
             before.Factions.Where(f => !f.Defeated && after.Factions.Single(n => n.Id == f.Id).Defeated).Select(f => f.Id).ToArray(),
             before.Commanders.Where(c => !c.Withdrawn && after.Commanders.Single(n => n.Id == c.Id).Withdrawn).Select(c => c.Id).ToArray(), PlayerAi.Order(unit).ActionRound));
     }
@@ -68,12 +72,12 @@ public sealed class MovementHistory
                 && !(c.After == faction && (world.Cells[c.Cell].Objective || world.Cells[c.Cell].BlocksTerritoryExpansion))
                 && !WorldUnitLayers.Surface(world).Any(u => u.Id != m.Unit && u.Cell == c.Cell && u.Owner != c.Before)));
     }
-    internal static bool EventTriggered(WorldState before, WorldState after, IReadOnlyList<WorldNotice>? notices)
+    internal static bool EventTriggered(WorldState before, WorldState after, IReadOnlyList<WorldNotice>? notices, WorldChangeFacts? changes = null)
         => notices?.Any(n => n.Kind is "event.triggered" or "scenario.triggered" or "scenario.choice" or "capital.captured") == true
-            || !before.TriggeredEvents.SequenceEqual(after.TriggeredEvents)
+            || (changes?.Events ?? (!before.TriggeredEvents.SequenceEqual(after.TriggeredEvents)
             || !before.TriggeredScenarioEvents.SequenceEqual(after.TriggeredScenarioEvents)
             || before.ScenarioEventProgress.Count != after.ScenarioEventProgress.Count
-            || before.ScenarioEventProgress.Any(p => !after.ScenarioEventProgress.TryGetValue(p.Key, out var progress) || progress != p.Value);
+            || before.ScenarioEventProgress.Any(p => !after.ScenarioEventProgress.TryGetValue(p.Key, out var progress) || progress != p.Value)));
     public (WorldChange Change, int[] Path) Undo(WorldState world, string? unit = null)
     {
         var entry = Available(world, unit) ?? throw new RuleViolation("client.undo_move", "This unit has no available movement to undo");
