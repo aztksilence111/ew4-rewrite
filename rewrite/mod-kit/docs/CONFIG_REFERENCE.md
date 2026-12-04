@@ -1,5 +1,7 @@
 # 配置索引：从目标定位到文件
 
+[全部预设技能总册](porting/PRESET_SKILL_CATALOG.md)：集中查阅通用预设、原版效果、主动技能与军令，包含 JSON 和调用入口。
+
 直接编辑原值：`rewrite/EquipmentSettings.json`按款列出中文名称、价格、数值属性、旧ID归属和JSON/Lua技能引用；`rewrite/SkillSettings.json`按技能列出Id、Name及Multiplier/Bonus/Percent等实际参数。入口为equipmentSettings/skillSettings，API3；见[字段与流程](porting/NUMERIC_SETTINGS.md)。
 
 包含本次更新的游戏与作者工程已[内置全部空接口和本地说明](porting/BUILTIN_INTERFACES.md)，直接打开 `rewrite/README.md` 查找，不必逐个复制示例或手动注册。

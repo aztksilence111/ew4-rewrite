@@ -1,5 +1,7 @@
 # 现代核心重构
 
+R 1.0.0 的预设技能维护在共用规则层，Android与Windows共用。[全部预设技能总册](mod-kit/docs/porting/PRESET_SKILL_CATALOG.md)集中提供技能清单、JSON参数和注册／绑定调用。
+
 2026-11-09：[自定义 BGM 与音效接口](../reverse/R_CUSTOM_AUDIO_20261109.md)已完成源码接入，支持新增/替换 BGM、按关卡及胜负配乐、连续播放列表与点击/战斗音效映射；[最小示例](mod-kit/examples/custom-audio/README.md)可直接打包。204 项检查通过；尚未加入正式发行，Android 编译因本机缺工作负载未完成。
 
 2026-11-09：[0.2.34双端正式下载](https://github.com/aztksilence111/ew4-rewrite/releases/tag/v0.2.34-20261109)，Android ARM64＋x64通用APK code37／规则API3。本机MuMu原生x64覆盖安装，两次冷进程17.14／5.09秒进菜单，解决0.2.33转译启动停顿；保留友方运输改造及固定存档导出。四附件远端摘要通过，见[发行说明](RELEASE_0.2.34_20261109.md)和[记录](RELEASE_PROGRESS_0.2.34_20261109.md)。未做ARM64手机实机验收。

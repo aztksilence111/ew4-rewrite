@@ -1,6 +1,6 @@
 # 技能、特性与胜负规则扩展（API 1/2/3）
 
-API 3 可选 `preset` 提供装备效果引用及十二种技能预设；百分比直接写整数，数值留空时生成对应说明。见 [三步调用与全部参数](SKILL_PRESETS.md)、[将领／兵种／装备示例](../../examples/skill-presets/README.md)。需要包含新接口的宿主，旧0.2.58不识别此字段。
+R 1.0.0的API 3可选 `preset` 提供装备效果引用及十二种技能预设；百分比直接写整数，数值留空时生成对应说明。见 [三步调用与全部参数](SKILL_PRESETS.md)、[将领／兵种／装备示例](../../examples/skill-presets/README.md)。旧0.2.58不识别此字段。
 
 2026-12-01 API 3 增补：[原版效果组合](NATIVE_SKILL_COMPOSITION.md)。被动技能的 `nativeEffects` 可拼接原版 40 种类型，其中 29 种可独立调参；无需 Lua，可绑定将领、部队或装备。
 

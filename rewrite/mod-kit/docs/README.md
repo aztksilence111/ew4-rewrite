@@ -1,5 +1,7 @@
 # Mod制作与排查导航
 
+[全部预设技能总册](porting/PRESET_SKILL_CATALOG.md)：全部通用预设及稳定机制键，附可读 JSON、参数和实际调用方法。
+
 [装备完整属性与将领技能数值](porting/NUMERIC_SETTINGS.md)：每款装备一条，直接编辑名称、价格、多项数值并引用JSON/Lua技能；将领数值技能按Id、Name、Multiplier等具名字段预填原值。附[可打包示例](../examples/equipment-settings/README.md)。
 
 [通用 UI 换肤](porting/UI_PRESENTATION.md)：既有界面控件图片、按下态和布局，以及旧设备布局差量迁移；附[最小源码](../examples/ui-skin/README.md)。
