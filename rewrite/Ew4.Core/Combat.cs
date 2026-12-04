@@ -145,10 +145,10 @@ public static partial class Ew4Combat
 {
     public static string Skill(int legacyId) => "ew4.skill." + legacyId;
 
-    public static int AttackCount(Combatant unit)
+    public static int AttackCount(Combatant unit, RuleEventBus? extensions = null)
     {
         int percent = (int)((long)unit.Health * 100 / unit.MaximumHealth);
-        if ((UnitTypes.Effect(unit.Profile, "infantry") && unit.Has(Skill(15))) || unit.FullAttackRolls)
+        if ((UnitTypes.Effect(unit.Profile, "infantry") && unit.Has(Skill(15))) || unit.FullAttackRolls || SkillPresets.FullStrength(unit, extensions))
             percent = 100;
         return unit.Profile.AttackBands.Where(b => percent > b.StrictMinimumPercent)
             .OrderByDescending(b => b.StrictMinimumPercent).Select(b => b.Rolls).DefaultIfEmpty(1).First();
@@ -164,9 +164,9 @@ public static partial class Ew4Combat
             throw new RuleViolation("combat.rules", "Invalid combat rules or distance");
         var callerRandom = random;
         random = new Ew4Random(random.State);
-        var a = attacker;
-        var d = defender;
-        int ac = AttackCount(a), dc = AttackCount(d);
+        var a = SkillPresets.OwnCombat(attacker, rules.Extensions);
+        var d = SkillPresets.OwnCombat(defender, rules.Extensions);
+        int ac = AttackCount(a, rules.Extensions), dc = AttackCount(d, rules.Extensions);
         if (rules.Extensions != null)
         {
             ac = Math.Max(1, checked((int)rules.Extensions.Modify("combat.attack_count", "attack_count_add", ac, a, d, random, distance)));
@@ -177,6 +177,7 @@ public static partial class Ew4Combat
             && d.Morale != -3 && !(d.Profile.Category == "fort" && d.ConstructionTurns > 0);
         if (rules.Extensions != null) counter = counter && rules.Extensions.Modify("combat.counterattack", "counterattack", 1, a, d, random, distance) > 0;
         counter &= a.OrderCombat?.SuppressCounter != true;
+        if (counter && SkillPresets.SuppressCounter(a, rules.Extensions, random)) counter = false;
         int am = MoraleModifier(a.Morale, ac), dm = MoraleModifier(d.Morale, dc);
         int aa = am + a.AttackBonus + Math.Min(ac, rules.StarRollCap) * a.Stars;
         int da = dm + d.AttackBonus + Math.Min(dc, rules.StarRollCap) * d.Stars;
@@ -288,6 +289,7 @@ public static partial class Ew4Combat
             double protection = Math.Max(1, genericDefense) * (1 - Math.Min(.4, Math.Max(0, 1 - genericDefense) + defense));
             damage = Math.Round(basisDamage * gain * protection * (retaliation ? 1 : 1 - (source.Tactical?.MainAttackPenalty ?? 0)), 9);
         }
+        damage = SkillPresets.Damage(source, target, damage, retaliation, distance, rules.Extensions, random);
         return Math.Max(rules.MinimumDamage, checked((int)damage));
     }
 }

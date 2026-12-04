@@ -1,0 +1,12 @@
+[
+  {
+    "target": "ew4.unit.fra.line_infantry.0",
+    "mode": "append",
+    "skills": [
+      {
+        "id": "preset.crossfire",
+        "instanceId": "unit.crossfire"
+      }
+    ]
+  }
+]

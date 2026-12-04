@@ -1,5 +1,7 @@
 # 最小覆盖示例
 
+[预设技能与三种调用](skill-presets/README.md)提供水文学、教官、装备效果、百分比作战技能及负面技能的20项可读JSON定义，并演示将领、兵种、装备绑定。
+
 [装备完整属性与Lua](equipment-settings/README.md)演示同一装备的防御、回复、价格和名称，以及引用Lua被动技能和消耗品使用技能。
 
 [原版效果组合](native-skill-composition/README.md)演示用原版类型拼接新技能，并为各组成效果单独调参。

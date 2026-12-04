@@ -108,10 +108,12 @@ public static class WorldBattle
         }
         var a = CombatContext.Resolve(state, attacker, defender.Combatant.Profile.Category, rules.Context);
         var bus = rules.Combat.Extensions;
+        a = SkillPresets.Context(state, attacker, a, bus);
         if (bus?.TacticalEnabled == true) a = a with { Tactical = TacticalSkills.Resolve(state, attacker, bus), GroundMobile = TacticalSkills.Mobile(state, attacker) };
         if (!WorldUnitLayers.CanAttack(state, defender, attacker, counterattack: true))
             a = a with { Profile = a.Profile with { Traits = a.Profile.Traits.Append("no_retaliation").Distinct().ToArray() } };
         var d = CombatContext.Resolve(state, defender, attacker.Combatant.Profile.Category, rules.Context);
+        d = SkillPresets.Context(state, defender, d, bus);
         if (bus?.TacticalEnabled == true) d = d with { Tactical = TacticalSkills.Resolve(state, defender, bus), GroundMobile = TacticalSkills.Mobile(state, defender) };
         if (bus != null && bus.Skills.Values.Any(s => s.Order != null))
         {
@@ -120,8 +122,8 @@ public static class WorldBattle
         }
         var splash = SplashCombat.Target(state, attacker, defender, rules.Splash);
         CombatExchange? secondary = splash == null ? null : new(
-            CombatContext.Resolve(state, attacker, splash.Combatant.Profile.Category, rules.Context),
-            CombatContext.Resolve(state, splash, attacker.Combatant.Profile.Category, rules.Context), map.Distance(attacker.Cell, splash.Cell));
+            SkillPresets.Context(state, attacker, CombatContext.Resolve(state, attacker, splash.Combatant.Profile.Category, rules.Context), bus),
+            SkillPresets.Context(state, splash, CombatContext.Resolve(state, splash, attacker.Combatant.Profile.Category, rules.Context), bus), map.Distance(attacker.Cell, splash.Cell));
         var damage = SplashCombat.Calculate(new(a, d, distance), secondary, new Ew4Random(state.RandomState), rules.Combat, rules.Splash);
         int splashDamage = splash != null && bus?.OrdersEnabled == true ? CommandOrders.SplashDamage(state, splash, damage.SplashDamage, bus) : damage.SplashDamage;
         return new(state.Revision, attackerId, defenderId, damage.Main, splash?.Id, splashDamage);
@@ -216,6 +218,7 @@ public static class WorldBattle
             bool defenderDead = Damage(defender.Id, battle.Dealt, attacker);
             if (defenderDead) RecordKill(attacker, defender);
             else AwardUnit(defender.Id, battle.Taken);
+            bool cavalryRetained = defenderDead && UnitTypes.Any(attacker.Combatant.Profile, rules.RetainActionOnKill);
             if (Unit(attacker.Id) is UnitState survivor && !(defenderDead && UnitTypes.Any(attacker.Combatant.Profile, rules.RetainActionOnKill)))
                 SetUnit(survivor with { RemainingMovement = 0, Acted = true });
             if (defenderDead)
@@ -254,6 +257,7 @@ public static class WorldBattle
                     state = rules.Combat.Extensions.Dispatch(state, "combat.after", id, new Ew4Random(state.RandomState));
                 notices.AddRange(RuleEventBus.ChangeNotices(beforeEffects, state));
             }
+            state = SkillPresets.AfterAttack(state, attacker.Id, cavalryRetained, rules.Combat.Extensions, notices);
             var scenarioEvents = ScenarioRules.Evaluate(state, rules.Combat.Extensions?.Scripts);
             state = scenarioEvents.State; notices.AddRange(scenarioEvents.Notices);
             if (rules.PlayerCamp != null && state.Outcome == BattleOutcome.Continue && (state.ScenarioEvents.Count == 0 || state.PendingDialogue == null))
@@ -352,6 +356,7 @@ public static class WorldBattle
         {
             var unit = Unit(id);
             if (unit == null) return;
+            amount = SkillPresets.Experience(unit.Combatant, amount, rules.Combat.Extensions);
             notices.Add(new("battle.experience", id, amount));
             var track = rules.UnitProgressionByProfile.TryGetValue(unit.Combatant.Profile.Id, out var specific) ? specific : rules.UnitProgression;
             if (rules.LegacyUnitExperienceCostScaling)

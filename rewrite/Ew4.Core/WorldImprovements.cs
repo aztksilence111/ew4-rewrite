@@ -97,7 +97,8 @@ public static class WorldImprovements
             throw new RuleViolation("training.limit", "Commander or training track limit reached");
         var cost = new Resources(rules.Stages[level].MoneyToNext!.Value, 0,
             checked(unit.Support.FoodConsumption * rules.FoodMultiplier));
-        return (unit, level, CommandOrders.Discount(state, unit, "training", cost, cost, rules.Extensions));
+        return (unit, level, SkillPresets.TrainingCost(unit.Combatant,
+            CommandOrders.Discount(state, unit, "training", cost, cost, rules.Extensions), rules.Extensions));
     }
 
     public static WorldChange Train(WorldState state, long expectedRevision, string unitId, TrainingRules rules)

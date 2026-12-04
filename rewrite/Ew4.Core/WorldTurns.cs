@@ -255,6 +255,7 @@ public static class WorldTurns
         var allOccupants = workingUnits.Where(u => !WorldUnitLayers.Air(state, u)).ToLookup(u => u.Cell, u => u.Owner);
         var healers = workingUnits.Where(u => !WorldUnitLayers.Air(state, u) && u.CommanderId != null && state.Cells[u.Cell].Terrain.Active)
             .ToLookup(u => u.Cell);
+        var presetHealing = rules.Extensions?.PresetAurasEnabled == true ? SkillPresets.HealingAuras(state, rules.Extensions) : null;
         bool deaths = false;
         foreach (int cellId in selectedCells)
         {
@@ -272,9 +273,11 @@ public static class WorldTurns
                 {
                     Id = u.Id, Health = u.Combatant.Health, MaximumHealth = u.Combatant.MaximumHealth, IgnoreSiteEffects = WorldUnitLayers.Air(state, u),
                     ConstructionTurns = u.Combatant.ConstructionTurns, Acted = u.Acted, ForceRecovery = u.ForceRecovery,
-                    Shortage = state.Factions.Single(f => f.Id == faction).Shortage, HasCommander = u.CommanderId != null,
+                    Shortage = state.Factions.Single(f => f.Id == faction).Shortage,
+                    HasCommander = u.CommanderId != null || SkillPresets.FieldHealing(u.Combatant, rules.Extensions) > 0,
                     VeterancyHealing = rules.VeterancyHealing.TryGetValue(u.Veterancy, out int heal) ? heal : 0,
-                    FieldHealing = u.Support.FieldHealing, AdjacentHealing = WorldUnitLayers.Air(state, u) ? 0 : checked((int)sites.Within(u.Cell, 1)
+                    FieldHealing = checked(u.Support.FieldHealing + SkillPresets.FieldHealing(u.Combatant, rules.Extensions)),
+                    AdjacentHealing = WorldUnitLayers.Air(state, u) ? 0 : checked((presetHealing?.GetValueOrDefault(u.Id) ?? 0) + (int)sites.Within(u.Cell, 1)
                         .SelectMany(c => healers[c]).Where(h => WorldDiplomacy.Allied(state, h.Owner, u.Owner))
                         .Sum(h => (long)h.Support.AdjacentHealing)),
                     TitleHealing = u.Support.TitleHealing, Burning = u.Burning

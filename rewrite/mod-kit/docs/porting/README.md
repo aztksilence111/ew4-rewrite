@@ -1,5 +1,7 @@
 # 原版 Mod 移植到 rewrite
 
+[预设技能指南](SKILL_PRESETS.md)提供装备效果引用、水文学、教官、兵种克制、战术精通等预设的三步调用、可读参数与完整示例。
+
 事务变化观察、定向／防线规划分片及图集／图像／GPU 场景寿命见 [事务变化与场景资源](TRANSACTIONS_AND_SCENE_RESOURCES.md)。沿用现有接口即可继承，无须新增性能开关。
 
 事件模板的一次性准备、玩家／敌方规划任务的续接与取消、脚本回退及双端继承见 [内容准备与规划任务生命周期](PLANNING_AND_CONTENT_LIFECYCLE.md)。

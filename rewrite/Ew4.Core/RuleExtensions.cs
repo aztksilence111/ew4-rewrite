@@ -38,6 +38,7 @@ public sealed record ExtensionEffect
 }
 public sealed record ExtensionSkill
 {
+    public SkillPreset? Preset { get; init; }
     public string Id { get; init; } = "";
     public string NameKey { get; init; } = "";
     public string DescriptionKey { get; init; } = "";
@@ -90,11 +91,16 @@ public sealed partial class RuleEventBus
     public bool TacticalEnabled { get; }
     public bool OrdersEnabled { get; }
     public bool NativeCompositionEnabled { get; }
+    public bool PresetsEnabled { get; }
+    public bool PresetAurasEnabled { get; }
     public RuleEventBus(IReadOnlyDictionary<string, ExtensionSkill> skills, IRuleScriptRuntime? scripts = null,
         IReadOnlyDictionary<string, ExtensionStatus>? statuses = null)
     { Skills = skills; Scripts = scripts; Statuses = statuses ?? new Dictionary<string, ExtensionStatus>();
         TacticalEnabled = skills.Values.Any(s => s.Maneuver != null || s.TerritoryAura != null || s.RecoveryNetwork != null);
         NativeCompositionEnabled = skills.Values.Any(s => s.NativeEffects.Count > 0);
+        PresetsEnabled = skills.Values.Any(s => s.Preset != null);
+        PresetAurasEnabled = skills.Values.Any(s => s.Preset?.EquipmentEffects is { } e
+            && (e.AdjacentAttack > 0 || e.AdjacentDefense > 0 || e.AdjacentHealing > 0));
         OrdersEnabled = skills.Values.Any(s => s.Order != null); }
 
     public static IReadOnlyList<SkillSlot> Slots(Combatant unit) => unit.Profile.SkillSlots.Concat(unit.SkillSlots.Count > 0

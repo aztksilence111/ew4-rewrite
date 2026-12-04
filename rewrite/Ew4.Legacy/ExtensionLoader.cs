@@ -16,6 +16,7 @@ public sealed partial class ExtensionLoader
     { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver { Modifiers = { info => {
             if (info.Type == typeof(SkillSlot)) info.Properties.Single(p => p.Name == "nativeEffects").ShouldSerialize = (_, value) => value != null;
+            if (info.Type == typeof(SkillPreset) || info.Type == typeof(PresetEquipmentEffects)) info.NumberHandling = JsonNumberHandling.Strict;
         } } } };
     public RuleEventBus Bus { get; }
     public string Revision { get; }
@@ -83,7 +84,7 @@ public sealed partial class ExtensionLoader
         return JsonSerializer.Deserialize<T>(data, caseSensitiveKeys ? new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = false } : Json)
             ?? throw new RuleViolation("extension.json", "Missing JSON value");
     }
-    public static ExtensionLoader Load(Func<string, byte[]> read, CountryCatalog? countries = null)
+    public static ExtensionLoader Load(Func<string, byte[]> read, CountryCatalog? countries = null, bool correctOriginalEquipment = true)
     {
         countries ??= CountryCatalog.Load(read);
         byte[] bytes;
@@ -263,6 +264,7 @@ public sealed partial class ExtensionLoader
                 if (skill.NativeEffects.Any(e => skill.NativeSkills.Contains(e.Type)))
                     throw new RuleViolation("extension.native_effects", "Duplicate type across nativeEffects and nativeSkills: " + skill.Id);
                 TacticalSkills.Validate(skill, m.ApiVersion);
+                SkillPresets.Validate(skill, m.ApiVersion);
                 CommandOrders.Validate(skill, m.ApiVersion);
                 if (skill.Cost.Money < 0 || skill.Cost.Industry < 0 || skill.Cost.Food < 0) throw new RuleViolation("extension.cost", skill.Id);
                 foreach (var e in skill.Effects)
@@ -303,6 +305,28 @@ public sealed partial class ExtensionLoader
         if (m.ItemBindings != null && m.ApiVersion < 2) throw new RuleViolation("extension.version", "Item bindings require API 2");
         ValidateItems(items, skills);
         items = items.Select(b => b with { Skills = b.Skills?.Select(s => NativeSkillComposition.Bind(s, skills)).ToArray() }).ToArray();
+        if (skills.Values.Any(s => s.Preset != null))
+        {
+            // Resolve equipment data once, under the same content fingerprint.
+            // Imported Mod XML and numeric/item overrides are the actual source.
+            var presetCatalog = new Lazy<LegacyItemTradingCatalog>(() => {
+                var xml = read("original/def_item.xml"); loaded["original/def_item.xml"] = xml;
+                return LegacyItemTradingCatalog.Read(Encoding.UTF8.GetString(xml), correctOriginalEquipment: correctOriginalEquipment);
+            });
+            Equipment PresetItem(string id)
+            {
+                if (!int.TryParse(id.AsSpan(9), out int number) || !presetCatalog.Value.Items.TryGetValue(number, out var definition))
+                    throw new RuleViolation("preset.equipment", "Unknown equipment item: " + id);
+                var item = equipmentSettings?.Apply(definition.Equipment) ?? definition.Equipment;
+                if (items.SingleOrDefault(b => b.Target == id) is { } binding)
+                    item = item with { Effect = binding.ReplaceLegacyEffect ? "" : item.Effect,
+                        AdditionalEffects = binding.ReplaceLegacyEffect ? null : item.AdditionalEffects,
+                        Value = binding.Value ?? item.Value, TargetCategory = binding.TargetCategory == null ? item.TargetCategory
+                            : binding.TargetCategory == "all" ? null : binding.TargetCategory };
+                return item;
+            }
+            foreach (string id in skills.Keys.ToArray()) skills[id] = ResolvePreset(skills[id], PresetItem);
+        }
         foreach (var binding in units.Concat(commanders))
         {
             if (binding == null || string.IsNullOrWhiteSpace(binding.Target) || binding.Mode is not ("append" or "replace" or "remove"))

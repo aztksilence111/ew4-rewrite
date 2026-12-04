@@ -117,6 +117,7 @@ public static partial class WorldAi
             if (AttackLegality.Check(true, true, unit.Combatant.ConstructionTurns, unit.Acted, unit.Morale.Effective,
                 map.Distance(unit.Cell, target.Cell), unit.Combatant.Profile.MinimumRange, unit.Combatant.MaximumRange) != AttackBlock.None) continue;
             long score = AiTactics.AttackScore(attacker, Facts(state, target, rules), Site(state, unit.Cell, rules), Site(state, target.Cell, rules), false, rules.Tactics);
+            score = SkillPresets.TargetScore(target.Combatant, score, rules.Movement.Extensions);
             result.Add(new(new(state.Revision, unit.Id, target.Id), AiTactics.StrikeScore(score, attacker, rules.Tactics)));
         }
         return result;
@@ -182,6 +183,7 @@ public static partial class WorldAi
                 long attackScore = AiTactics.AttackScore(Facts(scoreState, scoreUnit, rules), Facts(projected, targetUnit, rules),
                     Site(scoreState, scoreUnit.Cell, rules), Site(projected, targetUnit.Cell, rules), false, rules.Tactics);
                 long combined = AiMovement.MoveAttackScore(facts, attackScore, unit.Combatant.Health, unit.Combatant.MaximumHealth, rules.MoveScoring);
+                combined = SkillPresets.TargetScore(targetUnit.Combatant, combined, rules.Movement.Extensions);
                 if (combined > 0 && (combo == null || combined > combo.Score)) combo = new(new(state.Revision, unit.Id, cellId, targetUnit.Id), combined);
             }
             yield return null;

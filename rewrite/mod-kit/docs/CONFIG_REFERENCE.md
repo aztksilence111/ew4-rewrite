@@ -49,6 +49,7 @@ API 3 的 `geography` 引用 `rewrite/geography.json`，配置禁行山地/海�
 | 物品/装备外置效果 | extension.json的itemBindings，apiVersion:2；target/skills/useSkill/replaceLegacyEffect/value | ExtensionLoader.ConfigureItem；Ew4Commander.Attach；ConsumableItems.Use；[字段与模板](porting/ITEM_EFFECTS.md) |
 | 原版技能倍率/概率/折扣/成长 | extension.json的legacySkillParameters，apiVersion:2；JSON的schema:1/skills | LegacySkillParameters；[29技能参数模板](../examples/legacy-skill-parameters/README.md) |
 | 拼接原版效果组成新技能 | API 3 skills 定义的 nativeEffects；每项 type / parameters | [接口](porting/NATIVE_SKILL_COMPOSITION.md)；[示例](../examples/native-skill-composition/README.md) |
+| 预设技能与装备效果引用 | API 3 skills 定义的 preset；type和具名整数参数 | [定义与三步调用](porting/SKILL_PRESETS.md)；[20项可读示例](../examples/skill-presets/README.md) |
 | 上将派遣名额 | extension.json的deploymentLimits，apiVersion:2；JSON的schema:1/limits，支持剧本ID及`*` | ClientContent.Start；RosterDeployment；[字段、模板及存档规则](../examples/deployment-limits/README.md) |
 | 召唤/传送/范围/状态/移动力 | apiVersion:2；skills效果及statuses状态定义 | RuleEventBus.ApplyEffect/MovementBudget/ExpireStatuses；[制作步骤](porting/README.md)、[六技能示例](../examples/common-skills/README.md) |
 | 动态技能数量/顺序/坐标 | extension.json的unitBindings/commanderBindings/presentation | ExtensionLoader.PatchCatalog；Ew4SkillUI.layout；不限制将领四槽 |

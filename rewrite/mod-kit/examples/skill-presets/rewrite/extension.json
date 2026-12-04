@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "apiVersion": 3,
+  "skills": [
+    "rewrite/definitions/preset-skills.json"
+  ],
+  "commanderBindings": "rewrite/definitions/commander-bindings.json",
+  "unitBindings": "rewrite/definitions/unit-bindings.json",
+  "itemBindings": "rewrite/definitions/item-bindings.json"
+}

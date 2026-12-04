@@ -412,6 +412,7 @@ public static class WorldActions
         foreach (var unit in units)
         {
             var actor = MovementActorFor(unit, context.Actor.Camp);
+            if (SkillPresets.IgnoreRivers(unit.Combatant, configuration.Extensions)) actor = actor with { IgnoreRivers = true };
             if (configuration.Extensions != null)
             {
                 int budget = Math.Max(configuration.Extensions.MovementBudget(unit.Combatant),unit.ExtensionMovementLimit??0);

@@ -1,0 +1,12 @@
+[
+  {
+    "target": "ew4.item.8",
+    "replaceLegacyEffect": true,
+    "skills": [
+      {
+        "id": "preset.drum",
+        "instanceId": "preset_drum"
+      }
+    ]
+  }
+]

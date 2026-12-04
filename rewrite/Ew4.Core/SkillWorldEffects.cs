@@ -204,7 +204,7 @@ public sealed partial class RuleEventBus
 
     public int MovementBudget(Combatant unit)
     {
-        double budget = unit.Profile.Movement;
+        double budget = checked(unit.Profile.Movement + SkillPresets.Movement(unit, this));
         foreach (var (skill, slot) in Bound(unit).Where(p => p.Skill.Kind == "passive"))
             foreach (var effect in skill.Effects.Where(e => e.Event == "movement.modify"
                 && (e.TargetTag == null || unit.Profile.Traits.Contains(e.TargetTag))

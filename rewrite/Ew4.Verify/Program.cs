@@ -1,5 +1,9 @@
 using System.Text.Json;
 using Ew4.Core;
+if (args.ElementAtOrDefault(1) == "--skill-presets-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { skillPresetChecks = SkillPresetChecks.Run(Path.GetFullPath(args[0])), errors = 0 })); return;
+}
 if (args.ElementAtOrDefault(1) == "--execution-context-only")
 {
     Console.WriteLine(JsonSerializer.Serialize(new { executionContext = ExecutionContextChecks.Run(),
@@ -589,7 +593,7 @@ extensionChecks += ItemExtensionChecks.Run(root);
 extensionChecks += DeploymentLimitChecks.Run(root);
 int commanderDialogueChecks = CommanderDialogueChecks.Run(root);
 extensionChecks += UnitTypeChecks.Run(root);
-int commonSkillChecks = CommonSkillChecks.Run(root) + PassiveInterfaceChecks.Run(root);
+int commonSkillChecks = CommonSkillChecks.Run(root) + PassiveInterfaceChecks.Run(root) + SkillPresetChecks.Run(root);
 int legacySkillParameterChecks = LegacySkillParameterChecks.Run(root);
 int scenarioRuleChecks = ScenarioRuleChecks.Run(root);
 int mapColorChecks = MapColorChecks.Run(root);

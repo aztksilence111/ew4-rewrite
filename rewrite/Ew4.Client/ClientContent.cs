@@ -59,7 +59,7 @@ public sealed partial class ClientContent
         }
         Countries = CountryCatalog.Load(read);
         reportProgress?.Invoke("加载 Mod 扩展与脚本");
-        Extensions = ExtensionLoader.Load(read, Countries);
+        Extensions = ExtensionLoader.Load(read, Countries, correctOriginalEquipment: correctItems);
         ArmyCapacity = ArmyCapacityConfiguration.Read(read);
         Diplomacy = DiplomacyConfiguration.Read(read);
         reportProgress?.Invoke("初始化单位、将领与道具");

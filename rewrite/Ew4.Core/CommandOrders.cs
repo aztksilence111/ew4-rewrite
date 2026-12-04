@@ -562,6 +562,7 @@ public static partial class CommandOrders
     public static (MovementCell[] Cells, MovementActor Actor) MovementContext(WorldState w, UnitState u,
         (MovementCell[] Cells, MovementActor Actor) context, RuleEventBus? bus)
     {
+        if (SkillPresets.IgnoreRivers(u.Combatant, bus)) context = (context.Cells, context.Actor with { IgnoreRivers = true });
         if (bus?.OrdersEnabled != true || !TacticalSkills.Mobile(w, u)) return context;
         var grants = u.Orders.Where(g => !g.MarkerOnly && Live(w, u, g, bus) && !g.Pending).Select(g => (Grant: g, Rule: GrantRule(bus.Skills[g.Skill], g)))
             .Select(p => p.Rule.Plan == "different_type_terrain" && p.Grant.Stage == 1 ? (p.Grant, Rule: p.Rule with { Bonus = new() { Waivers = new[] { "mountain", "forest" } } }) : p).ToArray();

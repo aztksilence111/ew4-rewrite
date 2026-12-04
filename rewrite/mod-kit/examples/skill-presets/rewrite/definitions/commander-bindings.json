@@ -1,0 +1,16 @@
+[
+  {
+    "target": "ew4.commander.1",
+    "mode": "append",
+    "skills": [
+      {
+        "id": "preset.instructor",
+        "instanceId": "commander.instructor"
+      },
+      {
+        "id": "preset.hydrology",
+        "instanceId": "commander.hydrology"
+      }
+    ]
+  }
+]

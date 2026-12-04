@@ -81,6 +81,7 @@ public sealed record MovementActor
     public bool Transport { get; init; }
     public bool Geography { get; init; }
     public int FreeRiverCrossings { get; init; }
+    public bool IgnoreRivers { get; init; }
     public int FullBudget { get; init; }
     public int Remaining { get; init; }
 }
@@ -374,7 +375,7 @@ public static class Movement
             if(to.LandCostCap is {} cap)cost=Math.Min(cost,Math.Max(1,cap));
         }
         if ((actor.Transport && from.Sea != to.Sea)
-            || ((to.RiverEdges & (1 << enteringEdge)) != 0 && (to.BridgeEdges & (1 << enteringEdge)) == 0))
+            || (!actor.IgnoreRivers && (to.RiverEdges & (1 << enteringEdge)) != 0 && (to.BridgeEdges & (1 << enteringEdge)) == 0))
             cost = actor.FullBudget;
         return Math.Max(cost, to.MinimumEntryCost);
     }
