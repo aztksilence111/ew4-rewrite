@@ -24,6 +24,15 @@ const runtime=path.resolve(process.argv[2]);
       for(let i=0;i<4;i++){resources.touch('visible');resources.endFrame();}
       check(!libraries.has('hidden')&&libraries.has('visible'),'Budget eviction removed visible atlas or retained old atlas');
       resources.reset();check(!resources.entries.size&&!libraries.size,'Scene reset retained a library');
+      resources.budget=4096;resources.begin();
+      const sharedAtlas={width:32,height:32};library('shared-first',sharedAtlas);library('shared-second',sharedAtlas);
+      check(resources.bytes===4096&&resources.textures.size===1,'Shared atlas was charged more than once');
+      for(let i=0;i<4;i++)resources.endFrame();
+      check(libraries.has('shared-first')&&libraries.has('shared-second'),'Shared atlas caused unnecessary budget eviction');
+      resources.drop('shared-first');check(resources.bytes===4096,'Dropping one owner undercounted the shared atlas');
+      library('shared-second',{width:16,height:16});
+      check(resources.bytes===1024&&resources.entries.size===1,'Replacing a library retained the previous atlas charge');
+      resources.reset();check(resources.bytes===0&&resources.textures.size===0,'Scene reset retained atlas accounting');
       const canvas=document.createElement('canvas'),draw=new Ew4Pixi.Context(canvas),source=document.createElement('canvas');
       source.width=source.height=16;const cpu=source.getContext('2d');cpu.fillStyle='#f00000';cpu.fillRect(0,0,16,16);
       for(let cycle=0;cycle<25;cycle++){
