@@ -48,17 +48,19 @@ public sealed partial class ClientGame
                 if (active.Human)
                 {
                     if (active.Id != current.Session.PlayerFaction || !(PlayerAi.Pending(world) || PlayerAi.Automatic(world))) break;
+                    using var playerTransaction = PlanningScope.BeginContentStep(content.Extensions.Bus,
+                        rules.Ai, production, rules.Turns, rules.Battle);
                     if (compact && resumable && PlayerAi.Pending(world))
                     {
-                        if (pendingPlayerStep == null || !pendingPlayerStep.Matches(world, rules.Ai))
-                        { ClearPendingAiStep(); pendingPlayerStep = new(world, rules.Ai, PlanningInputOwnership.HostSession); }
+                        if (pendingPlayerStep == null || !pendingPlayerStep.Matches(world, rules.Ai, production, rules.Turns))
+                        { ClearPendingAiStep(); pendingPlayerStep = new(world, rules.Ai, PlanningInputOwnership.HostSession, production, rules.Turns); }
                         bool complete;
                         do { complete = pendingPlayerStep.Advance(); }
                         while (!complete && timer.ElapsedMilliseconds < AiBatchBudgetMilliseconds);
                         if (!complete || timer.ElapsedMilliseconds >= AiBatchBudgetMilliseconds) break;
                         var plan = pendingPlayerStep.Result!;
                         ClearPendingAiStep();
-                        Commit(PlayerAi.ExecuteStep(world, plan, rules.Ai, rules.Battle, rules.Turns));
+                        Commit(PlayerAi.ExecuteStep(world, plan, rules.Ai, rules.Battle, rules.Turns, production));
                         movementHistory.Invalidate(Require().Session.World);
                     }
                     else

@@ -35,9 +35,12 @@ public sealed partial class ClientGame
             Commit(PlayerAi.BeginEnd(world, world.Revision, rules.Turns, rules.Ai));
             return null;
         }
-        var step = PlayerAi.PlanStep(world, rules.Ai);
+        var production = rules.Production[world.ActiveFaction];
+        using var transaction = PlanningScope.BeginContentStep(content.Extensions.Bus,
+            rules.Ai, production, rules.Turns, rules.Battle);
+        var step = PlayerAi.PlanStep(world, rules.Ai, production, rules.Turns);
         var combat = presentation && step.Plan != null ? AiCombat(world, step.Plan) : null;
-        Commit(PlayerAi.ExecuteStep(world, step, rules.Ai, rules.Battle, rules.Turns));
+        Commit(PlayerAi.ExecuteStep(world, step, rules.Ai, rules.Battle, rules.Turns, production));
         movementHistory.Invalidate(Require().Session.World);
         return combat;
     }

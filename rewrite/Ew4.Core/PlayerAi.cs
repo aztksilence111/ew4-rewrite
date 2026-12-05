@@ -35,7 +35,7 @@ public sealed record PlayerAiControl
     public PlayerAiTask[]? Tasks { get; init; }
     public PlayerAiControl Copy() => this with { Queue = Queue.ToArray(), Draft = Draft.Copy(), Tasks = Tasks?.Select(t => t.Copy()).ToArray() };
 }
-public sealed record PlayerAiStep(AiUnitPlan? Plan, string? Unit, bool Reached = false);
+public sealed record PlayerAiStep(AiUnitPlan? Plan, string? Unit, bool Reached = false, AiProductionPlan? Production = null);
 
 public static partial class PlayerAi
 {
@@ -280,32 +280,53 @@ public static partial class PlayerAi
         return Change(world, control with { EndingTurn = true, Queue = queue, Steps = 0 });
     }
 
-    public static PlayerAiStep PlanStep(WorldState world, WorldAiRules ai)
+    public static PlayerAiStep PlanStep(WorldState world, WorldAiRules ai, WorldProductionRules? production = null, WorldTurnRules? turns = null)
     {
-        using var planning = PlanningScope.Begin(ai);
-        using var work = new StepWork(world, ai);
+        using var planning = production != null && turns != null ? PlanningScope.Begin(ai, production, turns) : PlanningScope.Begin(ai);
+        using var work = new StepWork(world, ai, production: production, turns: turns);
         while (!work.Advance()) { }
         return work.Result!;
     }
-    internal sealed class StepWork(WorldState source, WorldAiRules ai, PlanningInputOwnership ownership = PlanningInputOwnership.Caller)
+    internal sealed class StepWork(WorldState source, WorldAiRules ai, PlanningInputOwnership ownership = PlanningInputOwnership.Caller,
+        WorldProductionRules? production = null, WorldTurnRules? turns = null)
         : PlanningWork<PlayerAiStep>(source, ownership)
     {
         private IEnumerator<PlayerAiStep?>? sequence;
-        internal bool Matches(WorldState world, WorldAiRules rules) => MatchesSource(world) && ReferenceEquals(ai, rules);
+        internal bool Matches(WorldState world, WorldAiRules rules, WorldProductionRules? nextProduction = null, WorldTurnRules? nextTurns = null) =>
+            MatchesSource(world) && ReferenceEquals(ai, rules) && ReferenceEquals(production, nextProduction) && ReferenceEquals(turns, nextTurns);
         protected override bool AdvanceCore()
         {
-            using var planning = PlanningScope.Begin(ai);
-            sequence ??= PlanStepSequence(State, ai).GetEnumerator();
+            using var planning = production != null && turns != null ? PlanningScope.Begin(ai, production, turns) : PlanningScope.Begin(ai);
+            sequence ??= PlanStepSequence(State, ai, production, turns).GetEnumerator();
             if (!sequence.MoveNext()) throw new InvalidOperationException("Player planning did not complete");
             Result = sequence.Current;
             return Result != null;
         }
         protected override void Release() { sequence?.Dispose(); sequence = null; }
     }
-    private static IEnumerable<PlayerAiStep?> PlanStepSequence(WorldState world, WorldAiRules ai)
+    private static IEnumerable<PlayerAiStep?> PlanStepSequence(WorldState world, WorldAiRules ai,
+        WorldProductionRules? production, WorldTurnRules? turns)
     {
         Ready(world, world.Revision);
         if (!Pending(world)) throw new RuleViolation("player_ai.inactive", "尚未开始回合托管");
+        AiProductionPlan? attempt = null;
+        if (Automatic(world) && production != null && turns != null && !WorldDiplomacy.Dormant(world, world.ActiveFaction, ai.NeutralCamps))
+        {
+            using var work = WorldAi.ProductionSequence(world, ai, production, turns).GetEnumerator();
+            while (work.MoveNext())
+            {
+                if (work.Current == null) { yield return null; continue; }
+                attempt = work.Current; break;
+            }
+            if (attempt == null) throw new InvalidOperationException("Player production sequence did not complete");
+            if (attempt.Command != null) { yield return new(null, null, Production: attempt); yield break; }
+            world = PlanningScope.WithAiRandomState(world, attempt.FinalRandomState);
+        }
+        foreach (var step in PlanUnitStepSequence(world, ai))
+            yield return step == null ? null : step with { Production = attempt };
+    }
+    private static IEnumerable<PlayerAiStep?> PlanUnitStepSequence(WorldState world, WorldAiRules ai)
+    {
         var control = Control(world);
         if (control.Queue.Length == 0) { yield return new(null, null); yield break; }
         string id = control.Queue[0];
@@ -343,10 +364,23 @@ public static partial class PlayerAi
         yield return new(command == null ? null : new(world.Revision, id, world.AiRandomState, world.AiRandomState,
             new[] { new AiCandidate<WorldAiCommand>(command, 1) }), id, reached);
     }
-    public static WorldChange ExecuteStep(WorldState world, PlayerAiStep step, WorldAiRules ai, WorldBattleRules battle, WorldTurnRules turns)
+    public static WorldChange ExecuteStep(WorldState world, PlayerAiStep step, WorldAiRules ai, WorldBattleRules battle, WorldTurnRules turns,
+        WorldProductionRules? production = null)
     {
         Ready(world, world.Revision);
         if (!Pending(world)) throw new RuleViolation("player_ai.inactive", "Player AI is stopped");
+        if (step.Production is { } attempt)
+        {
+            if (!Automatic(world) || production == null || attempt.ExpectedRevision != world.Revision || attempt.InitialRandomState != world.AiRandomState)
+                throw new RuleViolation("player_ai.stale_production", "Player production plan no longer matches this turn");
+            if (attempt.Command != null)
+            {
+                if (step.Plan != null || step.Unit != null) throw new RuleViolation("player_ai.production_selection", "Production and unit actions must commit separately");
+                var produced = WorldAi.ExecuteProduction(world, attempt, production, ai);
+                return produced with { State = Reconcile(produced.State) };
+            }
+            world = PlanningScope.WithAiRandomState(world, attempt.FinalRandomState);
+        }
         var control = Control(world);
         if (step.Unit == null)
         {

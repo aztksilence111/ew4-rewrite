@@ -99,12 +99,18 @@ public static partial class WorldAi
         throw new InvalidOperationException("Production sequence did not complete");
     }
 
-    private static IEnumerable<AiProductionPlan?> ProductionSequence(WorldState state, WorldAiRules ai,
+    internal static IEnumerable<AiProductionPlan?> ProductionSequence(WorldState state, WorldAiRules ai,
         WorldProductionRules production, WorldTurnRules turns)
     {
         using var validationDiagnostic = RuleMetrics.Measure("ai.production.validate");
         var faction = WorldActions.Ready(state, state.Revision);
         ai.Validate(); production.Validate(); turns.Validate();
+        // Global player control shares production while explicit tasks and
+        // already used human units retain their positions and action budget.
+        var assigned = faction.Human && faction.PlayerAi is { AutoBattle: true } control
+            ? PlayerAi.Tasks(control).SelectMany(t => t.Draft.Units).ToHashSet(StringComparer.Ordinal) : null;
+        bool AvailableUnit(UnitState unit) => assigned == null || !unit.Acted
+            && PlayerAi.Order(unit).ActionRound != state.Round && !assigned.Contains(unit.Id);
         validationDiagnostic?.Dispose();
         using var constructionDiagnostic = RuleMetrics.Measure("ai.production.construction");
         if (EmergencyDisbandCandidate(state, ai, production) is { } disband)
@@ -117,7 +123,7 @@ public static partial class WorldAi
             {
                 if (state.Cells.Any(c => c.Owner == faction.Id && c.BuildingKind == building.Key)
                     || !building.Value.Recruitment.Any(r => faction.Recruitment.ContainsKey(r.Id))) continue;
-                var builder = state.Units.Where(u => u.Owner == faction.Id && state.Cells[u.Cell].Environment == 0)
+                var builder = state.Units.Where(u => u.Owner == faction.Id && AvailableUnit(u) && state.Cells[u.Cell].Environment == 0)
                     .OrderBy(u => u.Cell).ThenBy(u => u.Id, StringComparer.Ordinal).FirstOrDefault(u => WorldConstruction.CanBuild(state, u.Id, building.Key, extensions: ai.Movement.Extensions));
                 if (builder != null)
                 {
@@ -195,13 +201,13 @@ public static partial class WorldAi
         }
 
         // Availability is derived from configured offers and legal world sites, never legacy byte slots.
-        var installationUnits = state.Units.Where(u => u.Owner == faction.Id && !u.Acted && u.Combatant.ConstructionTurns == 0
+        var installationUnits = state.Units.Where(u => u.Owner == faction.Id && AvailableUnit(u) && !u.Acted && u.Combatant.ConstructionTurns == 0
             && state.Cells[u.Cell].Environment == 0).OrderBy(u => u.Cell).ThenBy(u => u.Id, StringComparer.Ordinal).ToArray();
         Dictionary<string, string[]> BuildInstallations() => installationUnits.ToDictionary(u => u.Id, u => production.Installations
             .Where(p => WorldSupportActions.CanBuildInstallationValidated(state, faction, u, p.Value)).Select(p => p.Key).ToArray(), StringComparer.Ordinal);
         var upgradeSites = production.BuildingUpgrades == null ? Enumerable.Empty<int>() : owned.Where(i => state.Cells[i].Environment == 0
             && WorldImprovements.CanUpgradeBuildingValidated(state, faction, i, production.BuildingUpgrades));
-        var transportUnits = production.Transport == null ? Enumerable.Empty<UnitState>() : state.Units.Where(u => u.Owner == faction.Id
+        var transportUnits = production.Transport == null ? Enumerable.Empty<UnitState>() : state.Units.Where(u => u.Owner == faction.Id && AvailableUnit(u)
             && !state.Cells[u.Cell].Terrain.Sea && state.Cells[u.Cell].Environment == 0 && Coastal(u.Cell)
             && WorldSupportActions.CanBuyTransportValidated(state, faction, u, production.Transport)).OrderBy(u => u.Cell).ThenBy(u => u.Id, StringComparer.Ordinal);
         // Callback-enabled paths retain their original eager evaluation order.
@@ -254,7 +260,7 @@ public static partial class WorldAi
                         int? destination = null;
                         if (!WorldUnitLayers.Enabled(state) && At(cell).Length >= state.Limits.UnitsPerCell)
                         {
-                            foreach (var unit in At(cell).Where(u => u.Owner == faction.Id && u.RemainingMovement > 0 && u.Morale.Effective != -3
+                            foreach (var unit in At(cell).Where(u => u.Owner == faction.Id && AvailableUnit(u) && u.RemainingMovement > 0 && u.Morale.Effective != -3
                                 && !production.HoldBehaviors.Contains(u.Behavior)))
                             {
                                 var range = WorldActions.MovementRange(state, unit, ai.Movement);

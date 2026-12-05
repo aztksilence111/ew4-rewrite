@@ -1,5 +1,16 @@
 using System.Text.Json;
 using Ew4.Core;
+if (args.ElementAtOrDefault(1) == "--player-production-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { playerProductionChecks = PlayerAiProductionChecks.Run(Path.GetFullPath(args[0]), Path.GetFullPath(args[2])), errors = 0 })); return;
+}
+if (args.ElementAtOrDefault(1) == "--player-production-regression")
+{
+    string project = Path.GetFullPath(args[0]);
+    Console.WriteLine(JsonSerializer.Serialize(new { playerAiChecks = PlayerAiChecks.Run(project), taskChecks = PlayerAiTaskChecks.Run(),
+        autoBattleChecks = AutoBattleChecks.Run(), productionChecks = AiWorldProductionChecks.Run(project),
+        armyCapacityChecks = ArmyCapacityChecks.Run(project), planningChecks = PlanningLifecycleChecks.Run(), errors = 0 })); return;
+}
 if (args.ElementAtOrDefault(1) == "--original-animations-only")
 {
     Console.WriteLine(JsonSerializer.Serialize(new { originalAnimationChecks = OriginalAnimationChecks.Run(Path.GetFullPath(args[0]), Path.GetFullPath(args[2])), errors = 0 })); return;

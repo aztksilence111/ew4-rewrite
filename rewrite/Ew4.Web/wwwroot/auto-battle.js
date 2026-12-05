@@ -11,7 +11,7 @@
       const header=el('header','auto-battle-header'),title=el('h2','','自动战斗');title.id='auto-battle-title';
       this.closeButton=el('button','auto-battle-close');this.closeButton.type='button';this.closeButton.title=this.closeButton.ariaLabel='返回战场';this.closeButton.onclick=()=>this.close();header.append(title,this.closeButton);
       this.status=el('p','auto-battle-status');this.status.id='auto-battle-status';this.status.setAttribute('role','status');
-      const help=el('p','auto-battle-help','有任务时执行任务，无任务时自动推进。');
+      const help=el('p','auto-battle-help','自动招军和建设，有任务时执行任务，无任务时自动推进。');
       this.choices=el('div','auto-battle-choices');this.choices.setAttribute('role','radiogroup');this.choices.setAttribute('aria-label','自动回合数');this.options=[1,2,5,10,0].map(turns=>{
         const b=el('button','auto-battle-option',turns?turns+'回合自动':'永久自动');b.type='button';b.dataset.turns=turns;b.setAttribute('role','radio');b.onclick=()=>{this.selectedTurns=turns;this.sync();};this.choices.append(b);return b;
       });
