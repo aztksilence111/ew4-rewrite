@@ -125,7 +125,7 @@ async function prepareMapFonts(next,preferences=settings){
 const menus = new Ew4Menus.Menus({rpc,button,uiImage,countryImage,labels:labelImage,text:(value,font,color,width,align,options)=>originalTextRenderer?.element(value,font,color,width,align,options)||document.createTextNode(value),prose:(...args)=>originalTextRenderer.prose(...args),detail:detailWindow,start,loadLibrary,image,animation,libraries,notice,main:showMain,
   get portraits(){return window.ew4Portraits;},get manifest(){return manifest;},get catalog(){return catalog;},state:()=>state,refreshCatalog:async()=>{catalog=await rpc('catalog');},tutorialUi,popup:popupOpen,load:(slot,mode)=>load(slot,mode),deploy:(unit,commander)=>act('deploy',{unit,commander}),act,
   updateResources:resources=>{const player=state?.factions.find(f=>f.id===state.playerFaction);if(player){player.resources=resources;refreshResources();}},
-  refresh:async()=>{if(state&&!$('play').hidden){await installState(await rpc('action',{op:'state',revision:state.revision}));}},get menuArt(){return menuArt;},closeDetail,acquisitionEffect});
+  refresh:async()=>{if(state&&!$('play').hidden){await installState(await rpc('action',{op:'state',revision:state.revision}));}},get menuArt(){return menuArt;},closeDetail,acquisitionEffect,particleEffect});
 window.ew4Portraits=new Ew4PortraitGallery.Library({notice,changed:()=>{imageRevision++;requestRender();},panelChanged:()=>menus.refreshCommanderSkinPanel?.(),countryName:id=>catalog?.countries?.[id]?.name||manifest?.strings['name_'+id]||id,original:name=>{const atlas=['princesses_hd','commanders1_hd','commanders2_hd'].find(a=>manifest?.atlases[a]?.[name]);return '/content/ui/'+(atlas?atlas+'/'+name:'image_ui_hd/button_add_generals.png');},updated:()=>{if(menus.data&&!$('hq-screen').hidden)menus.drawRoster();}});
 window.ew4ItemTextures=new Ew4ItemGallery.Library({notice,original:name=>'/content/ui/image_item_hd/'+encodeURIComponent(name)});
 let chosenScenario, chosenCountry, countryChoices = [], showGrid = false, selectedAt = 0;
@@ -633,8 +633,17 @@ async function installState(next, center = false, move = null, measurement = nul
   if(navigationSource)scheduleMovementNavigation(navigationSource);
 }
 function playAttachedEffects(previous,next){
-  const oldUnits=new Map(previous.units.map(u=>[u.id,u])),units=new Map(next.units.map(u=>[u.id,u])),upgraded=new Set(),healed=new Set(),commanders=new Set(),speed=Math.sqrt(settings.speed);
+  const oldUnits=new Map(previous.units.map(u=>[u.id,u])),units=new Map(next.units.map(u=>[u.id,u])),upgraded=new Set(),healed=new Set(),commanders=new Set(),victories=new Set(),built=new Set(),speed=Math.sqrt(settings.speed);
   for(const notice of next.notices||[]){
+    effects?.notices(notice,previous,next,point,speed);
+    if(notice.kind==='battle.kill'&&notice.target&&!victories.has(notice.target)){
+      const unit=units.get(notice.target);
+      if(unit&&next.factions.find(f=>f.id===unit.owner)?.human){const p=point(unit.cell);effects?.timeline('getrefresh',p.x,p.y,{speed});victories.add(unit.id);}
+    }
+    if(['building.constructed','installation.built','building.upgraded'].includes(notice.kind)||notice.kind==='unit.recruited'&&units.get(notice.subject)?.category==='fort'){
+      const unit=units.get(notice.subject)||oldUnits.get(notice.subject),cell=notice.kind==='building.upgraded'?Number(notice.subject):unit?.cell??Number(notice.value);
+      if(Number.isInteger(cell)&&next.cells[cell]&&!built.has(cell)){const p=point(cell);effects?.effect('effect_build.xml',p.x,p.y,{speed});built.add(cell);}
+    }
     if(notice.kind==='building.constructed'){
       const unit=units.get(notice.subject),profile=unit&&visualProfile(unit);
       if(profile?.motions.build){const now=performance.now();battlefield.unitMotions.set(unit.id,{action:'build',started:now,playing:true,until:now+1000});}
@@ -736,7 +745,7 @@ async function playCombat(combat,destroyed=new Set(),measurement=null){
     const part=parts.find(p=>p.partLayer===layer)||parts.find(p=>p.partLayer==null);if(!part)continue;
     const profile=effects.attackProfile(part,layer),lib=libraries.get(profile?.library);if(!lib)continue;
     const facing=unitPoint(target).x<unitPoint(unit).x?-1:1;
-    const plan=effects.attackPlan(profile,lib,unit.category,facing,speed);if(!plan.duration)continue;
+    const plan=effects.attackPlan(profile,lib,unit.category,facing,speed,target.category);if(!plan.duration)continue;
     plans.push({id,targetId,damage,critical,unit,target,profile,facing,...plan});
   }
   // Source windups differ (artillery 1.7s, fortress 0s). Align the actual
@@ -745,6 +754,7 @@ async function playCombat(combat,destroyed=new Set(),measurement=null){
   for(const plan of plans)plan.delay=firstShot-plan.firstShot;
   const impactAt=Math.max(0,...plans.map(p=>p.delay+p.hitAt));
   const started=performance.now();
+  if(combat.offensiveProc){const unit=state.units.find(u=>u.id===combat.attacker);if(unit){const p=unitPoint(unit);effects?.timeline('assaultart',p.x,p.y,{speed,started});}}
   await Promise.all(plans.map(async plan=>{
     const {id,targetId,damage,critical,unit,target,profile,facing,timeline,segments,delay}=plan;
     facings.set(id,facing);
@@ -762,6 +772,7 @@ async function playCombat(combat,destroyed=new Set(),measurement=null){
     await presentationDelay(Math.max(0,started+impactAt-performance.now()));
     if(!(aiRunning&&skipAi)){
       damageNumbers?.add(damage,critical,q.x,q.y,speed);
+      if(id===combat.attacker&&combat.defensiveProc)effects?.timeline('defenseart',q.x,q.y,{speed});
       if(measurement&&id===combat.attacker)movementDiagnostics.mark(measurement,'damageQueued');
       if(destroyed.has(targetId))beginDeath(targetId);
       playImpact(profile,target,damage,facing,speed);
@@ -1301,10 +1312,28 @@ function acquisitionEffect(body,current){
   const canvas=document.createElement('canvas');canvas.width=152*2;canvas.height=184*2;
   Object.assign(canvas.style,{position:'absolute',left:'0',top:'-27px',width:'152px',height:'184px',pointerEvents:'none',zIndex:'3'});body.append(canvas);
   const particles=new Ew4Effects.Effects(effects.api,effects.data),draw=canvas.getContext('2d');
-  particles.effect('effect_getgeneral.xml',76,92);
+  const hd=settings.hd&&effects.data.definitions['effect_getgeneral_hd.xml'];
+  particles.effect(hd?'effect_getgeneral_hd.xml':'effect_getgeneral.xml',76,92,{scale:hd ? .5 : 1});
   const frame=time=>{
     if(!current()){particles.dispose();canvas.remove();return;}
     draw.setTransform(2,0,0,2,0,0);draw.clearRect(0,0,152,184);particles.frame(draw,time);
+    if(particles.instances.length)requestAnimationFrame(frame);else{particles.dispose();canvas.remove();}
+  };
+  requestAnimationFrame(frame);
+}
+function particleEffect(host,current,name){
+  if(!effects||!host)return;
+  const canvas=document.createElement('canvas'),size=180,ratio=2;
+  canvas.className='original-particle-effect';
+  canvas.width=canvas.height=size*ratio;
+  Object.assign(canvas.style,{position:'absolute',left:'50%',top:'50%',width:size+'px',height:size+'px',transform:'translate(-50%,-50%)',pointerEvents:'none',zIndex:'5'});
+  host.append(canvas);
+  const particles=new Ew4Effects.Effects(effects.api,effects.data),draw=canvas.getContext('2d');
+  const hd=settings.hd&&particles.data.definitions[name.replace('.xml','_hd.xml')],file=hd?name.replace('.xml','_hd.xml'):name;
+  particles.effect(file,size/2,size/2,{scale:hd ? .5 : 1});
+  const frame=time=>{
+    if(!current()||!host.isConnected){particles.dispose();canvas.remove();return;}
+    draw.setTransform(ratio,0,0,ratio,0,0);draw.clearRect(0,0,size,size);particles.frame(draw,time);
     if(particles.instances.length)requestAnimationFrame(frame);else{particles.dispose();canvas.remove();}
   };
   requestAnimationFrame(frame);
@@ -1931,7 +1960,7 @@ async function initializeClient(){
     const buildInfo=await startupJson('/build-info.json');
     performanceLog.build=buildInfo.source.slice(0,12)+'/'+(c.build||'unknown').slice(0,8)+'/'+(c.buildVariant||'unknown');
     fx.elements??=presentation.elements;fx.sounds=[...new Set([...fx.sounds,...presentation.sounds])];
-    effects?.dispose();effects=new Ew4Effects.Effects({image,sprite,animation,libraries,get manifest(){return manifest;},volume:()=>settings.sound,audio:audioConfiguration},fx,visuals);
+    effects?.dispose();effects=new Ew4Effects.Effects({image,sprite,animation,libraries,loadLibrary,requestFrame:requestRender,error:error=>notice(error.message),get manifest(){return manifest;},volume:()=>settings.sound,audio:audioConfiguration},fx,visuals);
     effects.setVisible(appVisible&&!document.hidden);
     await effects.preloadSounds(presentation.sounds);
     Ew4Startup.pending('战斗图像与界面');

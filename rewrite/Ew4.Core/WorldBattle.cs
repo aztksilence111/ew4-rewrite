@@ -348,7 +348,7 @@ public static class WorldBattle
             string type = victim.Combatant.Profile.Id;
             kills[type] = checked((kills.TryGetValue(type, out long prior) ? prior : 0) + 1);
             state = state with { Factions = state.Factions.Select(f => f.Id == faction.Id ? faction with { Kills = kills } : f).ToArray() };
-            notices.Add(new("battle.kill", killer.Owner));
+            notices.Add(new("battle.kill", killer.Owner) { Target = killer.Id });
             AwardCommander(killer.Id, Worth(victim), true);
         }
 

@@ -461,10 +461,15 @@
         this.markerScale=(nativeSize+(compactSize-nativeSize)*blend)/24/this.zoom;
       }
       this.syncMorale();
-      this.animated=arrowActive||!!this.selection||this.visibleUnits.some(u=>badgeAlpha(u,this.state,300)!==1||!this.badgeOnly&&(this.api.effects?.motion(this.api.effects.profile(u.profile,this.factions.get(u.owner)),'ready',1)?.loop===true||this.moraleTransitions.has(u.id)||this.unitMotions.get(u.id)?.playing||u.burning>0||u.category==='fort'&&u.health>0&&u.maxHealth-u.health>=80||flagAnimated(u,this.state)&&this.factions.get(u.owner)?.flag&&!this.factions.get(u.owner)?.flagImage))||
+      this.facilityAnimations=this.badgeOnly?[]:this.visibleCells.flatMap(({site,p})=>{
+        if(!site.active||site.buildingConstructionTurns>0||!['industry','stable'].includes(site.buildingKind))return [];
+        const name=(site.buildingKind==='industry'?'factory':'stable')+' '+((site.buildingStyle??1)===1?'west':'east')+' '+Math.max(1,site.buildingLevel);
+        return this.api.effects?.data.elements?.[name]?[{name,p}]:[];
+      });
+      this.animated=arrowActive||!!this.selection||this.facilityAnimations.length>0||this.visibleUnits.some(u=>badgeAlpha(u,this.state,300)!==1||!this.badgeOnly&&(this.api.effects?.motion(this.api.effects.profile(u.profile,this.factions.get(u.owner)),'ready',1)?.loop===true||this.moraleTransitions.has(u.id)||this.unitMotions.get(u.id)?.playing||u.burning>0||u.category==='fort'&&u.health>0&&u.maxHealth-u.health>=80||flagAnimated(u,this.state)&&this.factions.get(u.owner)?.flag&&!this.factions.get(u.owner)?.flagImage))||
         this.visibleCells.some(({site,cell})=>site.active&&(objectiveMarker(site,this.stationed.get(cell))||!this.badgeOnly&&facilityFlagAnimated(site,this.state)&&this.factions.get(site.owner)?.flag&&!this.factions.get(site.owner)?.flagImage&&!this.stationed.has(cell)));
       // Grid covers the ground/buildings, while units, flags and portraits stay above it.
-      this.staticGround();this.grid();this.objectives();this.units();this.flags();this.unitMarkers();this.labels();this.highlights();this.playerOrders();this.tutorialArrow();this.scheduleCityLabels();this.scheduleUnitMarkers();
+      this.staticGround();this.grid();this.facilityEffects();this.objectives();this.units();this.flags();this.unitMarkers();this.labels();this.highlights();this.playerOrders();this.tutorialArrow();this.scheduleCityLabels();this.scheduleUnitMarkers();
     }
     async prewarm(state,map,rect){
       const generation=this.sceneGeneration||0;
@@ -935,6 +940,9 @@
         }
         if(!farms&&c.installationKind)this.api.sprite('buildings',({trench:'defense_moat.png',fence:'defense_fences.png',bunker:'defense_bunker.png'})[c.installationKind],p.x,p.y,1,this.draw);
       }
+    }
+    facilityEffects(){
+      for(const {name,p} of this.facilityAnimations||[])this.api.effects?.element?.(name,p.x,p.y,this.time,this.draw);
     }
     objectives(){
       const lib=this.api.libraries.get('anim_smoke');if(!lib)return;

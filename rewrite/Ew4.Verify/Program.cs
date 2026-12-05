@@ -1,5 +1,9 @@
 using System.Text.Json;
 using Ew4.Core;
+if (args.ElementAtOrDefault(1) == "--original-animations-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { originalAnimationChecks = OriginalAnimationChecks.Run(Path.GetFullPath(args[0]), Path.GetFullPath(args[2])), errors = 0 })); return;
+}
 if (args.ElementAtOrDefault(1) == "--skill-presets-only")
 {
     Console.WriteLine(JsonSerializer.Serialize(new { skillPresetChecks = SkillPresetChecks.Run(Path.GetFullPath(args[0])), errors = 0 })); return;

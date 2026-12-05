@@ -1,5 +1,7 @@
 # EW4 rewrite
 
+R 1.0.1 的原版战术／附属动画与作者调用见 [发行说明](rewrite/RELEASE_1.0.1_20261205.md) 和 [动画接口](rewrite/mod-kit/docs/porting/ANIMATION_CUES.md)。
+
 [全部预设技能总册](rewrite/mod-kit/docs/porting/PRESET_SKILL_CATALOG.md)集中列出 R 共用层技能、参数、可读 JSON 和注册／绑定调用方法。
 
 2026-12-04：[R 1.0.0 正式双端下载](https://github.com/aztksilence111/ew4-rewrite/releases/tag/v1.0.0-20261204)，Android ARM64＋x64通用APK code73与Windows x64独立Web。本版正式加入12种可选预设技能和20项可读JSON定义，附[将领／兵种／装备调用指南](rewrite/mod-kit/docs/porting/SKILL_PRESETS.md)。保留原版内容、Mod导入和双端存档导出导入，沿用原正式包ID与MT签名。见[发行说明](rewrite/RELEASE_1.0.0_20261204.md)。

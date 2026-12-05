@@ -441,6 +441,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             counterLayer = WorldUnitLayers.AttackLayer(world, world.Units.Single(u => u.Id == preview.Defender), world.Units.Single(u => u.Id == preview.Attacker), true),
             damage = preview.Main.DefenderDamage, counterDamage = preview.Main.AttackerDamage,
             critical = preview.Main.OffensiveProc && !preview.Main.DefensiveProc, counterCritical = false,
+            offensiveProc = preview.Main.OffensiveProc, defensiveProc = preview.Main.DefensiveProc,
             splashTarget = preview.SplashTarget, splashDamage = preview.SplashDamage },
             deferMoveNavigation: movedPath != null && command.DeferMoveNavigation);
     }

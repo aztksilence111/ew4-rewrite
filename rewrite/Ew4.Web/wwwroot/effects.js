@@ -252,20 +252,23 @@
     dispose(){this.disposed=true;this.clear();try{this.native?.releaseSounds(this.nativeSession);}catch(_){}this.buffers.clear();if(this.context&&this.context.state!=='closed')this.context.close().catch(()=>{});}
   }
   class Effects {
-    constructor(api,data,visuals){this.api=api;this.data=data;this.visuals=new UnitVisuals(api.manifest||{profiles:{}},data,visuals);this.instances=[];this.tints=new Map();this.sounds=new ShortAudio(api.volume,data.sounds,api.audio?.sounds);this.voices=this.sounds.voices;this.audio=this.sounds.buffers;this.trails=new Map();this.serial=1;}
+    constructor(api,data,visuals){this.api=api;this.data=data;this.visuals=new UnitVisuals(api.manifest||{profiles:{}},data,visuals);this.instances=[];this.tints=new Map();this.sounds=new ShortAudio(api.volume,data.sounds,api.audio?.sounds);this.voices=this.sounds.voices;this.audio=this.sounds.buffers;this.trails=new Map();this.serial=1;this.generation=0;}
     profile(id,faction){return this.visuals.resolve(id,faction);}
     parts(profile,sea){return this.visuals.parts(profile,sea);}
     attackProfile(profile,layer){return this.visuals.attack(profile,layer);}
     profileLibraries(profile){return this.visuals.libraries(profile);}
-    motion(profile,action,facing){const source=this.visuals.definition(typeof profile==='string'?this.data.bindings[profile]:profile?.visualMotion),side=facing<0?'left':'right';
-      return source?.motions.find(m=>m.type===action&&Number(m.index||0)===0&&(m.dir===side||(!m.dir||m.dir==='all')));}
+    motion(profile,action,facing,index=0){const source=this.visuals.definition(typeof profile==='string'?this.data.bindings[profile]:profile?.visualMotion),side=facing<0?'left':'right';
+      const find=i=>source?.motions.find(m=>m.type===action&&Number(m.index||0)===i&&(m.dir===side||(!m.dir||m.dir==='all')));
+      return find(index)||(index?find(0):undefined);}
     firstEvent(name){const events=this.data.timelines[name];return events?.length?Math.min(...events.map(e=>Number(e.at)||0)):null;}
     lastEvent(name){const events=this.data.timelines[name];return events?.length?Math.max(...events.map(e=>Number(e.at)||0)):null;}
-    attackPlan(profile,lib,category,facing,speed){
-      const firing=this.motion(profile,'attack',facing),timeline=(firing?.effect||'')+(facing<0?' left':' right'),last=this.lastEvent(timeline),segments=[];
+    attackPlan(profile,lib,category,facing,speed,targetCategory){
+      // Native 5b6a8: gun attacks use index 1 against naval/fort targets.
+      const index=profile.stats?.weapon==='gun'&&['naval','fort'].includes(targetCategory)?1:0;
+      const firing=this.motion(profile,'attack',facing,index),timeline=(firing?.effect||'')+(facing<0?' left':' right'),last=this.lastEvent(timeline),segments=[];
       let visualDuration=0,duration=0,attackBasis=0;
       for(const action of ['attack','reload','finish']){
-        const motion=this.motion(profile,action,facing),name=motion?.name||profile.motions[action],item=lib.byName.get(name);if(!item)continue;
+        const motion=action==='attack'?firing:this.motion(profile,action,facing),name=motion?.name||profile.motions[action],item=lib.byName.get(name);if(!item)continue;
         const rate=speed*Number(motion?.speed||1),length=item.duration/lib.fps*1000/rate;
         const basis=action==='attack'&&last!=null?Math.min(length,(last+.2+(category==='artillery'?.2:0))*1000/speed):length;
         if(!segments.length)attackBasis=basis;
@@ -274,7 +277,7 @@
       }
       return {segments,timeline,visualDuration,duration,attackBasis,hitAt:last==null?attackBasis:Math.max(attackBasis,(last+.2)*1000/speed),firstShot:(this.firstEvent(timeline)??0)*1000/speed};
     }
-    clear(){this.instances=[];this.trails.clear();this.sounds.clear();}
+    clear(){this.generation++;this.instances=[];this.trails.clear();this.sounds.clear();}
     preloadSounds(files){return this.sounds.preload(files);}
     unlockAudio(){return this.sounds.unlock();}
     setVisible(visible){this.sounds.setVisible(visible);}
@@ -283,8 +286,44 @@
     moveSound(profile,category,sea){this.sound(sea?'sfx_naval.wav':category==='cavalry'?(profile?.unitIndex===9?'sfx_armourmove.wav':'sfx_cavalrymove.wav'):'sfx_leg.wav');}
     timeline(name,x,y,options={}){
       const events=this.data.timelines[name];if(!events)return 0;
-      const instance={x,y,events,started:options.started??performance.now(),speed:options.speed||1,scale:options.scale||1,done:new Set(),emitters:[],get particles(){return this.emitters.flatMap(e=>e.particles);},seed:this.serial++};
+      const instance={x,y,events,started:options.started??performance.now(),speed:options.speed||1,scale:options.scale||1,layer:options.layer,done:new Set(),emitters:[],get particles(){return this.emitters.flatMap(e=>e.particles);},seed:this.serial++};
       this.instances.push(instance);return this.lastEvent(name)*1000/instance.speed;
+    }
+    animation(library,name,x,y,options={}){
+      return this.play({animation:{library,name}},x,y,options);
+    }
+    play(cue,x,y,options={}){
+      if(typeof cue==='string')cue={timeline:cue};
+      const events=cue.timeline?this.data.timelines[cue.timeline]:null;
+      const libraries=cue.animation?[cue.animation.library]:(events||[]).filter(e=>e.type==='animation').map(e=>e.res);
+      const missing=[...new Set(libraries)].filter(library=>!this.api.libraries.has(library));
+      if(missing.length&&this.api.loadLibrary){
+        const generation=this.generation;
+        Promise.all(missing.map(library=>this.api.loadLibrary(library))).then(()=>{if(generation===this.generation){this.play(cue,x,y,options);this.api.requestFrame?.();}}).catch(error=>this.api.error?.(error));
+        return 0;
+      }
+      if(cue.timeline)return this.timeline(cue.timeline,x,y,options);
+      if(cue.effect)return this.effect(cue.effect,x,y,options);
+      if(cue.animation){
+        const {library,name}=cue.animation;
+        if(!this.api.libraries.get(library)?.byName.has(name))return 0;
+        const event={type:'animation',res:library,name,at:0,hscale:1,vscale:1};
+        this.instances.push({x,y,events:[event],started:options.started??performance.now(),speed:options.speed||1,scale:options.scale||1,
+          layer:options.layer,done:new Set(),emitters:[],seed:this.serial++});
+        return this.api.libraries.get(library).byName.get(name).duration/this.api.libraries.get(library).fps*1000/(options.speed||1);
+      }
+      return 0;
+    }
+    notices(notice,previous,next,point,speed=1){
+      const configured=this.data.noticeCues?.[notice.kind];if(!configured)return;
+      for(const cue of Array.isArray(configured)?configured:[configured]){
+        const id=cue.unit==='target'?notice.target:notice.subject;
+        const unit=next.units.find(u=>u.id===id)||previous.units.find(u=>u.id===id);
+        if(cue.profile&&unit?.profile!==cue.profile||cue.category&&unit?.category!==cue.category)continue;
+        const cell=cue.cell==='subject'?Number(notice.subject):cue.cell==='value'?Number(notice.value):unit?.cell;
+        if(!Number.isInteger(cell)||!next.cells[cell]?.active)continue;
+        const p=point(cell);this.play(cue,p.x+Number(cue.x||0),p.y+Number(cue.y||0),{speed,scale:cue.scale||1,layer:cue.layer});
+      }
     }
     effect(name,x,y,options={}){const instance={x,y,events:[{type:'effect',name,at:0}],started:options.started??performance.now(),speed:options.speed||1,scale:options.scale||1,layer:options.layer,continuous:options.continuous,emissionLife:options.emissionLife,done:new Set(),emitters:[],get particles(){return this.emitters.flatMap(e=>e.particles);},seed:this.serial++};this.instances.push(instance);return instance;}
     trail(id,x,y,grade,sea,time,visible=true,speed=1,options=null){

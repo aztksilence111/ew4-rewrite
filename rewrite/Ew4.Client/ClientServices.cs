@@ -92,6 +92,7 @@ public sealed partial class ClientGame
             counterLayer = WorldUnitLayers.AttackLayer(projected, projected.Units.Single(u => u.Id == preview.Defender), projected.Units.Single(u => u.Id == preview.Attacker), true),
             damage = preview.Main.DefenderDamage, counterDamage = preview.Main.AttackerDamage,
             critical = preview.Main.OffensiveProc && !preview.Main.DefensiveProc, counterCritical = false,
+            offensiveProc = preview.Main.OffensiveProc, defensiveProc = preview.Main.DefensiveProc,
             splashTarget = preview.SplashTarget, splashDamage = preview.SplashDamage };
     }
 }

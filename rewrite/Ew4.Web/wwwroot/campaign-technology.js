@@ -42,11 +42,14 @@
     upgrade.onclick=async()=>{
       if(pending||upgrade.disabled||!layout.current())return;
       pending=true;render();
-      try{data=await this.api.rpc('technology',{op:'upgrade',group:chapter.id-1,slot:selected,revision:data.revision});}
+      let unlocked;
+      try{data=await this.api.rpc('technology',{op:'upgrade',group:chapter.id-1,slot:selected,revision:data.revision});unlocked=data.entries.find(e=>e.slot===selected);}
       catch(error){
         if(layout.current())this.api.notice(error.message);
         try{data=await this.api.rpc('technology',{group:chapter.id-1});}catch(refreshError){if(layout.current())this.api.notice(refreshError.message);}
-      }finally{pending=false;if(layout.current()){render();upgrade.focus({preventScroll:true});}}
+      }finally{pending=false;if(layout.current()){render();upgrade.focus({preventScroll:true});
+        if(unlocked){const cell=grid.querySelector('[data-slot="'+unlocked.slot+'"][data-level="'+unlocked.level+'"]');this.api.particleEffect?.(cell,()=>layout.current(),'effect_unlocktech.xml');}
+      }}
     };
     const render=()=>{
       if(!layout.current())return;

@@ -1,5 +1,7 @@
 # 现代核心重构
 
+R 1.0.1 补齐攻防战术与附属动画、原备用攻击及建筑烟雾。发行说明见 [1.0.1](RELEASE_1.0.1_20261205.md)，原版资源通知绑定与片段调用见 [动画接口](mod-kit/docs/porting/ANIMATION_CUES.md)。
+
 R 1.0.0 的预设技能维护在共用规则层，Android与Windows共用。[全部预设技能总册](mod-kit/docs/porting/PRESET_SKILL_CATALOG.md)集中提供技能清单、JSON参数和注册／绑定调用。
 
 2026-11-09：[自定义 BGM 与音效接口](../reverse/R_CUSTOM_AUDIO_20261109.md)已完成源码接入，支持新增/替换 BGM、按关卡及胜负配乐、连续播放列表与点击/战斗音效映射；[最小示例](mod-kit/examples/custom-audio/README.md)可直接打包。204 项检查通过；尚未加入正式发行，Android 编译因本机缺工作负载未完成。

@@ -67,6 +67,7 @@ internal static class ResourceValidation
         foreach (var (_, label) in manifest["ui"]!["labels"]!.AsObject()) Need("client/" + (string)label!["file"]!);
         if (files.Contains("client/unit-visuals.json"))
             UnitVisualConfiguration.Validate(ModFiles.Object(read("client/unit-visuals.json")), manifest, ModFiles.Object(read("client/effects.json")), read);
+        AnimationCueConfiguration.Check(ModFiles.Object(read("client/effects.json")), manifest, read);
         foreach (var (id, country) in content.Countries.Countries)
         {
             if (country.FlagImage != null) { Need(country.FlagImage); continue; }
