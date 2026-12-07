@@ -1,6 +1,19 @@
-# 全局国家表与 BTL 国家 ID 扩展
+# 添加国家、设置默认资源与写入剧本
 
-国家地块颜色可用本表 `color` 设置；新增势力与阵营地图各自的配色入口见[地块颜色指南](MAP_COLORS.md)。
+包内位置：`assets/www/content/countries.json`。
+
+在 APK 中修改这些文件，保存后签名安装。配置内部的资源引用按示例填写。
+
+国家表定义国名、旗帜、领土色和默认兵种。剧本中的参战国家另在 BTL 中设置，两处通过国家 ID 关联。国家地块颜色使用本表的 `color`；局中势力和阵营地图配色见[地块颜色指南](MAP_COLORS.md)。
+
+## 制作顺序
+
+1. 在 `client/countries.json` 添加唯一国家 ID，填写国名和所需资源。
+2. 为该国选择战斗兵种 `unitVariant` 和兵模外观 `visualVariant`。
+3. 在剧本 BTL 中引用该 ID；长 ID 使用下文的 CNTR 工具写入。
+4. 封包、新开局，检查选国、旗帜、招募和事件引用。
+
+## 国家 ID 怎样命名
 
 全局定义位于 `client/countries.json`，独立于所有剧本。源码位置为 `rewrite/data/client/countries.json`。国家 ID 是唯一、非空的字符串，可以用中文、数字、空格、标点或长名称，不限三个字母，也没有 15 字节或 128 字符上限；不接受控制字符，整个 JSON 有 2 MiB 预算。ID 按原字符串精确匹配、区分大小写，不会自动截断或规范化；配置字段名使用下述固定大小写。ID 是稳定引用，显示国名用 `name` 修改，发布后改 ID 需要同步所有引用并新开局。
 
@@ -33,15 +46,19 @@
 | `visualVariant` | `client/unit-visuals.json.variants` 的兵模外观键，独立于战斗属性 |
 | `aliases` | 可选的旧 ID 到规范 ID 映射；目标必须直接存在，禁止链式或覆盖现有国家键 |
 
-国家定义省略的外观/兵种项沿用剧本或模板默认值。旗帜、战斗变体与兵模变体是资源引用，仍需满足各自资源格式；国家 ID 可以自由命名，不需要将它们也改成同一个名称。战斗数值在 `legacy/units.json.units`，面板显示在 `client/manifest.json.profiles`，修改数值时同步显示配置。
+国家定义省略的外观／兵种项沿用剧本或模板默认值。国家 ID、旗帜键、战斗变体和兵模变体分别填写各自的引用。例如国家可命名为 `my.republic`，同时使用 `fra` 旗帜和另一套兵模。
+
+战斗数值在 `legacy/units.json.units`，面板显示在 `client/manifest.json.profiles`。修改数值时同步显示配置。
 
 内置表含 43 个原版身份。覆盖包中的 `countries.json` 替换整张表，需要保留正在使用的国家定义；不是增量合并。推荐复制内置表再增改。重复键、无效资源和不存在的战斗配置会在加载或打包时失败。
 
 内置及原资源转换器生成的表可能含 `sourceSha256`，绑定 `def_army.xml` 和 `stringtable_cn.ini`。源哈希不符时忽略这张自动生成表，防止把原版默认身份强加给旧 Mod。作者自行维护的表可以移除 `sourceSha256`；保留时应在重导入后更新。不要在旧 XML 重新转换后期望保留手工修改过的转换产物。
 
-## 完整 ID 写入 BTL：CNTR v1
+## 把完整 ID 写入 BTL：CNTR v1
 
-原版 BTL 主体的 country 字段固定 16 字节，只能存 15 字节 UTF-8 文本和结束符。本次不扩大原记录，不移动地块/兵力/设施段，而是在同一个 `.btl` 文件尾部增加 **CNTR v1 必需块**。完整 ID 实际保存在文件里，不依赖外部别名；国家名称及默认资源仍从全局国家表读取。
+原 BTL 主体的 `country` 字段使用 16 字节，其中最多 15 字节为 UTF-8 文本。较长 ID 通过同一 `.btl` 尾部的 **CNTR v1 扩展块**保存；原有地块、兵力和设施记录位置保持不变。游戏从 CNTR 读取完整 ID，再从全局国家表取得名称和默认资源。
+
+### 导出、修改、写回
 
 在工具包根运行，源文件保持原剧本名：
 
@@ -69,7 +86,9 @@
 
 已有 CNTR 时 export 导出现有完整表；apply 替换该块；strip 只移除 CNTR，保留 JURI、VICT 和未知可选块。所有命令保留原主体字节。主体修改后，旧 `baseSha256` 会使加载失败，应重新导出、核对并写入。旧原版 APK、旧 rewrite 和旧编辑器不支持此必需块；不要依赖它们保存尾部。原版资源未自动批量重写。
 
-二进制容器沿用 [JURI 协议](BTL_JURISDICTIONS.md)：原 BTL v2 主体后接 `EW4XBTL\0` 容器，块 tag 为 `CNTR`，版本为 1，flags 为 1，payload 为上述 UTF-8 JSON，最多 2 MiB。源哈希排除整个扩展容器。未知版本、重复块/键、截断、主体哈希不符、缺项/重复国家和越界事件行均拒绝。
+### 工具开发：二进制格式
+
+容器沿用 [JURI 协议](BTL_JURISDICTIONS.md#二进制协议)：原 BTL v2 主体后接 `EW4XBTL\0` 容器，块 tag 为 `CNTR`，版本为 1，flags 为 1，payload 为上述 UTF-8 JSON，最多 2 MiB。源哈希排除整个扩展容器。未知版本、重复块／键、截断、主体哈希不符、缺项／重复国家和越界事件行均会报错。
 
 ## 外部别名与事件复用
 
@@ -93,6 +112,8 @@
 
 全局国家字典不是参战名单。新增定义不会自动参战，也不提供初始领土。开局参与者及其顺序来自 BTL 的势力记录；玩家先行动，其余保持记录顺序；局中创建势力追加末尾。普通 AI 与跳过批次都沿用本局保存的势力顺序，国家表重排和加入未用国家不改变排序。
 
-CNTR 修改或国家规则配置变更应重新 pack/import 并新开局，Mod 逻辑指纹会隔离新旧版本存档。普通无 CNTR 的原版 BTL 与原 ID 继续支持，新增内置国家表不改原版开局指纹。API：`/api/country-registry` 返回 `schema/countries/aliases`；`/api/catalog` 含国家定义和别名；`/api/countries` 仍只返回所选剧本的可选国家。
+修改 CNTR 或国家规则后保存回 APK 后签名安装，新开局检查参战名单与引用。同一 Mod 保留固定进度目录；已有战局使用其保存的国家与部署，并经过兼容检查，见[进度继承](SAVE_PROGRESS.md)。普通 BTL 可以继续使用原来的短 ID。
+
+开发接口：`/api/country-registry` 返回 `schema/countries/aliases`，`/api/catalog` 包含国家定义和别名，`/api/countries` 返回所选剧本的可选国家。
 
 参考[最小示例](../../examples/global-countries/README.md)及[兵模接口](UNIT_VISUALS.md)。

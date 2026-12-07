@@ -17,4 +17,4 @@
 
 支持真实编码为 MP3、OGG、WAV 的单文件资源，引用不带目录，大小写须完全一致。跨端优先 MP3 BGM、PCM WAV 短音效；具体 OGG 编码取决于系统解码器。无需修改 `rewrite/extension.json`。接口沿用当前 API 3 资源包，新增字段须使用包含此接口的 R 版；旧版本不能识别新字段。
 
-完整格式见 音乐配置（原工程路径：`../../data/client/music/README.md`） 与 音效配置（原工程路径：`../../data/client/sounds/README.md`）。
+完整格式见 [音乐配置](../../data/client/music/README.md) 与 [音效配置](../../data/client/sounds/README.md)。

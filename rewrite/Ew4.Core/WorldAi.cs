@@ -155,9 +155,20 @@ public static partial class WorldAi
         var range = WorldActions.MovementRange(state, unit, rules.Movement);
         var occupied = PlanningScope.Queries(state)?.Occupants;
         rules.DefendOrders.TryGetValue(unit.Id, out var defend);
-        var map = defend == null ? null : new HexMap(state.Width, state.Height);
+        var map = new HexMap(state.Width, state.Height);
+        var fronts = state.Units.Where(u => WorldDiplomacy.Hostile(state, faction.Id, u.Owner, rules.NeutralCamps)
+            && WorldUnitLayers.CanAttack(state, unit, u)).Select(u => u.Cell).Distinct().ToArray();
+        int FrontDistance(int cell) => fronts.Length == 0 ? 0 : fronts.Min(front => map.Distance(cell, front));
+        bool BetterPosition(int cell, int previous)
+        {
+            int distance = FrontDistance(cell), oldDistance = FrontDistance(previous);
+            return distance < oldDistance || distance == oldDistance && (range[cell].Remaining > range[previous].Remaining
+                || range[cell].Remaining == range[previous].Remaining && PositionTieKey(map, unit, cell) < PositionTieKey(map, unit, previous));
+        }
         if (defend != null && defend.Center >= map!.Count)
             throw new RuleViolation("ai.defend_center", "AI defense center is outside the map");
+        // Equal tactical gains favor the front and conserve movement. Geometric
+        // ties use a stable unit-specific key, never ascending map identifiers.
         foreach (int cellId in range.Keys.OrderBy(i => i))
         {
             if (defend != null && map!.Distance(cellId, defend.Center) > defend.Radius) continue;
@@ -173,7 +184,11 @@ public static partial class WorldAi
             var projected = (snapshot == null ? WorldActions.ProjectMove(state, unit.Id, cellId, rules.Movement, range)
                 : snapshot.Project(unit.Id, cellId, rules.Movement, range)).State;
             long score = AiMovement.MoveScore(facts, rules.MoveScoring);
-            if (score > 0 && (move == null || score > move.Score)) move = new(new(state.Revision, unit.Id, cellId), score);
+            // An empty sea endpoint is released when the ship leaves. Coloring
+            // another patch of water is not a lasting capture or tactical gain.
+            if (rules.Movement.Territory.ReleaseEmptySea && site.Terrain.Sea && site.BuildingKind == null && site.InstallationKind == null) score = 0;
+            if (score > 0 && (move == null || score > move.Score || score == move.Score && BetterPosition(cellId, move.Action.Destination)))
+                move = new(new(state.Revision, unit.Id, cellId), score);
             if (projected.Phase == TurnPhase.Finished || projected.PendingDialogue != null) { yield return null; continue; }
             foreach (var target in StrikeCandidates(projected, unit.Id, rules))
             {
@@ -184,7 +199,8 @@ public static partial class WorldAi
                     Site(scoreState, scoreUnit.Cell, rules), Site(projected, targetUnit.Cell, rules), false, rules.Tactics);
                 long combined = AiMovement.MoveAttackScore(facts, attackScore, unit.Combatant.Health, unit.Combatant.MaximumHealth, rules.MoveScoring);
                 combined = SkillPresets.TargetScore(targetUnit.Combatant, combined, rules.Movement.Extensions);
-                if (combined > 0 && (combo == null || combined > combo.Score)) combo = new(new(state.Revision, unit.Id, cellId, targetUnit.Id), combined);
+                if (combined > 0 && (combo == null || combined > combo.Score || combined == combo.Score && BetterPosition(cellId, combo.Action.Destination)))
+                    combo = new(new(state.Revision, unit.Id, cellId, targetUnit.Id), combined);
             }
             yield return null;
         }

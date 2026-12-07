@@ -1,8 +1,22 @@
 # 独立规则配置
 
-源码基础数据在 `rewrite/data/legacy/`，发行包中在 `data/legacy/`。
-作者覆盖包的路径为 `legacy/文件名.json`，不带 `data/`。
+包内位置：`assets/data/`。
+
+在 APK 中修改这些文件，保存后签名安装。配置内部的资源引用按示例填写。
+
+R 版把将领、兵种、装备等原 XML 数据整理成独立 JSON。比如以前改 `def_commander.xml`，现在可以直接改 `legacy/commanders.json`；以前改 `def_army.xml`，现在主要改 `units.json` 和 `unit-variants.json`。
+
+先按[入门教程](../README.md)做一次修改；查询原版文件和字段时，使用[XML 与 JSON 对应表](../CONFIG_REFERENCE.md#原版文件与-r-版文件对应表)。
+
+路径：
+
+- 源码基础数据：`rewrite/data/legacy/`
+- R 版 Android APK：`assets/data/`
+- Windows 运行目录：`data/legacy/`
+
 配置已接入实际运行、Mod 校验和双端打包。各文件 `schema` 为 1，覆盖按完整文件替换。
+
+## 文件一览
 
 | 文件 | 节点 | 内容 |
 | --- | --- | --- |
@@ -21,47 +35,69 @@
 | `commander-progression.json` | `rules` | 军衔/爵位经验、生命、回血 |
 | `economy-rules.json` | `rules` | 爵位商业底线及军衔/爵位价格系数 |
 
-`catalog.json` 为 schema_version 3 的来源与文件索引。
-`runtime_rule_tables.json`、`metagame_rule_tables.json` 为 schema_version 2 的兼容索引。
+辅助索引：
+
+- `catalog.json`：schema_version 3 的来源与文件索引。
+- `runtime_rule_tables.json`、`metagame_rule_tables.json`：schema_version 2 的兼容索引。
+
 普通独立 JSON 编辑无需手改原 XML 或其哈希。
 
-将领属性已展开，`id:"ew4.commander.1"` 必须匹配 `legacy_id:1`。
-`name` 仍是头像和文字资源键，改名需配套资源。
-`skills` 是不限四槽的字符串 ID 数组，可引用原版技能和已注册的 R 版技能。
-R 技能效果仍须在 `rewrite/extension.json` 引用的定义 JSON/Lua 中实现；添加描述不会产生效果。
-`commanderBindings` 在基础配置后应用。高级 `skill_slots` 需与 `skills` 引用一致。
-原版倍率、概率、教学等仍使用 [legacySkillParameters](../../examples/legacy-skill-parameters/README.md)。
-部分默认技能说明会按参数展开，作者自定义说明保留原文。
+## 将领
 
-兵种 `weapon` 为 gun/guns/mgun/cannon/rocket/cold。
-省略 `damage_multipliers` 时从公共 weapon_category_multipliers 按武器取值，
-每种武器连续五项对应步兵、骑兵、炮兵、舰船、要塞。
-省略 `attack_bands` 时按等级和 attack_count_health_thresholds 生成攻击次数。
-显式填写这两个字段可对单兵种覆盖；自定义等级必须提供 attack_bands。
-攻击上下限是每次基础攻击，不是最终伤害。
+- 属性已展开，`id:"ew4.commander.1"` 必须匹配 `legacy_id:1`。
+- `name` 仍是头像和文字资源键，改名要配套资源。
+- `skills` 是不限四槽的字符串 ID 数组，可以引用原版技能和已注册的 R 版技能。
+- R 技能效果仍须在 `rewrite/extension.json` 引用的定义 JSON/Lua 中实现；**只添加描述不会产生效果**。
+- `commanderBindings` 在基础配置之后应用。高级 `skill_slots` 要与 `skills` 引用一致。
+- 原版倍率、概率、教学等仍使用 [legacySkillParameters](../../examples/legacy-skill-parameters/README.md)。
+- 部分默认技能说明会按参数展开，作者自定义的说明保留原文。
 
-combat-rules 中的 recruit_action_by_unit_grade、combat_constants_181f28、
-war_experience_multipliers、economic_multipliers 为来源资料，未新增为可执行入口。
-经验和经济技能倍率使用上述技能参数接口。
+## 兵种
 
-建筑等嵌套记录保存在 children 数组中，tag 表示元素名，例如 level、recruit。
-其余属性保留原 XML 名称，数值可用 JSON 数字。
-内存转换统一供规则模块读取，装备效果与价格、将领商业与战斗属性使用同一份 JSON。
+`weapon` 取值为 gun/guns/mgun/cannon/rocket/cold。
 
-## 城市升级上限与金框
+- 省略 `damage_multipliers` 时，从公共 `weapon_category_multipliers` 按武器取值；每种武器连续五项，依次对应步兵、骑兵、炮兵、舰船、要塞。
+- 省略 `attack_bands` 时，按等级和 `attack_count_health_thresholds` 生成攻击次数。
+- 显式填写这两个字段，可以对单兵种覆盖；自定义等级必须提供 `attack_bands`。
+- 攻击上下限是**每次基础攻击**，不是最终伤害。
 
-R版本体沿用原版：普通城市最多升级到六级，剧本初始放置的七级城市保留。七条等级资料不表示可以从六级升到七级。
+`combat-rules` 中的 `recruit_action_by_unit_grade`、`combat_constants_181f28`、`war_experience_multipliers`、`economic_multipliers` 是来源资料，没有新增为可执行入口。经验和经济技能倍率使用上面的技能参数接口。
 
-Mod可修改完整 `legacy/buildings.json` 中 `type:"city"` 记录的 `maxlevel`：默认6，改为7即开放六升七，改为5则最多升五级。其他记录和 `children` 保留；上限必须至少为1，且不超过已提供的等级行数。此值是实际等级，不是从0开始的 `idx`。
+## 建筑等嵌套记录
 
-玩法升级规则和地图金框共用此上限：达到或超过上限显示金框，因此本体六／七级均有金框；Mod设为7后六级无框、七级有框。`buildingUpgradeLimits` 为游戏生成的只读显示字段，不应直接修改它代替规则。旧APK/XML改版可修改完整 `def_construction.xml` 的 `<construction type="city" maxlevel="7">` 后重新导入，转换会同步规则；独立JSON覆盖优先于原XML。该金框同步修复需新构建，尚未包含在0.2.28正式包。
+建筑等嵌套记录保存在 `children` 数组中，`tag` 表示元素名，例如 `level`、`recruit`。其余属性保留原 XML 名称，数值可以用 JSON 数字。内存转换统一供规则模块读取，装备效果与价格、将领商业与战斗属性使用同一份 JSON。
 
-复制需要修改的完整文件到覆盖包 legacy/ 后执行 pack、verify，再导入启用。
-缺省文件沿用基础版；文件参与指纹和存档隔离。已有账户实例不会自动按新定义重置。
-旧 APK/XML 导入会生成独立文件。旧 schema 2 完整 catalog、schema 1 完整规则表仍可读。
-绑定旧基础指纹的 ew4mod 需重新导入原资源或重新制作覆盖包；未增加玩家档案自动迁移。
+### 城市升级上限与金框
 
-工具命令：split-catalog <旧catalog.json> <输出legacy目录> --base=<旧规则表目录>。
-默认拒绝覆盖，明确重生成时加 --replace。
-catalog-export <输出.json> --base=<完整data目录> 可导出合成视图。
-源码维护后用 `python tools/catalog_files.py --refresh-index rewrite/data` 更新资源校验清单。
+R 版本体沿用原版：普通城市最多升级到六级，剧本初始放置的七级城市保留。七条等级资料**不表示**可以从六级升到七级。
+
+Mod 可以修改完整 `legacy/buildings.json` 中 `type:"city"` 记录的 `maxlevel`：
+
+- 默认 6，改为 7 即开放六升七，改为 5 则最多升五级。
+- 其他记录和 `children` 保留；上限必须至少为 1，且不超过已提供的等级行数。
+- 这个值是实际等级，不是从 0 开始的 `idx`。
+
+玩法升级规则和地图金框共用此上限：达到或超过上限显示金框。因此本体六/七级都有金框；Mod 设为 7 后，六级无框、七级有框。`buildingUpgradeLimits` 是游戏生成的只读显示字段，不要直接改它来代替规则。
+
+旧 APK/XML 改版可以修改完整 `def_construction.xml` 的 `<construction type="city" maxlevel="7">` 后重新导入，转换会同步规则；独立 JSON 覆盖优先于原 XML。该金框同步修复需要新构建，尚未包含在 0.2.28 正式包。
+
+## 使用与工具
+
+在 APK 中打开 `assets/data/` 下的相应 JSON，修改对应记录并保留其他记录。保存 APK、签名安装后，重新进入游戏检查。
+
+- 未提供的文件沿用基础版，修改的规则计入逻辑指纹。
+- 已有账户按可确认的基础差值更新属性，保留培养和装备；具体规则见[进度继承](SAVE_PROGRESS.md)。
+- 旧 APK/XML 导入会生成独立文件。
+- 旧 schema 2 完整 catalog、schema 1 完整规则表仍可读。
+- 更新 APK 后，原版本地修改沿用原版进度；已有战局按兼容规则读取。
+
+工具命令：
+
+```powershell
+split-catalog <旧catalog.json> <输出legacy目录> --base=<旧规则表目录>
+catalog-export <输出.json> --base=<完整data目录>
+```
+
+`split-catalog` 默认拒绝覆盖，明确重生成时加 `--replace`。`catalog-export` 导出合成视图。
+
+源码维护者构建 R 版时，用 `python tools/catalog_files.py --refresh-index rewrite/data` 更新资源清单。直接修改 APK 的操作按[包内教程](../README.md)完成。

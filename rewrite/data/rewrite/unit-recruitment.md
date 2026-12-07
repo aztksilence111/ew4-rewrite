@@ -1,9 +1,11 @@
 # 独立兵种招募
 
-入口字段：`unitRecruitment`；资源路径：`rewrite/unit-recruitment.json`。已在 `extension.json` 注册。
+直接打开 APK 内的 `assets/rewrite/unit-recruitment.json` 修改。保存 APK 后重新签名安装，重启游戏读取。
 
-空文件应写 `{}`，含义是继承默认规则。原文件已有配置时保留原内容。
+入口字段：`unitRecruitment`；JSON 中引用为 `rewrite/unit-recruitment.json`。已在 `assets/rewrite/extension.json` 注册。
 
-全部字段、可选值、限制及触发条件见[接口说明](manual/docs/porting/INDEPENDENT_UNITS.md)。
+空配置写 `{}`，表示沿用默认规则。修改时保留其他记录和已有配置。
 
-该接口的完整示例与相关子接口见上述说明，填写后重新校验、封包并导入。
+全部字段与示例见[接口说明](manual/docs/porting/INDEPENDENT_UNITS.md)。
+
+填写格式和相关子接口见上述说明。改好后保存 APK 并签名安装。

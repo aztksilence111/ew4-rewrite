@@ -10,6 +10,8 @@ public sealed partial class ModStore
     {
         private readonly string directory = Path.Combine(Path.GetTempPath(), "ew4-save-stage-" + Guid.NewGuid().ToString("N"));
 
+        internal SaveImportStage(long bytes) => CheckSaveDiskSpace(directory, bytes);
+
         private string Next()
         {
             Directory.CreateDirectory(directory);
@@ -51,6 +53,26 @@ public sealed partial class ModStore
         }
     }
 
+    private static void CheckSaveDiskSpace(string path, long required)
+    {
+        // Select the actual mount (not just "/" on Android/Linux). Space can
+        // change after this advisory check; staged writes and rollback still
+        // handle I/O failures. Some platform providers expose no drive metrics.
+        long? available = null;
+        try
+        {
+            string full = Path.GetFullPath(path);
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var drive = DriveInfo.GetDrives().Where(d => full.StartsWith(
+                Path.EndsInDirectorySeparator(d.Name) ? d.Name : d.Name + Path.DirectorySeparatorChar, comparison))
+                .OrderByDescending(d => d.Name.Length).FirstOrDefault();
+            if (drive != null) available = drive.AvailableFreeSpace;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
+        if (available.HasValue && available.Value < checked(required + 16L * 1024 * 1024))
+            throw new IOException("存档导入空间不足：需额外 " + ((required + 1048575) / 1048576) + " MiB，另需保留16 MiB");
+    }
+
     private static void CopySaveFile(string source, string target)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -79,25 +101,34 @@ public sealed partial class ModStore
     {
         string recovery = "recovery/" + Guid.NewGuid().ToString("N") + "/";
         var originals = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        long total = 0;
+        long incomingBytes = 0, originalBytes = 0, largestFile = 0;
         foreach (var (name, incoming) in files)
         {
             string target = CheckedSavePath(name);
+            long incomingSize = new FileInfo(incoming).Length;
             if (File.Exists(target))
             {
                 long size = new FileInfo(target).Length;
-                if (size > SaveFileLimit || (total += size) > SaveTotalLimit)
-                    throw new InvalidDataException("原存档超过恢复预算（单文件256MiB、合计1GiB）");
                 if (SameSaveFile(target, incoming)) continue;
                 string backup = CheckedSavePath(recovery + Regex.Replace(name, @"^(?:recovery/[a-f0-9]{32}/)+", ""));
                 // Different recovery generations can have the same suffix.
                 // Keep each original separately so rollback remains exact.
                 if (originals.Values.Contains(backup, StringComparer.OrdinalIgnoreCase))
                     backup = CheckedSavePath("recovery/" + Guid.NewGuid().ToString("N") + "/" + Regex.Replace(name, @"^(?:recovery/[a-f0-9]{32}/)+", ""));
-                CopySaveFile(target, backup); originals[name] = backup;
+                originals[name] = backup;
+                originalBytes = checked(originalBytes + size);
+                largestFile = Math.Max(largestFile, size);
             }
             else originals[name] = null;
+            incomingBytes = checked(incomingBytes + incomingSize);
+            largestFile = Math.Max(largestFile, incomingSize);
         }
+        // Staging already occupies disk. Reserve incoming files, retained
+        // originals and one atomic-copy/rollback temporary before any backup.
+        if (originals.Count == 0) return;
+        CheckSaveDiskSpace(saves, checked(incomingBytes + originalBytes + largestFile));
+        foreach (var (name, backup) in originals)
+            if (backup != null) CopySaveFile(CheckedSavePath(name), backup);
         var changed = new List<string>();
         try
         {

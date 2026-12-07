@@ -3,6 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
 const deps=createRequire('C:/Users/WIN11/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/_probe.cjs');
 const {chromium}=deps('playwright'),{PNG}=deps('pngjs');
 const base=process.argv[2]||'http://127.0.0.1:56142',out=path.resolve(process.argv[3]||'build/ui-audio-check-20261029/browser'),root=path.resolve(__dirname,'..');
+const originalRoot=process.env.EW4_ORIGINAL_ASSETS||path.join(root,'apk_work/original/assets');
 (async()=>{
   await fs.mkdir(out,{recursive:true});
   const report={checks:0,errors:[],missing:[],views:[]},check=(v,label)=>{assert.ok(v,label);report.checks++;};
@@ -34,11 +35,11 @@ const base=process.argv[2]||'http://127.0.0.1:56142',out=path.resolve(process.ar
       });
       check(samples.some(s=>s.main&&s.opacity>0&&s.opacity<.95)&&samples.some(s=>!s.main&&s.opacity>0&&s.opacity<.95),'fade out then fade in '+width);
       check(samples.every(s=>s.x===0&&s.y===0&&s.w===width&&s.h===height),'curtain covers viewport '+width);
-      check(await page.evaluate(()=>uiSounds.join(',')==='sfx_click.wav'),'keyboard click once '+width);
+      check(await page.evaluate(()=>uiSounds.join(',')==='sfx_click.wav,sfx_flip.wav'),'keyboard click and completed page flip once '+width);
       await page.evaluate(()=>{$('menu-back').disabled=true;uiSounds.length=0;$('menu-back').click();$('menu-back').disabled=false;});
       check(await page.evaluate(()=>!uiSounds.length),'disabled button silent '+width);
       await click('#menu-back');await page.waitForFunction(()=>!menus.pageTransition&&!$('main-menu').hidden);
-      check(await page.evaluate(()=>uiSounds.join(',')==='sfx_cancel.wav'),'return sound once '+width);
+      check(await page.evaluate(()=>uiSounds.join(',')==='sfx_cancel.wav,sfx_flip.wav'),'return and completed page flip once '+width);
       await click('[data-mode="2"]');await page.waitForFunction(()=>!menus.pageTransition&&!$('scenario-menu').hidden);
       await page.evaluate(()=>chooseScenario(catalog.scenarios.find(s=>s.id==='conquest1')));
       await page.waitForFunction(()=>!menus.pageTransition&&!$('countries').hidden);
@@ -78,7 +79,7 @@ const base=process.argv[2]||'http://127.0.0.1:56142',out=path.resolve(process.ar
       if(!touch){
         for(const file of ['battle1.mp3','battle2.mp3','battle3.mp3','battle4.mp3','defeat_music.mp3','sfx_click.wav','sfx_cancel.wav','sfx_select.wav','sfx_pop.wav','sfx_lvup2.wav']){
           const musicFile=file.endsWith('.mp3'),response=await page.request.get(base+'/content/'+(musicFile?'music/':'sounds/')+file),raw=await response.body();
-          check(response.ok(),'served '+file);const original=await fs.readFile(path.join(root,'apk_work/original/assets',file));
+          check(response.ok(),'served '+file);const original=await fs.readFile(path.join(originalRoot,file));
           check(crypto.createHash('sha256').update(raw).digest('hex')===crypto.createHash('sha256').update(original).digest('hex'),'original bytes '+file);
           const peak=await page.evaluate(async file=>{const audio=new AudioContext(),buffer=await audio.decodeAudioData(await (await fetch('/content/'+(file.endsWith('.mp3')?'music/':'sounds/')+file)).arrayBuffer());let peak=0;for(const value of buffer.getChannelData(0))peak=Math.max(peak,Math.abs(value));await audio.close();return peak;},file);
           check(peak>.01,'non-silent decoded PCM '+file);

@@ -12,6 +12,8 @@ public sealed record SaveImportResult(int Files, long Bytes, int Conflicts, bool
 public sealed partial class ModStore
 {
     public const long MaximumSaveArchiveBytes = 512L * 1024 * 1024;
+    // SaveTotalLimit bounds the existing in-memory backup/migration paths only.
+    // Raw archive restoration streams through disk and has no aggregate RAM budget.
     private const long SaveFileLimit = 256L * 1024 * 1024, SaveTotalLimit = 1024L * 1024 * 1024;
     private static bool IsSaveFile(string path)
     {
@@ -61,16 +63,16 @@ public sealed partial class ModStore
                 long size = record.GetProperty("bytes").GetInt64();
                 if (size < 0 || entry.Length != size) throw new InvalidDataException("存档登记长度不符：" + name);
                 if (size > SaveFileLimit) throw new InvalidDataException("单个存档解压后超过256MiB：" + name);
-                if ((total += size) > SaveTotalLimit) throw new InvalidDataException("存档包解压后合计超过1GiB");
                 string hash = record.GetProperty("sha256").GetString() ?? "";
                 if (!Regex.IsMatch(hash, "\\A[0-9a-fA-F]{64}\\z")) throw new InvalidDataException("无效存档校验值：" + name);
                 if (!selected.TryAdd(name[6..], (entry, hash))) throw new InvalidDataException("存档清单包含重复路径");
+                total = checked(total + size);
             }
             if (entries.Count != selected.Count + 1 || selected.Count == 0) throw new InvalidDataException("存档包有未登记文件或没有存档");
             if (mode is not ("restore" or "current")) throw new InvalidDataException("未知存档导入方式");
             // All declarations are checked before decompression. Stage one file
             // at a time rather than retaining the whole archive in managed RAM.
-            using var stage = new SaveImportStage();
+            using var stage = new SaveImportStage(total);
             var files = selected.ToDictionary(p => p.Key, p => stage.Extract(p.Value.Entry, p.Value.Hash), StringComparer.OrdinalIgnoreCase);
             var groups = ProgressGroups(files.Select(p => (p.Key, (Func<byte[]>)(() => File.ReadAllBytes(p.Value)))));
             string[] warnings = [];
@@ -107,7 +109,6 @@ public sealed partial class ModStore
             {
                 string recovery = "recovery/" + Guid.NewGuid().ToString("N") + "/";
                 foreach (var (name, bytes) in originals.Where(p => !p.Key.StartsWith("recovery/", StringComparison.Ordinal))) files.Add(recovery + name, bytes);
-                if (files.Values.Sum(p => new FileInfo(p).Length) > SaveTotalLimit) throw new InvalidDataException("迁移及原始备份解压后合计超过1GiB");
             }
             ApplyStagedSaveFiles(files);
             game = null;

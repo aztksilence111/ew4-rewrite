@@ -27,7 +27,7 @@ internal static class PaidSurrenderChecks
         var result = PaidSurrender.Demand(world, world.Revision, "winner", "loser", [offer]).State;
         Check(result.Factions.Single(f => f.Id == "winner").Resources == new Resources(236,954,200), "pay money and industry only");
         Check(result.Factions.Single(f => f.Id == "loser").Defeated && result.Units.All(u => u.Owner != "loser"), "surrender removes all target units");
-        Check(result.Cells.All(c => c.Owner != "loser") && result.Cells[0].Owner == "winner" && result.Cells[1].Owner == null, "transfer facilities and neutralize undeveloped land");
+        Check(result.Cells.All(c => c.Owner == "winner"), "transfer facilities and every undeveloped land cell");
         Check(result.Revision == world.Revision + 1 && result.RandomState == world.RandomState, "single revision with no probability draw");
         Reject(() => PaidSurrender.Demand(world, world.Revision - 1, "winner", "loser", [offer]), "world.stale");
         Reject(() => PaidSurrender.Demand(world, world.Revision, "winner", "loser", []), "diplomacy.unpriced");

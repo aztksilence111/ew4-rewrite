@@ -1,5 +1,6 @@
 """Export verified action sounds and damaged-element layouts without changing the manifest."""
 import hashlib
+import argparse
 import json
 from pathlib import Path
 import shutil
@@ -11,15 +12,17 @@ OUTPUT = ROOT / "rewrite/data/client"
 ACTION_SOUNDS = (
     "sfx_leg.wav", "sfx_cavalrymove.wav", "sfx_armourmove.wav", "sfx_naval.wav",
     "sfx_draft.wav", "sfx_occupy.wav", "sfx_supply.wav", "sfx_lvup.wav",
+    "sfx_buff.wav", "sfx_build.wav", "sfx_build1.wav",
 )
-UI_SOUNDS = ("sfx_click.wav", "sfx_cancel.wav", "sfx_select.wav", "sfx_pop.wav", "sfx_lvup2.wav")
+UI_SOUNDS = ("sfx_click.wav", "sfx_cancel.wav", "sfx_select.wav", "sfx_pop.wav", "sfx_lvup2.wav",
+             "sfx_flip.wav", "sfx_slide.wav")
 
 
-def export():
+def export(source_root=SOURCE):
     effects = json.loads((OUTPUT / "effects.json").read_text(encoding="utf-8"))
     sounds = set(effects["sounds"])
     for name in (*ACTION_SOUNDS, *UI_SOUNDS):
-        source = SOURCE / name
+        source = source_root / name
         if not source.is_file():
             raise FileNotFoundError(source)
         shutil.copyfile(source, OUTPUT / "sounds" / name)
@@ -27,7 +30,7 @@ def export():
     effects["sounds"] = sorted(sounds)
     effects["elements"] = {
         group.attrib["name"]: [dict(element.attrib) for element in group]
-        for group in ET.parse(SOURCE / "def_elementanim.xml").getroot()
+        for group in ET.parse(source_root / "def_elementanim.xml").getroot()
     }
     (OUTPUT / "presentation.json").write_text(
         json.dumps({"sounds": list((*ACTION_SOUNDS, *UI_SOUNDS)), "elements": effects["elements"]},
@@ -51,4 +54,6 @@ def export():
 
 
 if __name__ == "__main__":
-    print(json.dumps(export()))
+    parser = argparse.ArgumentParser(__doc__)
+    parser.add_argument("--source", type=Path, default=SOURCE)
+    print(json.dumps(export(parser.parse_args().source)))

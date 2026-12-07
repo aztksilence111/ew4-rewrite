@@ -64,6 +64,7 @@
       try{
         if(!reduced)await curtain.animate([{opacity:0},{opacity:1}],{duration:160,fill:'forwards'}).finished;
         await change();
+        this.api.sound?.('sfx_flip.wav');
         if(!reduced)await curtain.animate([{opacity:1},{opacity:0}],{duration:180,fill:'forwards'}).finished;
       }finally{curtain.remove();this.pageTransition=false;if(focus?.isConnected&&!focus.closest('[hidden]')&&!focus.disabled)focus.focus({preventScroll:true});}
     }
@@ -81,13 +82,29 @@
     strategicTick(lib,time){return time*(Number(lib.fps)||10)/1000;}
     bindCampaignDrag(list){
       let drag=null,suppressClick=false;
+      let inputUntil=0,sounded=false,scrollTop=list.scrollTop,scrollPointer=null;
+      const input=event=>{
+        if(!event.isTrusted)return;
+        const now=performance.now();
+        if(now>inputUntil)sounded=false;
+        inputUntil=now+600;
+      };
+      list.addEventListener('wheel',e=>input(e),{passive:true});
+      list.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(e.key))input(e);});
+      list.addEventListener('scroll',()=>{
+        const changed=list.scrollTop!==scrollTop;scrollTop=list.scrollTop;
+        if(changed&&!sounded&&performance.now()<=inputUntil){sounded=true;this.api.sound?.('sfx_slide.wav');}
+      },{passive:true});
       list.addEventListener('pointerdown',e=>{
         if(e.button!==0)return;
+        sounded=false;inputUntil=0;
+        scrollPointer={id:e.pointerId,y:e.clientY};
         suppressClick=false;
         if(e.pointerType!=='mouse')return;
         drag={id:e.pointerId,y:e.clientY,scroll:list.scrollTop,moved:false};
       });
       list.addEventListener('pointermove',e=>{
+        if(scrollPointer?.id===e.pointerId&&Math.abs(e.clientY-scrollPointer.y)>6)input(e);
         if(!drag||e.pointerId!==drag.id)return;
         const dy=e.clientY-drag.y;
         if(!drag.moved&&Math.abs(dy)>6){drag.moved=true;suppressClick=true;list.setPointerCapture(e.pointerId);list.classList.add('dragging');}
@@ -98,6 +115,7 @@
         }
       });
       const end=e=>{
+        if(scrollPointer?.id===e.pointerId)scrollPointer=null;
         if(!drag||e.pointerId!==drag.id)return;
         drag=null;list.classList.remove('dragging');
         if(list.hasPointerCapture(e.pointerId))list.releasePointerCapture(e.pointerId);

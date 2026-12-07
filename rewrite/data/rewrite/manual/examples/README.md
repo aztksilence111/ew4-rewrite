@@ -1,5 +1,9 @@
 # 最小覆盖示例
 
+[全部预设技能总册](../docs/porting/PRESET_SKILL_CATALOG.md)将全部通用技能及军令机制汇总到同一 Markdown，含可直接复制的 JSON 和调用方法。
+
+[预设技能与三种调用](skill-presets/README.md)提供水文学、教官、装备效果、百分比作战技能及负面技能的20项可读JSON定义，并演示将领、兵种、装备绑定。
+
 [装备完整属性与Lua](equipment-settings/README.md)演示同一装备的防御、回复、价格和名称，以及引用Lua被动技能和消耗品使用技能。
 
 [原版效果组合](native-skill-composition/README.md)演示用原版类型拼接新技能，并为各组成效果单独调参。
@@ -80,7 +84,7 @@
 1. 使用兼容编辑器将已能运行的BTL另存conquest7.btl，修改合法地图/国家/坐标/事件，不把JSON改扩展名当BTL。
 2. 原资源ZIP放该BTL；新地图/国家/文字同步提供对应完整文件。标题可用stringtable里的text_conquest_age_7。
 3. 通过原资源流程导入，导入器并入scenarios并追加菜单页；核对选国和实际新局。
-4. 卡片排版配置见frontend说明（原工程路径：`../data/frontend/README.md`）。进阶覆盖包修改含新场景的导出结果时，注意CLI pack默认采用基础scenarios，不自动扩充。开发接口`ModStore.Seal(..., scenarios:完整清单)`才可显式指定；当前CLI无该参数。普通作者建议维护原资源输入并重导入，不手改校验清单。
+4. 卡片排版配置见[frontend说明](../data/frontend/README.md)。进阶覆盖包修改含新场景的导出结果时，注意CLI pack默认采用基础scenarios，不自动扩充。开发接口`ModStore.Seal(..., scenarios:完整清单)`才可显式指定；当前CLI无该参数。普通作者建议维护原资源输入并重导入，不手改校验清单。
 
 ## 例四：追加战役大章
 

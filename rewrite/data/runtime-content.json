@@ -784,8 +784,8 @@
     },
     {
       "path": "client/effects.json",
-      "bytes": 504892,
-      "sha256": "d6ae7c2d95ff76af1262da0cd99d508f101abd36c723f130cc35d1b6b4b14624"
+      "bytes": 504971,
+      "sha256": "527c18278f5070d11978a142a545a8ff9d6630e07096e68d7931874a9a970d1f"
     },
     {
       "path": "client/fight-font.json",
@@ -6749,8 +6749,8 @@
     },
     {
       "path": "client/presentation.json",
-      "bytes": 3115,
-      "sha256": "c81cd36cb847c834a256f11831b45dbd5f63d1d4bc602fe3430eef1e199e08f8"
+      "bytes": 3194,
+      "sha256": "4f04e0431a9551ca14b8605fa70b9c09f3e59a3fbb9fa4043bba97db6a233e5c"
     },
     {
       "path": "client/sounds/sfx_armourmove.wav",
@@ -13594,8 +13594,8 @@
     },
     {
       "path": "rewrite/README.md",
-      "bytes": 5706,
-      "sha256": "b49ddee4d729cef58a760476904c8a8b0b14813f2d5deeb48d42853c76925c0c"
+      "bytes": 6302,
+      "sha256": "21652828f7ef69f125c9cc02caa88073233578497dc923d310f7a9f1edca5991"
     },
     {
       "path": "rewrite/ai-control.json",
@@ -13604,8 +13604,8 @@
     },
     {
       "path": "rewrite/ai-control.md",
-      "bytes": 3070,
-      "sha256": "34381844811b2b531f23481191bc41a89104108f0730a93e95251d3a9d092d24"
+      "bytes": 3182,
+      "sha256": "729c60f1221fe8d635274f3b8b8f9aed828b9f78d3a96bb264e1a9db7c346ffc"
     },
     {
       "path": "rewrite/ai-orders.json",
@@ -13614,8 +13614,8 @@
     },
     {
       "path": "rewrite/ai-orders.md",
-      "bytes": 438,
-      "sha256": "437066f4687944a9b80b7d5ec1aca536c23c089083f3053109c8e283f254e9b2"
+      "bytes": 533,
+      "sha256": "99ab9da176a0b94d9182a91ae1d0619368f8531a3a17751099cfdd509d3de644"
     },
     {
       "path": "rewrite/army-capacity.json",
@@ -13624,8 +13624,8 @@
     },
     {
       "path": "rewrite/army-capacity.md",
-      "bytes": 200,
-      "sha256": "2106d17a9fda47e7add7afef84da9bff421ef1826712b3e188c7de1ffc8610f0"
+      "bytes": 244,
+      "sha256": "1ac5a4bc633c0d45d721d417d8ea301b0a31bcb864ffce9fdf5aadffd3f2e989"
     },
     {
       "path": "rewrite/campaign-visibility.json",
@@ -13634,8 +13634,8 @@
     },
     {
       "path": "rewrite/campaign-visibility.md",
-      "bytes": 552,
-      "sha256": "cbdf8ea93199b9d282a8a2c4314d173b1a1d78ee2413c393aabf0de461fec92a"
+      "bytes": 673,
+      "sha256": "497d39ae8ea500d8dbdad3b60140f5d90e5863e5e0fc1832758084579c62e3fb"
     },
     {
       "path": "rewrite/commander-abilities.json",
@@ -13644,8 +13644,8 @@
     },
     {
       "path": "rewrite/commander-abilities.md",
-      "bytes": 977,
-      "sha256": "8b3f17a05fd8f78e51b2e3058cf4da806355d0e770ae26d8ed2d944482d82ea5"
+      "bytes": 1098,
+      "sha256": "efc6023e2810613fa38d283734f1c42348efacd4bd5578169f508abca7036f68"
     },
     {
       "path": "rewrite/commander-dialogues.json",
@@ -13654,8 +13654,8 @@
     },
     {
       "path": "rewrite/commander-dialogues.md",
-      "bytes": 1537,
-      "sha256": "855bd75167adb810f2805dea7a4a35b66a9382b8ea7b60a369c34b201870dd29"
+      "bytes": 1658,
+      "sha256": "9e589e0b8baccb69f27486767cb14c24794279803b9d30746928fce516f6c132"
     },
     {
       "path": "rewrite/commander-skins.json",
@@ -13664,8 +13664,8 @@
     },
     {
       "path": "rewrite/commander-skins.md",
-      "bytes": 213,
-      "sha256": "b43748f7eeb6806b189ea3ab4eec105545726c533c8cfe560099efe806712bd4"
+      "bytes": 257,
+      "sha256": "dfbb5f1c9aebf2643f1f54072452b0b8cdabae4cf4f54b49c18f8daeb2a21ede"
     },
     {
       "path": "rewrite/construction.json",
@@ -13674,8 +13674,8 @@
     },
     {
       "path": "rewrite/construction.md",
-      "bytes": 1231,
-      "sha256": "7dc3df4a30535e59fe48d4cffee3ded12c1bdec9312bd1904aec0189d2d891eb"
+      "bytes": 1345,
+      "sha256": "2b0ab193a392722d86f0d4f57f690eced77a241b4a271d74bc742719ea0bfc3b"
     },
     {
       "path": "rewrite/definitions/commander-bindings.json",
@@ -13684,8 +13684,8 @@
     },
     {
       "path": "rewrite/definitions/commander-bindings.md",
-      "bytes": 641,
-      "sha256": "2302131e87ebe5a426380a6c2f274aa44f176d2857d1b154152d4a1a04e597f2"
+      "bytes": 773,
+      "sha256": "bc35615e1d61914bf2958d5e28d2ce2dfacd0dd2f1cf3b8d96618cba7826af7f"
     },
     {
       "path": "rewrite/definitions/item-bindings.json",
@@ -13694,8 +13694,8 @@
     },
     {
       "path": "rewrite/definitions/item-bindings.md",
-      "bytes": 1020,
-      "sha256": "02cff64734e082032932a323ee6ad7a59fb5144d53f2a4e9cab850aee2e9f910"
+      "bytes": 1147,
+      "sha256": "dc7968c6ac1ffd5559682162e8aed20023b92b4b84f11780ad5732a90b19acb9"
     },
     {
       "path": "rewrite/definitions/legacy-skill-parameters.json",
@@ -13704,8 +13704,8 @@
     },
     {
       "path": "rewrite/definitions/legacy-skill-parameters.md",
-      "bytes": 2094,
-      "sha256": "a94ac873a7d0d7945dec5bd5b867e4874f9c88a60f312a209c483e000804f2ff"
+      "bytes": 2231,
+      "sha256": "486ae49677a912980f472c8fc4eb5e11b81d3f23a5c0a8e32030cc11cc8d8d32"
     },
     {
       "path": "rewrite/definitions/skills.json",
@@ -13714,8 +13714,8 @@
     },
     {
       "path": "rewrite/definitions/skills.md",
-      "bytes": 863,
-      "sha256": "9247b41269368f0a15eb964f7fa090dd423e408bb193728909ea9aba621f581a"
+      "bytes": 983,
+      "sha256": "3c1b339d795dc28eb211d7de25f9bb5f38bac1f71b5490c2341697efad603cf3"
     },
     {
       "path": "rewrite/definitions/statuses.json",
@@ -13724,8 +13724,8 @@
     },
     {
       "path": "rewrite/definitions/statuses.md",
-      "bytes": 1293,
-      "sha256": "fb99a58312f43207f862264e4981026e431480b6db9dbe3245c4baa562c25f11"
+      "bytes": 1415,
+      "sha256": "d9d2f68d1bb133e78c5608e5a0570ef610476d038887b9ea17d5cb1c635ee9ff"
     },
     {
       "path": "rewrite/definitions/traits.json",
@@ -13734,8 +13734,8 @@
     },
     {
       "path": "rewrite/definitions/traits.md",
-      "bytes": 616,
-      "sha256": "d17a1ed41bd1bf5169e7ae77acb2b27f4eda6bdeebed0ae4a0d55f78da18c08e"
+      "bytes": 736,
+      "sha256": "29dce2574f43e1dbdc60939cee5f6efd1a628638258a7bf86b8d31e1266aed4b"
     },
     {
       "path": "rewrite/definitions/unit-bindings.json",
@@ -13744,8 +13744,8 @@
     },
     {
       "path": "rewrite/definitions/unit-bindings.md",
-      "bytes": 1025,
-      "sha256": "eb93c1b42781fa31165459c9e1b9c7963cf379e80f8288c4f76052fe1e60209b"
+      "bytes": 1152,
+      "sha256": "b832fb7ad9f140aa8db080c06ad045443c8320f4db8eeb859b11cb645ede2e03"
     },
     {
       "path": "rewrite/definitions/victory-rules.json",
@@ -13754,8 +13754,8 @@
     },
     {
       "path": "rewrite/definitions/victory-rules.md",
-      "bytes": 704,
-      "sha256": "897c2a42d4c68579c9fade13328d47cfc2818adcce2a9ba585a0782e65635703"
+      "bytes": 831,
+      "sha256": "5174010a5c0f96e130dbd23f5e38fd425a71462a1c8f3ee71b416f0024cd231a"
     },
     {
       "path": "rewrite/deployment-limits.json",
@@ -13764,8 +13764,8 @@
     },
     {
       "path": "rewrite/deployment-limits.md",
-      "bytes": 518,
-      "sha256": "4f1b4631891a7f532181461624bae7fd7ec658a75c4d8591d1feb3ea652366e2"
+      "bytes": 637,
+      "sha256": "6d3969b072dc64172e0a001d5dd17a8dfc1d53b1be92231576b26faca5ec84aa"
     },
     {
       "path": "rewrite/diplomacy.json",
@@ -13774,8 +13774,8 @@
     },
     {
       "path": "rewrite/diplomacy.md",
-      "bytes": 195,
-      "sha256": "b8c147acaa3d9d05cc71e3ef9003126cc30db89ac488d7be8094992983b381c3"
+      "bytes": 239,
+      "sha256": "de5786310afd492b873b4b6b65969c777bfba72a69115f7ad67cf28de2c6912b"
     },
     {
       "path": "rewrite/economy.json",
@@ -13784,8 +13784,8 @@
     },
     {
       "path": "rewrite/economy.md",
-      "bytes": 604,
-      "sha256": "70a693da6137c3e83a609659d1c70a9688ba6793fded9b2c3c8ea14bb54c0387"
+      "bytes": 713,
+      "sha256": "64113aebd47d19725862fbedbe4b91e95bf43f3cb46fcf45b016a011f214e4f3"
     },
     {
       "path": "rewrite/events.json",
@@ -13794,8 +13794,8 @@
     },
     {
       "path": "rewrite/events.md",
-      "bytes": 840,
-      "sha256": "3fcfc4afe248405313f8a07ff14edab75857749067138dfc672287a8e96d2c6b"
+      "bytes": 948,
+      "sha256": "d6d0a19a0154f01518650a9f7da09d3783fad1ef5a6f7f927a8c3f47e3b267d7"
     },
     {
       "path": "rewrite/extension.md",
@@ -13809,13 +13809,13 @@
     },
     {
       "path": "rewrite/formation-counts.md",
-      "bytes": 518,
-      "sha256": "e87151a8038d59c6e7cee90e88559ec4190410cbda02c7c9b3b5a8475769c07b"
+      "bytes": 636,
+      "sha256": "ada07926616989fa29b8e8a5a3b7895b05972d1daabc9cb88329c6f2cf9faabc"
     },
     {
       "path": "rewrite/geography.md",
-      "bytes": 1351,
-      "sha256": "0548eceffbbd7808cf6b5be94090c03e9e48c7529f7a36e4fe3e92cf5e690958"
+      "bytes": 1462,
+      "sha256": "43ec742f7ccae4315163e9b19dd52f42fc02811c28b53c669f463954e7f8db32"
     },
     {
       "path": "rewrite/headquarters.json",
@@ -13824,253 +13824,253 @@
     },
     {
       "path": "rewrite/headquarters.md",
-      "bytes": 6233,
-      "sha256": "63906bb29920bd683b7320567c01731745b7e26b2b4faa6e96aa02df113712c6"
+      "bytes": 6347,
+      "sha256": "b1849c0c807a20ec607e637d2d07836c172d6963ec72db40a02612413258613f"
     },
     {
       "path": "rewrite/manual/docs/COMPATIBILITY.md",
-      "bytes": 4469,
-      "sha256": "20ad6eba1ab91f1bcc58111f40dac71a860c1afebfd20f8319c1a6ff673f5c85"
+      "bytes": 4728,
+      "sha256": "7d7cfb1cdd707a675c186e2771eecd64ff1dc43703e50ff9f55ec2b7c3361515"
     },
     {
       "path": "rewrite/manual/docs/CONFIG_REFERENCE.md",
-      "bytes": 13934,
-      "sha256": "31a8b18e3966b5fa0b61bee8c19ec1982474d92181e1ffcbd5dd6fae948312e0"
+      "bytes": 19376,
+      "sha256": "2fb8335e4b36198b9874b17f4ffdd07324e80cdcec31670d28493e65beff8bde"
     },
     {
       "path": "rewrite/manual/docs/README.md",
-      "bytes": 9458,
-      "sha256": "e7fbe918cc7e1f3d7df9bce1b906fbf7f9376e2823787c3b2547dc46905daedd"
+      "bytes": 6712,
+      "sha256": "bb12f326bee85135ec7d759f068fc40195cf3bc8a818cbb408d960889ce75a6c"
     },
     {
       "path": "rewrite/manual/docs/SOURCE_INDEX.md",
-      "bytes": 13499,
-      "sha256": "30dccb03749884d65a50b1b763970b8926df8ef079afb015f44e2e4a0ebd1042"
+      "bytes": 13888,
+      "sha256": "3cfcec56a67349eaa7a96b83ea9d894810f72691579bd75c5053183e85c32827"
     },
     {
       "path": "rewrite/manual/docs/TROUBLESHOOTING.md",
-      "bytes": 6860,
-      "sha256": "0e2001ea206a8da37872ead156a10ab4720d4a7317cfa20a995177b9a08930ec"
+      "bytes": 9127,
+      "sha256": "97b8b132bf1425ccea782d452a270882fea8a3ee38eeeb7be40e750a128d0bb9"
     },
     {
       "path": "rewrite/manual/docs/porting/AI_CONTROL.md",
-      "bytes": 9140,
-      "sha256": "ca76b26e9ea6481e8f80e2531c446169abcc8ca6be9e30fa2a750d2c41d673c9"
+      "bytes": 11479,
+      "sha256": "d1107e4f33e941d6036385fefa96eae7d6de381600a8addf676097bbd05f4fb7"
     },
     {
       "path": "rewrite/manual/docs/porting/AI_DEFEND_ORDERS.md",
-      "bytes": 1645,
-      "sha256": "2bf1ae8211e61c0b223357260916966fe15b36371346da616b4d90c4c968663d"
+      "bytes": 2123,
+      "sha256": "f8ccd1333d85693f2f352c84184aa719467a0d7118062ef85377ba740641d62f"
     },
     {
       "path": "rewrite/manual/docs/porting/AI_DEFENSE.md",
-      "bytes": 3968,
-      "sha256": "29568c1d37d8b746eb62bccab5234c7de064397466997c1939a2fcbf3afb2db3"
+      "bytes": 3855,
+      "sha256": "59e29c30c1bd0995060561b69783dece4c4867444f1a972d6cc56315a0c39a16"
     },
     {
       "path": "rewrite/manual/docs/porting/ARMY_CAPACITY.md",
-      "bytes": 4890,
-      "sha256": "413329c672b34766fb23d8c3ce6fe0e37c8418d6ac62e9e3c0701e5a8e5f1642"
+      "bytes": 5240,
+      "sha256": "7ca757541563bb570f57bc8c6e4f0ace75e75b67e9e7e187a501f00b1e5eab73"
     },
     {
       "path": "rewrite/manual/docs/porting/BTL_CELL_INDICES.md",
-      "bytes": 1788,
-      "sha256": "99e60093d93622dc1d4f49a38f32d4a5da0bd718c88fc6f69f4399bd0b9ef5a6"
+      "bytes": 2386,
+      "sha256": "9f1cc63ab2898b2b0e030e8dc0f4f5cf5c770864e9939c84f55c714dc91b5737"
     },
     {
       "path": "rewrite/manual/docs/porting/BTL_JURISDICTIONS.md",
-      "bytes": 13936,
-      "sha256": "d7c1cbb5700d8c782e9694cedf687f90fcc552bb6f740be945ece5e9eaae2b71"
+      "bytes": 14089,
+      "sha256": "f26cb0ec2098775df094efd40a8d701f05ca13e1173c1e1bab6219991fbe4fb8"
     },
     {
       "path": "rewrite/manual/docs/porting/BUILTIN_INTERFACES.md",
-      "bytes": 3359,
-      "sha256": "42e023ab6a9675f4318a28dfc417b07ceeb141ad70bf8138ea73a32e6aaeb9bf"
+      "bytes": 3459,
+      "sha256": "75913987579c9a76f45516fcfe525ce4d1b1ac9a46a5c457e6a977594f7c8892"
     },
     {
       "path": "rewrite/manual/docs/porting/COMMANDER_ABILITIES.md",
-      "bytes": 4999,
-      "sha256": "5b83094bf1ec37f4bf70b590a31f464f7d58bc63f5b4346e274be59e28695078"
+      "bytes": 5387,
+      "sha256": "52b300262f618a7010386ccecfbf0f5657736a3264bad11af8fb49c8eeb2d0bb"
     },
     {
       "path": "rewrite/manual/docs/porting/COMMANDER_SKINS.md",
-      "bytes": 7058,
-      "sha256": "ea88a4838e8844a9b6cf07c4a8b783c50b33af16cada5e5ec063e0483e9e8868"
+      "bytes": 7429,
+      "sha256": "a64c0b69c5a9d8b2191c334d977ffd22b9e05fff2ad0b93a73fab356aff5c70a"
     },
     {
       "path": "rewrite/manual/docs/porting/COMMAND_ORDERS.md",
-      "bytes": 1350,
-      "sha256": "52800b769a0c16b2d778a57d57ee69ca89e361d316d5c157a3451c7320b4a357"
+      "bytes": 3390,
+      "sha256": "9fc895c901657d463ad0d044eaeab27ddf04f2579cde80dd5fc01c8a9ce1e50d"
     },
     {
       "path": "rewrite/manual/docs/porting/CUSTOM_CONSTRUCTION.md",
-      "bytes": 5050,
-      "sha256": "1073be9e696e382fcf86fe5eaeda8d97d26c79432e877b484a79122029020760"
+      "bytes": 5720,
+      "sha256": "915d41dd82dd1d2d522055f370538c83013cf3b7d6e8081cb1e00106674e6610"
     },
     {
       "path": "rewrite/manual/docs/porting/DIPLOMACY.md",
-      "bytes": 13617,
-      "sha256": "addede3393747b45fba598d85a8c511dfa85293b7c399f6f818244cf1de8da95"
+      "bytes": 14746,
+      "sha256": "7d46380c5208af036e951a5b6dcc6038239d0dfb2224e67db3052e53ed35da92"
     },
     {
       "path": "rewrite/manual/docs/porting/ENTRYPOINTS.md",
-      "bytes": 20149,
-      "sha256": "0a8e3f5889e5cf655c0b420620fda451beb2cb810eadd1434b43272b77c8fa2e"
+      "bytes": 20310,
+      "sha256": "dacaae93735d6196ce18caf263c62d4dd786a2c1bbaaa0d67162f43e35fae5f6"
     },
     {
       "path": "rewrite/manual/docs/porting/GEOGRAPHY.md",
-      "bytes": 4328,
-      "sha256": "5a3297f987e88c82179fb5e78a09129642b21b9f642538a396dc680db7edf47e"
+      "bytes": 4619,
+      "sha256": "26909d4ab0a5c5ac4427e30d0e5a2412ed7521136bc9294299813d1dad3bbf26"
     },
     {
       "path": "rewrite/manual/docs/porting/GLOBAL_COUNTRIES.md",
-      "bytes": 7889,
-      "sha256": "4eaaf3f108111052dd40654ec72056d0e2b229781a7d5663041de02abc73876f"
+      "bytes": 8666,
+      "sha256": "84ca0d0fc0fe5b0bad1df9bb94fb4a1c2cca91aa8c08c1290a260f789c975628"
     },
     {
       "path": "rewrite/manual/docs/porting/HEADQUARTERS_LAYOUT.md",
-      "bytes": 6692,
-      "sha256": "42d8f3e7a0205473e1cad567fcef943518486dc5083cea3507b85cfbe2fde784"
+      "bytes": 7046,
+      "sha256": "ae0ddfbf4d0dc408c76bcdfe7c9cd839bf81cf26371cf437a538b366c6ccd8a1"
     },
     {
       "path": "rewrite/manual/docs/porting/INDEPENDENT_UNITS.md",
-      "bytes": 4530,
-      "sha256": "11e40d9b43bd51fb57931d3af7bcc45acc50d664bbf33223aca3cb5138d27de2"
+      "bytes": 5131,
+      "sha256": "307420f28f666d40971413046b7a01bf707752c6088f71a5e41285e5609f557f"
     },
     {
       "path": "rewrite/manual/docs/porting/ITEM_EFFECTS.md",
-      "bytes": 6274,
-      "sha256": "eac0bd571af8c78269a49920d6342afa86fd78da4d8307531cd0d6d8f48f1db7"
+      "bytes": 6842,
+      "sha256": "e99a84a55626b19f8b6045aeead43ea91bd2f5ffc87820bb2c68b5c06a3f136c"
     },
     {
       "path": "rewrite/manual/docs/porting/ITEM_TEXTURES.md",
-      "bytes": 927,
-      "sha256": "edb579acd8ec46c51c9cecfb84749dc8b578350f8081a1016f7d6393f1071879"
+      "bytes": 1713,
+      "sha256": "3e10893e9f676d59254164aead02a6bf178129b307cc010aae4db5d570d86eb5"
     },
     {
       "path": "rewrite/manual/docs/porting/MAP_COLORS.md",
-      "bytes": 4529,
-      "sha256": "0426bb87272aacfe2a79c6ad9c3369231530ef3641de6cfe6682aab5f5de5064"
+      "bytes": 4936,
+      "sha256": "625b2579d1d49ea3b3b914ec1f28c928fe2d777071fb331136e48086cefbbba5"
     },
     {
       "path": "rewrite/manual/docs/porting/MAP_TEXT_PATHS.md",
-      "bytes": 3459,
-      "sha256": "36af80d7a81af119b883ddda906721439ca99b70451eacb4e9f9f29ec4d0d43c"
+      "bytes": 3752,
+      "sha256": "e9a470d934f7799ad5aea6647cf2168192d0a8719b9a9697e3a220362268f6f8"
     },
     {
       "path": "rewrite/manual/docs/porting/METAGAME_AND_BRIEFING.md",
-      "bytes": 10385,
-      "sha256": "b9c460b012a0b71816618367162dde5c6e614688055d4d3d9744b0263a202a03"
+      "bytes": 10973,
+      "sha256": "c32a230e7e05fd5f9aac4fd49e63b8216a2a6d8839a53fbd97cbef2a71bef854"
     },
     {
       "path": "rewrite/manual/docs/porting/NATIVE_SKILL_COMPOSITION.md",
-      "bytes": 4964,
-      "sha256": "3dca66e8d6414640bcaa811a670e26907cb283daa13124e1eb20022c7112970b"
+      "bytes": 5604,
+      "sha256": "9922e47a89062da6060b1ad8f6b7dbb156bba9c4808b08d084237064ad276eb8"
     },
     {
       "path": "rewrite/manual/docs/porting/OBJECTIVES.md",
-      "bytes": 9687,
-      "sha256": "76a92cc924d434d032597c05e96792873efd82a77989b0a76fe14a12f4f39119"
+      "bytes": 9980,
+      "sha256": "99d1473052a25fe08027d927bd9ef339832126782940067de3b4f3bb149e4870"
     },
     {
       "path": "rewrite/manual/docs/porting/PAUSE_OBJECTIVES.md",
-      "bytes": 7689,
-      "sha256": "7b7cb1afdd598956ea5f497e906c2b64212e3734564f5617317219e66ef12a41"
+      "bytes": 8058,
+      "sha256": "f9b77f57d415f6998a283a6c55c32cf8f1cf9d5a838d4df303c839b5af6b3777"
     },
     {
       "path": "rewrite/manual/docs/porting/README.md",
-      "bytes": 26416,
-      "sha256": "454fe6915cfbf6c1ec43c879f29e8e1e6abcb05ba4bca56f4156a45b23bce830"
+      "bytes": 25589,
+      "sha256": "a92fe174f5063973c87ae81311d9e57661cb03be7f73282e710af87977d1959a"
     },
     {
       "path": "rewrite/manual/docs/porting/RULE_EXTENSIONS.md",
-      "bytes": 36815,
-      "sha256": "37a646c7baa7a619d80a639e33940be2af555c5ee6d1023cdcc5ada1f8008698"
+      "bytes": 38867,
+      "sha256": "7010f9d5a1f78e9009f8b694c0a3b179a105a996f7bbdf65e08363d9a8657443"
     },
     {
       "path": "rewrite/manual/docs/porting/SAVE_PROGRESS.md",
-      "bytes": 4111,
-      "sha256": "af0c95de6646000a0fc959f0f3f63c52849c306fd3caee1d14de1a649c65875e"
+      "bytes": 5138,
+      "sha256": "162c15eab7256e06a39a9073f592ec603e2a596cbe3a6dc098af383172cc0753"
     },
     {
       "path": "rewrite/manual/docs/porting/SCENARIO_ARMIES.md",
-      "bytes": 8866,
-      "sha256": "15c8506899e9d998293b6ac2f2b39ac288bef1c66c82bde3ec8522788ee421cc"
+      "bytes": 9238,
+      "sha256": "55824923ea390f968165fe2abeb3c974bd02200a8a20de1c8cfc8218ff8cadd6"
     },
     {
       "path": "rewrite/manual/docs/porting/SCENARIO_BATTLE_FACTS.md",
-      "bytes": 2168,
-      "sha256": "75a8180af9e8ef39c50339e0dab7863a0a1ba6060d5826de5a1902a2571660d0"
+      "bytes": 2316,
+      "sha256": "5e6fc712f1d68a2019c5a0d08fd5f03869d34358ac73cde65480305de73935e4"
     },
     {
       "path": "rewrite/manual/docs/porting/SCENARIO_CONTROL.md",
-      "bytes": 7195,
-      "sha256": "9ccfb21658631d5a03219e35240b777dee567328fb8d35669cb0678d4e64fd09"
+      "bytes": 9117,
+      "sha256": "f3cf35b54488874318bb6047adf695789321f20bdb4001482e14ecc279e95ec2"
     },
     {
       "path": "rewrite/manual/docs/porting/SCENARIO_ECONOMY.md",
-      "bytes": 3390,
-      "sha256": "eb4e2504887b656e765e1f541b7145303dd5b42dfb7eb3a17170aead6733c624"
+      "bytes": 3970,
+      "sha256": "15c47b060f658bad667836fb93618d770915aa80dbfe989a19530530953f6437"
     },
     {
       "path": "rewrite/manual/docs/porting/SCENARIO_EVENTS.md",
-      "bytes": 19348,
-      "sha256": "51875c5bd1763558ffb7a26e6656050310d26beba24e3c7054e77a1bf0b970a5"
+      "bytes": 19776,
+      "sha256": "4f2abd37b84a8a4178d858baade894caeefc5cd91d1b610abb4546543df77e70"
     },
     {
       "path": "rewrite/manual/docs/porting/SCENARIO_FACTIONS.md",
-      "bytes": 11153,
-      "sha256": "70cbcf956639c5a9b7c21aa997a099a794ffe7d11c70257bd73a0dc2a7367114"
+      "bytes": 11585,
+      "sha256": "1479f853b6ee586e347d9abe6f07e52d5344c3526139a71b30c3c7a6a07a75a6"
     },
     {
       "path": "rewrite/manual/docs/porting/SPLIT_CATALOG.md",
-      "bytes": 5440,
-      "sha256": "97817ef1370ee214098668296c9988a60a76eb0a19e7021ea5891f40922c85e5"
+      "bytes": 6474,
+      "sha256": "6773b06e3d162a0f8bb9ec569c6f062a699f8fcf9fa5292a980d1ed23825a072"
     },
     {
       "path": "rewrite/manual/docs/porting/SPRITE_RESOLUTION.md",
-      "bytes": 1680,
-      "sha256": "71db4203adbb986da85cfcc30130b3cc6fc76c56103091a3636f161a449c0e55"
+      "bytes": 1912,
+      "sha256": "ca43d3b86d62afdcea6b7a2c54a2001c7aa0d268fb871cef580f628d51d13e15"
     },
     {
       "path": "rewrite/manual/docs/porting/STORY_PRESENTATION.md",
-      "bytes": 12451,
-      "sha256": "ecaea4b6819a412d91b966ca242dce3c5bb67da795b17b350c18811abf6984b7"
+      "bytes": 12930,
+      "sha256": "b53e437b28bdad9db94e15112be60a834e29cb7ddd96abdf3b77aa62d6a01808"
     },
     {
       "path": "rewrite/manual/docs/porting/TACTICAL_SKILLS.md",
-      "bytes": 3817,
-      "sha256": "36987d4a79100e41230ab34ff42dabbda12dd6907efbc9e62722f69683909dcd"
+      "bytes": 4519,
+      "sha256": "d9c2f04939227c755c105c362363dfbadf5b00b1b21c689640785b8ce74908a8"
     },
     {
       "path": "rewrite/manual/docs/porting/UI_PRESENTATION.md",
-      "bytes": 5968,
-      "sha256": "84772b0cc5007de9f8907d7167a9fd468149ed4da341a6c0c093ad52e076e902"
+      "bytes": 6254,
+      "sha256": "4eb70df2dd970ae751bbf5d736f269fb9096bbe6f912ef3735d08c687b263865"
     },
     {
       "path": "rewrite/manual/docs/porting/UNIT_LAYERS.md",
-      "bytes": 7939,
-      "sha256": "b8d29130eb4680f96ba066c9bc09aa21566487ffdf8b8de90cf13a96a0e5a070"
+      "bytes": 8427,
+      "sha256": "d01f8f130e53a8fd81bd527405dcff525c22f0cdf8b36ae935aead6f8303c14d"
     },
     {
       "path": "rewrite/manual/docs/porting/UNIT_TYPES.md",
-      "bytes": 6922,
-      "sha256": "364f5007b4291c0ac3a98761ef925ac6724df5112d541bbdcb7d79595198a883"
+      "bytes": 7414,
+      "sha256": "4b1a7c8479400960e60182bb23d0508583abed935db7106acdfb662675fac8a1"
     },
     {
       "path": "rewrite/manual/docs/porting/UNIT_VISUALS.md",
-      "bytes": 11234,
-      "sha256": "2fd80d10361a3201839efc9ebad4d31265d2129150c0b09625b116477435b36f"
+      "bytes": 11328,
+      "sha256": "37f4c4e48d3eada45b4b956b78bd113ea075f205cd3265a01bf03c23f02e4c79"
     },
     {
       "path": "rewrite/manual/docs/porting/VICTORY_MODDING.md",
-      "bytes": 7855,
-      "sha256": "7d7b098553194557041d6e142bb66cb369faa9137af7f9bfc511670230aaddd2"
+      "bytes": 8434,
+      "sha256": "aa9d25619770f5a1a9e1f2809ec7c90e61060358b9772af1e16c3525d1a7d64e"
     },
     {
       "path": "rewrite/manual/examples/README.md",
-      "bytes": 8315,
-      "sha256": "07147b8bafdc1f8ec7361e1fb3394b67e043c994d9ebd5b7c7835de286be0be6"
+      "bytes": 8673,
+      "sha256": "5984a531eccdc7a0e0cc5130bacb1c8a7358784057734ba315204bedb75e4d46"
     },
     {
       "path": "rewrite/manual/examples/advanced-units/README.md",
@@ -14219,8 +14219,8 @@
     },
     {
       "path": "rewrite/manual/examples/custom-audio/README.md",
-      "bytes": 2135,
-      "sha256": "36526d41196df91bf2e1ea5e93d6c701160983f19dee6c9d46a0ec27fc6c21b6"
+      "bytes": 2091,
+      "sha256": "1098846555191d461cbf605925821c28dbcadaa618ac326e5b8bf39a37386480"
     },
     {
       "path": "rewrite/manual/examples/custom-audio/client/audio.json.md",
@@ -14719,8 +14719,8 @@
     },
     {
       "path": "rewrite/map-colors.md",
-      "bytes": 751,
-      "sha256": "c19038d07693855f5e257dfb3463bdcb3506701aaca462bbadd54e4c3319280e"
+      "bytes": 863,
+      "sha256": "586f08b5950478689b35eeda60c4d8759fd685584819630052914e479846cd53"
     },
     {
       "path": "rewrite/metagame.json",
@@ -14729,8 +14729,8 @@
     },
     {
       "path": "rewrite/metagame.md",
-      "bytes": 1272,
-      "sha256": "8910175649e7be151a6bc30e70922cafba4125e2eca5318ee9ffbf537c0507dd"
+      "bytes": 1382,
+      "sha256": "4a1f5cbe5b69964e5311306df37f8039b14be98b641c56d81e8024b3767bf9d6"
     },
     {
       "path": "rewrite/pause-objectives.json",
@@ -14739,8 +14739,8 @@
     },
     {
       "path": "rewrite/pause-objectives.md",
-      "bytes": 1102,
-      "sha256": "78858b4876d5970746519861e8d0b2c1b0c2c2d32c69187491ae326428a60b55"
+      "bytes": 1220,
+      "sha256": "d6df65f8f49021ccfd39ebdd0cf868e4016100d4dfcf163702dd98a17db571b6"
     },
     {
       "path": "rewrite/presentation/skill-layout.json",
@@ -14749,8 +14749,8 @@
     },
     {
       "path": "rewrite/presentation/skill-layout.md",
-      "bytes": 670,
-      "sha256": "a7ba47560d29c6ef6a343604414c3108a593c636bfc4b0ec4ae435c691632e9e"
+      "bytes": 797,
+      "sha256": "2862494899969645b7883535ed963e78ef6736626ca4d8800007f17c39b19eaa"
     },
     {
       "path": "rewrite/scripts/README.md",
@@ -14764,8 +14764,8 @@
     },
     {
       "path": "rewrite/stage-intro.md",
-      "bytes": 805,
-      "sha256": "3c2b8b5605988e3e11812c58f7bd09b933c1139cf5de1729f9b0f039f74712b2"
+      "bytes": 918,
+      "sha256": "c9599d12e88d811faf57531a83a93d9894b919b129008b4337ea36dda63fe13a"
     },
     {
       "path": "rewrite/story/catalog.json",
@@ -14774,8 +14774,8 @@
     },
     {
       "path": "rewrite/story/catalog.md",
-      "bytes": 1715,
-      "sha256": "eefbf87f502790d834165874bcf740183c5ff78e9b3f4ef8b5b1e4818cc5146e"
+      "bytes": 1830,
+      "sha256": "8fe0e7bd166755078268cf5d864ea5c4a7ba28897f5b6d1006b15c6cfcdc875c"
     },
     {
       "path": "rewrite/ui-presentation.json",
@@ -14784,8 +14784,8 @@
     },
     {
       "path": "rewrite/ui-presentation.md",
-      "bytes": 210,
-      "sha256": "1c39ce7787712be96d169634557af12ceb49b1579e61844b87a029d7bdf68cb5"
+      "bytes": 254,
+      "sha256": "13e096ea9451390cd6e5d77675915a1b09fd1d2adf4aea9de02f9b41a237df7e"
     },
     {
       "path": "rewrite/unit-layers.json",
@@ -14794,8 +14794,8 @@
     },
     {
       "path": "rewrite/unit-layers.md",
-      "bytes": 786,
-      "sha256": "2730a14ba95b3a154d0cf8019073f7ec1e21ad30e56c3290c8582f39d12d35d2"
+      "bytes": 899,
+      "sha256": "602f19c6bdea28bec7ca10bab7df7d33afca51cadf3b9b0a46f11f45b28339de"
     },
     {
       "path": "rewrite/unit-recruitment.json",
@@ -14804,8 +14804,8 @@
     },
     {
       "path": "rewrite/unit-recruitment.md",
-      "bytes": 453,
-      "sha256": "b95e81109d9329a669aa293783bb39d8f0c901c2a5d5e83058a8888c9ca34b8d"
+      "bytes": 555,
+      "sha256": "bc313de056dae6a020319968c9e17810d0a6a9a3e16ed140f15c62d983cd91bf"
     },
     {
       "path": "rewrite/unit-types.json",
@@ -14814,8 +14814,8 @@
     },
     {
       "path": "rewrite/unit-types.md",
-      "bytes": 913,
-      "sha256": "f89045089d4a66f14ff4334970e56385613a641513247ae32e03cd5b8f3f06f9"
+      "bytes": 1025,
+      "sha256": "7f6b335376f2c8f5e6423f8c0bf826f1bfacd6d70f00e911fbb8a72cf9c97586"
     },
     {
       "path": "rewrite/victory-screen.json",
@@ -14824,8 +14824,8 @@
     },
     {
       "path": "rewrite/victory-screen.md",
-      "bytes": 2517,
-      "sha256": "10071298af47f7ef51b2339dfde57d0e0b53caf944b426a7839ef767b440adf3"
+      "bytes": 2633,
+      "sha256": "e1f101770cf09edb67273502fd85dc8c12359eb70b8689e72efcc001e86b7bd1"
     },
     {
       "path": "rewrite/definitions/numeric-items.md",
@@ -14844,8 +14844,8 @@
     },
     {
       "path": "rewrite/EquipmentSettings.md",
-      "bytes": 1738,
-      "sha256": "2c76a50a69dd761c26fc8276c75a2c92d1786a20d9e502b0b32d0d7580816d1a"
+      "bytes": 1855,
+      "sha256": "093f13e80f304d39a2288d08f77bee6298223c2eb1904f384292fe9acb3195a6"
     },
     {
       "path": "rewrite/SkillSettings.json",
@@ -14854,13 +14854,13 @@
     },
     {
       "path": "rewrite/SkillSettings.md",
-      "bytes": 909,
-      "sha256": "7786d8c8548378b7cca4f9e063c7c0a157fe8589906b011db096c6b497c2a3c5"
+      "bytes": 1006,
+      "sha256": "9c568fae762aa3847e441c5c0a7228b07dcd87afda26727a644d649bbbb8f08c"
     },
     {
       "path": "rewrite/manual/docs/porting/NUMERIC_SETTINGS.md",
-      "bytes": 7293,
-      "sha256": "cfabfc0b79349fdfd2aca74cee953014e6eca16f6aba9b8ba3fb7e2cf32140e5"
+      "bytes": 7985,
+      "sha256": "a34abee70999fff996ae5b18f33aa5d4c6719409ebd5a9302b5179ca60e912c8"
     },
     {
       "path": "rewrite/manual/examples/equipment-settings/README.md",
@@ -14886,6 +14886,176 @@
       "path": "rewrite/manual/examples/equipment-settings/rewrite/scripts/equipment.lua.md",
       "bytes": 322,
       "sha256": "93f8fc8e9148a10b08c5b95e9c2d81f18d7fa91f611a528a7491bf24363bd9c6"
+    },
+    {
+      "path": "rewrite/manual/README.md",
+      "bytes": 2869,
+      "sha256": "eff9f27a115d70bb69e88f8c30599dfde08cf09cd43c56c7434b0d2387aa37e8"
+    },
+    {
+      "path": "rewrite/manual/data/README.md",
+      "bytes": 2237,
+      "sha256": "18acc993feb879638fa34f015ef996a58dc4a2045abd8171a53500aec51f0832"
+    },
+    {
+      "path": "rewrite/manual/data/client/README.md",
+      "bytes": 3903,
+      "sha256": "6f1d47cb86f2c3c2064bb92d7e0e0d65333a7a096ef3be94bf8a8d424c7e209c"
+    },
+    {
+      "path": "rewrite/manual/data/client/animations/README.md",
+      "bytes": 2192,
+      "sha256": "4a21e878f2b15ec3827fd54fdffc57aaaa2dda813830a57b2acaefcf3bed3f5a"
+    },
+    {
+      "path": "rewrite/manual/data/client/fonts/README.md",
+      "bytes": 9152,
+      "sha256": "b04e464dd85921ac05d3c3722db15be76df22192b4408654b7bd97ba1071564d"
+    },
+    {
+      "path": "rewrite/manual/data/client/images/README.md",
+      "bytes": 1908,
+      "sha256": "a2a41441aa66ef5c89da11f738f7c2ebf4e1a74c3b8644571ff54e43b19aa399"
+    },
+    {
+      "path": "rewrite/manual/data/client/maps/README.md",
+      "bytes": 2132,
+      "sha256": "2fb68cff4748a43f7f8268ecff45127b6cb515d9659b1f2caeeec4633c9d380f"
+    },
+    {
+      "path": "rewrite/manual/data/client/maps/america/README.md",
+      "bytes": 404,
+      "sha256": "15acc01bc1f5eb733c3119f7bc6f7937a871618bc62944b7aaeb253630ddc1fa"
+    },
+    {
+      "path": "rewrite/manual/data/client/maps/europe/README.md",
+      "bytes": 434,
+      "sha256": "d3ce0696cc949aba2aedcdf56016a425a88d4d29e0d850bcebf09ca3820f0e00"
+    },
+    {
+      "path": "rewrite/manual/data/client/music/README.md",
+      "bytes": 2057,
+      "sha256": "e898c4c90c40ea4f38e7e6954ea17883dd80feffc50180ced3b89847180d6b60"
+    },
+    {
+      "path": "rewrite/manual/data/client/sounds/README.md",
+      "bytes": 3233,
+      "sha256": "1145ef21b354876173684c22f04b5a1f5222bfa7ee5f49d86e9019030f78097d"
+    },
+    {
+      "path": "rewrite/manual/data/client/ui/README.md",
+      "bytes": 3041,
+      "sha256": "1012fb91abf8ebf2a25fc35bea625f1d13768bf48ae63c9060f8c6b249f6a9ef"
+    },
+    {
+      "path": "rewrite/manual/data/frontend/README.md",
+      "bytes": 3003,
+      "sha256": "c984ee63a874dddde5079826b2ec6d7dfdf54268d105c37e41350886489a535d"
+    },
+    {
+      "path": "rewrite/manual/data/legacy/README.md",
+      "bytes": 4065,
+      "sha256": "4a675c8fd4f3e7a5adebdf0a0b626e346091b949acbe600e6de659c3b7431e73"
+    },
+    {
+      "path": "rewrite/manual/data/original/README.md",
+      "bytes": 5964,
+      "sha256": "6c30b2d24a46b00bfaa06fd35286002e0ca704da6c2dac0e049240de9cd6496e"
+    },
+    {
+      "path": "rewrite/manual/docs/porting/ANIMATION_CUES.md",
+      "bytes": 4203,
+      "sha256": "99440dd88f0ed2bf7b3f3d484467b3d5a53ddc467b2a2fea6361342616d8b167"
+    },
+    {
+      "path": "rewrite/manual/docs/porting/PLANNING_AND_CONTENT_LIFECYCLE.md",
+      "bytes": 2492,
+      "sha256": "c7e38d867b35e3c116fb68f386e0a4c232539569639318d8db48dc59a57da0b5"
+    },
+    {
+      "path": "rewrite/manual/docs/porting/PRESET_SKILL_CATALOG.md",
+      "bytes": 30682,
+      "sha256": "68db36bfcb883e349f295712b0b1e4f7aa656ed0d3cc2dd40a7c0be15b3270ea"
+    },
+    {
+      "path": "rewrite/manual/docs/porting/RUNTIME_INHERITANCE.md",
+      "bytes": 2056,
+      "sha256": "f197765422f65ea85e49d35d96da5c70515bcdec23817b04c83556182d219d06"
+    },
+    {
+      "path": "rewrite/manual/docs/porting/SKILL_PRESETS.md",
+      "bytes": 9076,
+      "sha256": "9b8e4088ad7c2d61ce2349ccbfb8df67737cd01e8b5e1b5b81a51b9b7f7cf438"
+    },
+    {
+      "path": "rewrite/manual/docs/porting/TRANSACTIONS_AND_SCENE_RESOURCES.md",
+      "bytes": 1902,
+      "sha256": "56ce9d4f194a9c5578c99133efa6dc010ddda15bdefd53a0d6b0d0ae80612fe3"
+    },
+    {
+      "path": "rewrite/manual/examples/skill-presets/README.md",
+      "bytes": 2033,
+      "sha256": "b2e35f41add26ba1cc9007b95303f7b0704ad277ccf81bf4c08925ed2c3eb483"
+    },
+    {
+      "path": "rewrite/manual/examples/skill-presets/rewrite/definitions/commander-bindings.json.md",
+      "bytes": 414,
+      "sha256": "5d241f97cc22a6f9141584428004043ac2aca7abb155d69eb068cb0c57d802bc"
+    },
+    {
+      "path": "rewrite/manual/examples/skill-presets/rewrite/definitions/item-bindings.json.md",
+      "bytes": 305,
+      "sha256": "e13ae127a86fd376b7c6836e162a81b0252ac015bf72312f227d424ce8829610"
+    },
+    {
+      "path": "rewrite/manual/examples/skill-presets/rewrite/definitions/preset-skills.json.md",
+      "bytes": 3518,
+      "sha256": "033ccb0f41bdf9505f9ad23c8bebccbd73b11f3446e6165cdc51abe5709d8fb4"
+    },
+    {
+      "path": "rewrite/manual/examples/skill-presets/rewrite/definitions/unit-bindings.json.md",
+      "bytes": 320,
+      "sha256": "be79ca4b15b0cd914d284b86e595efc76a865ccb483e5ce1598a0bc78cb310f7"
+    },
+    {
+      "path": "rewrite/manual/examples/skill-presets/rewrite/extension.json.md",
+      "bytes": 416,
+      "sha256": "d24d72f2ae9a00ec34e28aba086b7033d4f62e724ce05d7ed1512655eb48a6e8"
+    },
+    {
+      "path": "rewrite/manual/mods/README.md",
+      "bytes": 2836,
+      "sha256": "7b998b4d2fc8240f4b0a624790cb1dfe47a67ce3f0a1c745762a9e8d8c10a3e5"
+    },
+    {
+      "path": "rewrite/manual/saves/README.md",
+      "bytes": 2426,
+      "sha256": "1d2401152ba5ce942fe8da07b2feba9d140ba57a8076a1500dda620f46061ebb"
+    },
+    {
+      "path": "client/sounds/sfx_buff.wav",
+      "bytes": 8834,
+      "sha256": "fe261136b5ef2a295f1a958ee3d63907fef97740e1bef94cc924d213435e2821"
+    },
+    {
+      "path": "client/sounds/sfx_build.wav",
+      "bytes": 6380,
+      "sha256": "b939d210591da974dc8ffde8fb403a097619a158f3dbd9dfce9f6a2b448722d8"
+    },
+    {
+      "path": "client/sounds/sfx_build1.wav",
+      "bytes": 20480,
+      "sha256": "8130d0282d6d3ca72b8fb2d746636d2e00e57b7e7357ee4b4a90d34ec4626206"
+    },
+    {
+      "path": "client/sounds/sfx_flip.wav",
+      "bytes": 33150,
+      "sha256": "9d942ee0bea5ac24415a4d86b0ffda631eeac6b9d1533f6b2362779761274efe"
+    },
+    {
+      "path": "client/sounds/sfx_slide.wav",
+      "bytes": 17070,
+      "sha256": "e89b865b53d1c2cfdd55f0f1eb2812f1f5205b98805a0395dd8417def0e65016"
     }
   ]
 }

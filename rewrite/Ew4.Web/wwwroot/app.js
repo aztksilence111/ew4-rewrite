@@ -123,6 +123,7 @@ async function prepareMapFonts(next,preferences=settings){
     ...geography.map(label=>Ew4OriginalUI.prepareMapText(label.textZh||'',!label.sea))]);
 }
 const menus = new Ew4Menus.Menus({rpc,button,uiImage,countryImage,labels:labelImage,text:(value,font,color,width,align,options)=>originalTextRenderer?.element(value,font,color,width,align,options)||document.createTextNode(value),prose:(...args)=>originalTextRenderer.prose(...args),detail:detailWindow,start,loadLibrary,image,animation,libraries,notice,main:showMain,
+  sound:file=>effects?.sound(file),
   get portraits(){return window.ew4Portraits;},get manifest(){return manifest;},get catalog(){return catalog;},state:()=>state,refreshCatalog:async()=>{catalog=await rpc('catalog');},tutorialUi,popup:popupOpen,load:(slot,mode)=>load(slot,mode),deploy:(unit,commander)=>act('deploy',{unit,commander}),act,
   updateResources:resources=>{const player=state?.factions.find(f=>f.id===state.playerFaction);if(player){player.resources=resources;refreshResources();}},
   refresh:async()=>{if(state&&!$('play').hidden){await installState(await rpc('action',{op:'state',revision:state.revision}));}},get menuArt(){return menuArt;},closeDetail,acquisitionEffect,particleEffect});
@@ -633,7 +634,7 @@ async function installState(next, center = false, move = null, measurement = nul
   if(navigationSource)scheduleMovementNavigation(navigationSource);
 }
 function playAttachedEffects(previous,next){
-  const oldUnits=new Map(previous.units.map(u=>[u.id,u])),units=new Map(next.units.map(u=>[u.id,u])),upgraded=new Set(),healed=new Set(),commanders=new Set(),victories=new Set(),built=new Set(),speed=Math.sqrt(settings.speed);
+  const oldUnits=new Map(previous.units.map(u=>[u.id,u])),units=new Map(next.units.map(u=>[u.id,u])),upgraded=new Set(),healed=new Set(),commanders=new Set(),victories=new Set(),built=new Set(),items=new Set(),speed=Math.sqrt(settings.speed);
   for(const notice of next.notices||[]){
     effects?.notices(notice,previous,next,point,speed);
     if(notice.kind==='battle.kill'&&notice.target&&!victories.has(notice.target)){
@@ -642,11 +643,17 @@ function playAttachedEffects(previous,next){
     }
     if(['building.constructed','installation.built','building.upgraded'].includes(notice.kind)||notice.kind==='unit.recruited'&&units.get(notice.subject)?.category==='fort'){
       const unit=units.get(notice.subject)||oldUnits.get(notice.subject),cell=notice.kind==='building.upgraded'?Number(notice.subject):unit?.cell??Number(notice.value);
-      if(Number.isInteger(cell)&&next.cells[cell]&&!built.has(cell)){const p=point(cell);effects?.effect('effect_build.xml',p.x,p.y,{speed});built.add(cell);}
+      if(Number.isInteger(cell)&&next.cells[cell]&&!built.has(cell)){
+        const p=point(cell);effects?.sound(notice.kind==='installation.built'||notice.kind==='unit.recruited'?'sfx_build1.wav':'sfx_build.wav');
+        effects?.effect('effect_build.xml',p.x,p.y,{speed});built.add(cell);
+      }
     }
     if(notice.kind==='building.constructed'){
       const unit=units.get(notice.subject),profile=unit&&visualProfile(unit);
       if(profile?.motions.build){const now=performance.now();battlefield.unitMotions.set(unit.id,{action:'build',started:now,playing:true,until:now+1000});}
+    }
+    if(notice.kind==='unit.item_used'&&units.has(notice.subject)&&!items.has(notice.subject)){
+      items.add(notice.subject);effects?.sound('sfx_buff.wav');
     }
     if(['battle.experience','unit.trained','unit.item_used'].includes(notice.kind)){
       const unit=units.get(notice.subject),old=oldUnits.get(notice.subject);
@@ -666,7 +673,7 @@ function playAttachedEffects(previous,next){
   if(next.suppliedUnit)healed.add(next.suppliedUnit);
   for(const id of healed){const unit=units.get(id),old=oldUnits.get(id);
     if(unit&&old&&unit.health>old.health&&!upgraded.has(id)){
-      const p=point(unit.cell);effects?.sound('sfx_supply.wav');effects?.effect('effect_recover.xml',p.x,p.y,{speed});
+      const p=point(unit.cell);if(!items.has(id))effects?.sound('sfx_supply.wav');effects?.effect('effect_recover.xml',p.x,p.y,{speed});
     }
   }
 }
@@ -1187,6 +1194,7 @@ async function selectCell(cell,restore=false,selectOnly=false,unitId=null,publis
     if (!unitId&&(!target||state.unitLayers) && selection.range.includes(cell)) return act('move', {cell},touchStarted).then(()=>tutorial?.notify({type:'area',cell}));
   }
   const source=state,request=++selectionRequest;
+  if(target&&!restore)effects?.sound('sfx_select.wav');
   const measurement=target&&touchStarted!==null?movementDiagnostics.begin('select',touchStarted,movementTestContext()):null;
   if(!restore){pendingSelection={cell,unit:target,state:source};requestRender();}
   pendingSelectionActions(cell,source);refreshSelectionControls();

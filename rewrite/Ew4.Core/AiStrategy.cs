@@ -116,7 +116,8 @@ public static class AiStrategy
     }
 
     public static int SelectDestination(IReadOnlyList<AiStrategyDestination> destinations, bool adjacentOnly,
-        AiStrategyLandingRules rules, Func<long, long> draw)
+        AiStrategyLandingRules rules, Func<long, long> draw,
+        Func<AiStrategyDestination, AiStrategyDestination, bool>? preferEqual = null)
     {
         rules.Validate();
         int selected = -1;
@@ -138,7 +139,8 @@ public static class AiStrategy
                     if (value >= chance) continue;
                 }
             }
-            if (site.GoalDistance < nearest && (!adjacentOnly || site.OriginDistance == 1))
+            if ((site.GoalDistance < nearest || site.GoalDistance == nearest && selected >= 0
+                && preferEqual?.Invoke(site, destinations[selected]) == true) && (!adjacentOnly || site.OriginDistance == 1))
             { nearest = site.GoalDistance; selected = i; }
         }
         return selected;

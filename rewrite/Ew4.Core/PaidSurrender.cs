@@ -67,9 +67,6 @@ public static class PaidSurrender
             Resources = f.Resources with { Money = checked(f.Resources.Money - quote.Cost.Money), Industry = checked(f.Resources.Industry - quote.Cost.Industry) }
         }).ToArray() };
         var change = WorldEvents.Surrender(paid, target, actor);
-        var result = change.State with { Cells = change.State.Cells.Select((cell, index) => world.Cells[index].Owner == target
-            && cell.BuildingKind == null && cell.InstallationKind == null ? cell with { Owner = null } : cell).ToArray() };
-        result.Validate();
-        return change with { State = result, Notices = change.Notices.Concat(new[] { new WorldNotice("diplomacy.accepted", target, 100) }).ToArray() };
+        return change with { Notices = change.Notices.Concat(new[] { new WorldNotice("diplomacy.accepted", target, 100) }).ToArray() };
     }
 }

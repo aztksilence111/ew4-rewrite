@@ -32,6 +32,19 @@ public sealed record AiStrategyPlan(long ExpectedRevision, string UnitId, ulong 
 
 public static partial class WorldAi
 {
+    private static ulong PositionTieKey(HexMap map, UnitState unit, int cell)
+    {
+        // Deterministic without consuming either gameplay RNG or preferring a
+        // compass direction across units. Only resolves otherwise equal value.
+        ulong key = 14695981039346656037UL;
+        foreach (char ch in unit.Id) key = unchecked((key ^ ch) * 1099511628211UL);
+        key = unchecked((key ^ (uint)(cell % map.Width - unit.Cell % map.Width)) * 1099511628211UL);
+        key = unchecked((key ^ (uint)(cell / map.Width - unit.Cell / map.Width)) * 1099511628211UL);
+        key = unchecked((key ^ (key >> 30)) * 0xbf58476d1ce4e5b9UL);
+        key = unchecked((key ^ (key >> 27)) * 0x94d049bb133111ebUL);
+        return key ^ (key >> 31);
+    }
+
     public static AiStrategyPlan StrategicCandidates(WorldState state, string unitId, WorldAiRules rules)
     {
         using var planning = PlanningScope.Begin(rules);
@@ -119,7 +132,7 @@ public static partial class WorldAi
                 // per opponent; raw value + cell order favors distant corners.
                 foreach (var goal in goals.OrderByDescending(g => AiStrategy.Weight(strategyUnit, g.Facts,
                     map.Distance(unit.Cell, g.Cell), rules.Strategy.Scoring))
-                    .ThenBy(g => map.Distance(unit.Cell, g.Cell)).ThenBy(g => g.Cell))
+                    .ThenBy(g => map.Distance(unit.Cell, g.Cell)).ThenBy(g => PositionTieKey(map, unit, g.Cell)))
                 {
                     // SelectDestination can consume draws at allied buildings. Only skip
                     // nonpositive goals when no reachable landing can consume one.
@@ -189,7 +202,10 @@ public static partial class WorldAi
                             layered ? !WorldUnitLayers.HasSpace(state, unit.Combatant.Profile, unit.Owner, index, unit.Id) : occupants.ContainsKey(index),
                             air ? 0 : cell.Environment, air ? false : allied, air ? null : cell.BuildingKind));
                     }
-                    int chosen = AiStrategy.SelectDestination(landings, behavior.AdjacentOnly, rules.Strategy.Landing, random.Next);
+                    int chosen = AiStrategy.SelectDestination(landings, behavior.AdjacentOnly, rules.Strategy.Landing, random.Next,
+                        (candidate, previous) => candidate.OriginDistance < previous.OriginDistance
+                            || candidate.OriginDistance == previous.OriginDistance
+                            && PositionTieKey(map, unit, candidate.Cell) < PositionTieKey(map, unit, previous.Cell));
                     if (chosen < 0) continue;
                     int destination = landings[chosen].Cell;
                     if (purchase && regularDestinations.Contains((goal.Cell, destination))) continue;
@@ -229,7 +245,8 @@ public static partial class WorldAi
         {
             int destination = reachable.Keys.Where(i => i != unit.Cell && distances.TryGetValue(i, out long d) && d < origin
                 && WorldUnitLayers.HasSpace(state, unit.Combatant.Profile, unit.Owner, i, unit.Id))
-                .OrderBy(i => distances[i]).ThenBy(i => map.Distance(i, order.Center)).ThenBy(i => i).DefaultIfEmpty(-1).First();
+                .OrderBy(i => distances[i]).ThenBy(i => map.Distance(i, order.Center))
+                .ThenBy(i => PositionTieKey(map, unit, i)).DefaultIfEmpty(-1).First();
             if (destination >= 0) result.Add(new(new(state.Revision, unit.Id, destination, order.Center, false), 1_000_000));
         }
         return new(state.Revision, unit.Id, state.AiRandomState, state.AiRandomState, result);

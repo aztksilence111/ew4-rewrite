@@ -4,6 +4,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Ew4.Mods;
+if (args.ElementAtOrDefault(1) == "--save-large-archive-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(SaveLargeArchiveChecks.Run(Path.GetFullPath(args[2])))); return;
+}
 if (args.ElementAtOrDefault(1) == "--animation-full-mod-only")
 {
     Console.WriteLine(JsonSerializer.Serialize(AnimationCueChecks.RunMod(Path.GetFullPath(args[0]), Path.GetFullPath(args[2]), Path.GetFullPath(args[3])))); return;

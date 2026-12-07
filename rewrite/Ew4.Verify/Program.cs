@@ -1,5 +1,10 @@
 using System.Text.Json;
 using Ew4.Core;
+if (args.ElementAtOrDefault(1) == "--december-feedback-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { feedback = FeedbackDecemberChecks.Run(), paidSurrender = PaidSurrenderChecks.Run(),
+        diplomacy = DiplomacyChecks.Run(Path.GetFullPath(args[0])), errors = 0 })); return;
+}
 if (args.ElementAtOrDefault(1) == "--player-production-only")
 {
     Console.WriteLine(JsonSerializer.Serialize(new { playerProductionChecks = PlayerAiProductionChecks.Run(Path.GetFullPath(args[0]), Path.GetFullPath(args[2])), errors = 0 })); return;

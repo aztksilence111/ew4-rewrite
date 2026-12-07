@@ -230,9 +230,11 @@ internal static class DiplomacyChecks
         long paidMoney = purchase.GetProperty("cost").GetProperty("money").GetInt64();
         var purchased = Call("action",new{op="purchase_surrender",revision=paidLoaded.GetProperty("revision").GetInt64(),target=enemy.Id});
         Check(purchased.GetProperty("factions").EnumerateArray().Single(f=>f.GetProperty("id").GetString()==enemy.Id).GetProperty("defeated").GetBoolean(),"real client paid surrender defeats target");
+        CheckTransferredView(purchased,"client paid surrender");
         Check(purchased.GetProperty("factions").EnumerateArray().Single(f=>f.GetProperty("id").GetString()==started.Session.PlayerFaction)
             .GetProperty("resources").GetProperty("money").GetInt64()==999999-paidMoney,"real client uses quoted payment");
         var paidReloaded=Call("load",new{slot=0,mode=2});
+        CheckTransferredView(paidReloaded,"client paid surrender autosave reload");
         Check(paidReloaded.GetProperty("factions").EnumerateArray().Single(f=>f.GetProperty("id").GetString()==enemy.Id).GetProperty("defeated").GetBoolean(),"paid surrender survives autosave reload");
         return checks;
     }

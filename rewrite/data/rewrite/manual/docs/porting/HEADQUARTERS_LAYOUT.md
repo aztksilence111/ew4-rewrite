@@ -1,6 +1,19 @@
 # 指挥部自定义界面
 
-包含本接口的宿主支持 API 3 `headquartersPresentation`。Android 与 Windows Web 共用，未配置时沿用默认界面。它是完整布局和命令绑定，不是固定工具栏上的几个显示开关。
+包内位置：`assets/rewrite/headquarters.json`。
+
+在 APK 中修改这些文件，保存后签名安装。配置内部的资源引用按示例填写。
+
+想重新排列名册、学院或任命界面，可以用 API 3 的 `headquartersPresentation` 定义页面、控件和按钮命令。Android 与 Windows 使用同一配置；省略某个内置页面时，该页继续使用默认界面。
+
+## 制作顺序
+
+1. 注册 `headquartersPresentation`，创建布局文件。
+2. 选择要改的页面，填写布局树和名册容器。
+3. 用 `bindings` 把账户数据放到控件，用 `actions` 为按钮指定命令。
+4. 保留返回按钮，再检查招募、筛选、详情和横竖屏布局。
+
+## 注册
 
 在包内 `rewrite/extension.json` 注册：
 
@@ -30,13 +43,19 @@
 | `background` | 页面底色，默认 `#ebe6e1`，支持 `#RRGGBB` / `#RRGGBBAA` |
 | `backgroundImage` | 可选原图集PNG名或包内 `rewrite/*.png`，铺满作者画布 |
 
-节点格式沿用原生布局：`{"attributes":{"id":"shop","type":"button",...},"children":[]}`。所有 attributes 值是字符串，children 可省略。最多256节点、12层。支持 `group`、`groupbox`、`image`、`text`、`listbox`、`grid`、`button`、`tmp_button`、`tmp_intitle`。本界面原点为画布左上角 `(0,0)`，没有原版弹窗的27像素标题偏移。
+### 布局节点
+
+节点格式沿用原生布局：`{"attributes":{"id":"shop","type":"button",...},"children":[]}`。`attributes` 的值使用字符串，`children` 可省略。每页最多 256 节点、12 层。
+
+支持 `group`、`groupbox`、`image`、`text`、`listbox`、`grid`、`button`、`tmp_button`、`tmp_intitle`。坐标原点是画布左上角 `(0,0)`。
 
 常用属性：`x/y/w/h`，`scale` 或 `hscale/vscale`，`text/string/title`、`font/size`、`color/textcolor`（RGBA四个0～255整数，以逗号分隔），`align`（文字left/center/right或节点hmiddle）、`valign`（middle）、`breakwords`（true启用换行）；图片用 `name`，按钮用 `frm1/frm2`，边框用 `frame`。还支持 `background`、`opacity`（0～1）、`rotation`（角度）、`radius`（逻辑像素）。`tmp_intitle` 沿用原生22像素高度。
 
 图片引用可以直接指向包内 `rewrite/images/custom.png`，无需修改图集登记。每图最大4MiB、边长4096、像素总数8388608，引用图片合计最大16MiB。`button` 使用整张图片，`tmp_button` 使用可伸缩原生边框；图片尺寸建议明确填写。图片节点不拦截点击。
 
-短ID必须唯一，嵌套节点可用 `header/back` 完整路径。数据绑定与命令绑定不得共用或互相包含节点；名册容器会被动态填充，不要把其他已绑定节点放入其中。
+### 节点路径与容器
+
+短 ID 保持唯一，嵌套节点可用 `header/back` 这样的完整路径。数据控件和按钮各自绑定独立节点；名册容器由运行时填入将领卡，其他已绑定控件放在容器之外。
 
 ## 数据绑定
 
@@ -71,11 +90,11 @@
 | `info` | 查看最近选中的将领详情 |
 | `page` | 打开 `page` 指定的自定义页；内置页使用对应命令进入 |
 
-每个自定义页面至少提供一个 `back` 按钮，防止触屏进入后无处返回；它的图形、大小和位置由作者决定。`deployment` 只允许back/info，实际任命沿用卡片内的任命操作，避免将局外流程带入战局。配置只改变表现和可达入口，新增玩法仍需相应规则接口；不执行HTML、JavaScript或任意RPC。
+每个自定义页面至少提供一个 `back` 按钮，位置和外观由布局决定。`deployment` 页面使用 `back`、`info` 命令，实际任命通过将领卡完成。需要新增玩法时，先接入对应规则，再为按钮选择受支持的命令。
 
 ## 验证
 
-修改后重新pack、verify、导入并启用；已安装的哈希目录不要手改。配置无效、命令未知、资源缺失、绑定歧义会在加载时拒绝。现有 `presentation.headquarters` 的工具栏尺寸配置继续只作用于默认界面，自定义页面以本布局树为准。
+修改后保存 APK 并签名安装，重新打开指挥部检查。无效配置、未知命令、缺少资源和绑定歧义会在加载时报错。`presentation.headquarters` 的工具栏尺寸用于默认界面，自定义页面按本布局树显示。
 
 ```powershell
 dotnet run --project rewrite/Ew4.Verify -- <仓库根目录> --headquarters-presentation-only

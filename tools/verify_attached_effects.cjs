@@ -33,8 +33,8 @@ const report={checks:0,errors:[],missing:[],screenshots:[]},check=(v,label)=>{as
       }finally{effects.sound=sound;effects.effect=effect;effects.timeline=timeline;effects.clear();}
       return results;
     });
-    for(const [key,expected] of Object.entries({advance:['effect_upgrade.xml','sfx_lvup.wav'],xpOnly:[],train:['effect_upgrade.xml'],gold:['effect_upgrade.xml'],rank:['upgraderank','upgradenobility'],healed:['sfx_supply.wav','effect_recover.xml'],notHealed:[],plainHealth:[],dead:[],install:['sfx_supply.wav','effect_recover.xml'],repeat:[],reload:[],skip:[]}))check(JSON.stringify(report.cues[key])===JSON.stringify(expected),key+' cues');
-    for(const [width,height] of [[1280,720],[844,390],[390,844]]){
+    for(const [key,expected] of Object.entries({advance:['effect_upgrade.xml','sfx_lvup.wav'],xpOnly:[],train:['effect_upgrade.xml'],gold:['sfx_buff.wav','effect_upgrade.xml'],rank:['upgraderank','upgradenobility'],healed:['sfx_supply.wav','effect_recover.xml'],notHealed:[],plainHealth:[],dead:[],install:['sfx_supply.wav','effect_recover.xml'],repeat:[],reload:[],skip:[]}))check(JSON.stringify(report.cues[key])===JSON.stringify(expected),key+' cues');
+    for(const [width,height] of process.argv.includes('--audio-only')?[]:[[1280,720],[844,390],[390,844]]){
       await page.setViewportSize({width,height});report['pixels'+width]=await page.evaluate(()=>{
         effects.clear();const unit=state.units.find(u=>u.owner===state.playerFaction),p=point(unit.cell),now=performance.now();view.x=p.x;view.y=p.y;view.zoom=1;clampView();
         effects.effect('effect_upgrade.xml',p.x,p.y,{started:now-150});renderDirty=true;render(now);const a=ctx.getImageData(0,0,canvas.width,canvas.height).data;

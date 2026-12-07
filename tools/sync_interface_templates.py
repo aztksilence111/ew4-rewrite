@@ -52,7 +52,22 @@ FIXED = [
 ]
 
 
-def generate(root: Path, check: bool):
+def index_intro():
+    return [
+        "# APK 包内修改：从这里开始\n",
+        "用 APK 编辑器打开 R 版 APK，直接修改包内文件，保存后签名安装。第一次修改，先按[入门教程](manual/docs/README.md)把一位将领的炮兵能力改成六星。\n",
+        "熟悉原版 XML 时，用[原版文件与 JSON 对应表](manual/docs/CONFIG_REFERENCE.md#原版文件与-r-版文件对应表)找到文件。例如 def_commander.xml 对应 legacy/commanders.json，def_army.xml 对应 legacy/units.json 和 unit-variants.json。\n",
+        "## 文件在哪里\n",
+        "本目录在 APK 中是 `assets/rewrite/`。将领、兵种等基础 JSON 在 `assets/data/`，原 XML 和剧本在 `assets/original/`，图片和显示配置在 `assets/www/content/`。JSON 内的资源引用按示例填写 `rewrite/...`、`client/...` 等路径。\n",
+        "## 怎样使用下面的配置\n",
+        "1. 按要改的功能找到一行，打开同名 `.md` 查看格式和 APK 路径。\n2. 直接编辑包内 JSON，保留其他记录与已有配置。\n3. 保存 APK、签名、安装，重新进入游戏检查；剧本和开局规则用新开局检查。\n",
+        "`extension.json` 已登记扩展入口。保留 `emptyTemplates:true` 时，`{}` 和 `[]` 表示沿用原规则；启用功能时按说明填写完整对象或数组。\n",
+        "## 按功能查配置\n",
+        "| 接口 | 配置 | 说明 |", "| --- | --- | --- |",
+    ]
+
+
+def generate(root: Path, check: bool, docs_only: bool = False):
     source = root / "rewrite/mod-kit"
     target = root / "rewrite/data/rewrite"
     errors = []
@@ -73,12 +88,15 @@ def generate(root: Path, check: bool):
     # Mirror documentation and text examples. Sample JSON/Lua becomes .md and
     # cannot be discovered as active rule configuration by any loader.
     docs = {}
-    for branch in ("docs", "examples"):
+    for branch in ("docs", "examples", "data", "mods", "saves"):
         for path in (source / branch).rglob("*"):
-            if path.is_file() and path.suffix in (".md", ".json", ".lua"):
+            if path.is_file() and (path.suffix == ".md" or branch == "examples" and path.suffix in (".json", ".lua")):
                 rel = path.relative_to(source)
                 output = target / "manual" / (str(rel) if path.suffix == ".md" else str(rel) + ".md")
                 docs[path.resolve()] = output
+    package_readme = source / "README.md"
+    if package_readme.is_file():
+        docs[package_readme.resolve()] = target / "manual/README.md"
     for path, output in docs.items():
         text = path.read_text("utf-8-sig")
         if path.suffix != ".md":
@@ -97,14 +115,34 @@ def generate(root: Path, check: bool):
             text = re.sub(r"(!?)\[([^\]]*)\]\(([^)]+)\)", link, text)
         write(output, text)
 
+    if docs_only:
+        interface_readme = target / "README.md"
+        if interface_readme.is_file():
+            existing = interface_readme.read_text("utf-8-sig")
+            _, separator, rows = existing.partition("| --- | --- | --- |")
+            if separator:
+                write(interface_readme, "\n".join(index_intro()) + rows)
+        index_path = root / "rewrite/data/runtime-content.json"
+        runtime = json.loads(index_path.read_text("utf-8-sig"))
+        records = {entry["path"]: entry for entry in runtime["files"]}
+        for path in sorted(target.rglob("*.md")):
+            name = path.relative_to(target.parent).as_posix()
+            raw = path.read_bytes()
+            records[name] = dict(path=name, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+        ordered = [entry["path"] for entry in runtime["files"]]
+        ordered.extend(sorted(set(records) - set(ordered)))
+        runtime["files"] = [records[name] for name in ordered]
+        write(index_path, json.dumps(runtime, ensure_ascii=False, indent=2) + "\n")
+        if errors:
+            raise SystemExit(json.dumps({"errors": len(errors), "stale": errors[:12]}, ensure_ascii=False))
+        print(json.dumps({"manualFiles": len(docs), "changed": changed, "errors": 0, "docsOnly": True}))
+        return
+
     manifest_path = target / "extension.json"
     manifest = json.loads(manifest_path.read_text("utf-8-sig"))
     manifest["emptyTemplates"] = True
     list_fields = {"skills", "traits", "statuses"}
-    index = ["# 内置 Mod 接口\n", "所有入口文件与说明直接随 Android APK、Windows 运行目录和作者工程提供。",
-             "APK 路径为 `assets/rewrite/`，Windows 为 `data/rewrite/`，作者工程为 `project/rewrite/`。引用一律使用 `rewrite/...`。\n",
-             "`extension.json` 已注册全部扩展入口。保留 `emptyTemplates:true` 时，空对象 `{}` 和空数组 `[]` 表示继承原规则；零字节文件、null、缺失文件、错误类型及未知字段仍会报错。填写时以同名 .md 的格式为准，带 schema 的对象须补 schema。已有非空配置保留，不能把地理、外交等现用设置清空来套模板。\n",
-             "| 接口 | 配置 | 说明 |", "| --- | --- | --- |"]
+    index = index_intro()
     examples = sorted((source / "examples").glob("*/rewrite/extension.json"))
     for field, path, kind, guide, title in INTERFACES:
         if field in manifest:
@@ -128,14 +166,14 @@ def generate(root: Path, check: bool):
                 if sample_path.is_file():
                     sample = sample_path.read_text("utf-8-sig").strip()
                     break
-        body = f"# {title}\n\n入口字段：`{field}`；资源路径：`rewrite/{path}`。已在 `extension.json` 注册。\n\n空文件应写 `{'[]' if kind == 'array' else '{}'}`，含义是继承默认规则。原文件已有配置时保留原内容。\n\n全部字段、可选值、限制及触发条件见[接口说明]({relative})。\n"
+        body = f"# {title}\n\n直接打开 APK 内的 `assets/rewrite/{path}` 修改。保存 APK 后重新签名安装，重启游戏读取。\n\n入口字段：`{field}`；JSON 中引用为 `rewrite/{path}`。已在 `assets/rewrite/extension.json` 注册。\n\n空配置写 `{'[]' if kind == 'array' else '{}'}`，表示沿用默认规则。修改时保留其他记录和已有配置。\n\n全部字段与示例见[接口说明]({relative})。\n"
         if field == "skills":
             extra = os.path.relpath(target / "manual/docs/porting/NATIVE_SKILL_COMPOSITION.md", sibling.parent).replace("\\", "/")
             body += f"\n原版技能拼接使用 [nativeEffects]({extra})；普通效果、战术和指令均写在此技能数组内，无须另造入口。\n"
         if field in ("equipmentSettings", "skillSettings"):
             body += ("\n## 直接编辑原属性\n\n本文件已展开原版实际使用的属性和数值，不再只提供空模板。"
                      "保留 `emptyTemplates:true` 与现有路径；完整原值表表示继承默认规则，不改变原存档身份。"
-                     "修改后重新封包导入，无须重编 APK；加载后使用缓存，局内不读取 JSON。\n")
+                     "修改后保存 APK、签名安装；启动时解析配置，局内使用已加载的参数。\n")
             if field == "skillSettings":
                 body += "\n共29种技能、36个参数，每行包含Id、Name和具名参数。[技能数值对照](definitions/numeric-skills.md)。\n"
             else:
@@ -144,7 +182,7 @@ def generate(root: Path, check: bool):
         if sample:
             body += f"\n以下是填入时的格式示例，尚未启用；请修改 ID、引用及数值，不能覆盖整个 extension.json：\n\n```json\n{sample}\n```\n"
         else:
-            body += "\n该接口的完整示例与相关子接口见上述说明，填写后重新校验、封包并导入。\n"
+            body += "\n填写格式和相关子接口见上述说明。改好后保存 APK 并签名安装。\n"
         if field == "metagame":
             body += ('\n## 同款装备\n\n'
                      '`equipment` 控制每位将领的同款装备。默认允许重复，只受装备槽与库存约束；'
@@ -161,19 +199,19 @@ def generate(root: Path, check: bool):
         if not config.exists():
             write(config, json.dumps(default, ensure_ascii=False, indent=2) + "\n")
         sibling = config.with_suffix(".md")
-        write(sibling, f"# {title}\n\n固定路径 `rewrite/{path}`，不需要往 extension.json 增加同名字段。已有配置须保留。\n\n[全部字段与示例](manual/docs/porting/{guide}.md)。\n")
+        write(sibling, f"# {title}\n\n在 APK 中直接编辑 `assets/rewrite/{path}`。这是按固定路径读取的配置，已有记录保留。保存后签名安装并重启游戏。\n\n[全部字段与示例](manual/docs/porting/{guide}.md)。\n")
         index.append(f"| {title}（固定路径） | [{path}]({path}) | [.md]({sibling.name}) |")
     write(target / "scripts/README.md", "# Lua 脚本\n\n脚本放在本目录，按 `rewrite/scripts/名称.lua` 引用。extension.json 的 scripts 默认空数组，可填脚本路径；技能或事件中的 script 引用也会加载脚本。\n\n[函数、上下文与预算](../manual/docs/porting/RULE_EXTENSIONS.md)。空脚本不会自动提供 handler，不生成可执行示例。\n")
     index += ["", "其他已支持的资源接口直接在既有文件中编辑，不往 extension.json 注册：",
               "", "| 资源 | 说明 |", "| --- | --- |",
-              "| legacy/*.json：将领、兵种、装备、建筑、招募与成长 | [基础表](manual/docs/porting/SPLIT_CATALOG.md) |",
-              "| client/manifest.json：侧栏、地图文字、布局、图集 | [配置索引](manual/docs/CONFIG_REFERENCE.md) |",
-              "| client/unit-visuals.json：国家兵模与动画 | [兵模](manual/docs/porting/UNIT_VISUALS.md) |",
-              "| client/countries.json：国家与资源 | [国家](manual/docs/porting/GLOBAL_COUNTRIES.md) |",
-              "| client/effects.json、音乐、音效与贴图 | [配置索引](manual/docs/CONFIG_REFERENCE.md) |",
-              "| original/*.btl：地图、部署、辖区及嵌入胜负 | [辖区](manual/docs/porting/BTL_JURISDICTIONS.md) · [战役](manual/docs/porting/SCENARIO_ARMIES.md) |",
-              "| scripts/*.lua：扩展脚本 | [脚本说明](scripts/README.md) |", "",
-              "Markdown 仅作说明，随 Mod 导出保留，但不执行且不计入规则指纹。修改生效数据仍需重新封包导入；不是实时热加载。现有正式旧客户端不识别 emptyTemplates，须使用包含本接口的新宿主。\n"]
+              "| assets/data/*.json：将领、兵种、装备、建筑、招募与成长 | [基础表](manual/docs/porting/SPLIT_CATALOG.md) |",
+              "| assets/www/content/manifest.json：侧栏、地图文字、布局、图集 | [配置索引](manual/docs/CONFIG_REFERENCE.md) |",
+              "| assets/www/content/unit-visuals.json：国家兵模与动画 | [兵模](manual/docs/porting/UNIT_VISUALS.md) |",
+              "| assets/www/content/countries.json：国家与资源 | [国家](manual/docs/porting/GLOBAL_COUNTRIES.md) |",
+              "| assets/www/content/effects.json、音乐、音效与贴图 | [配置索引](manual/docs/CONFIG_REFERENCE.md) |",
+              "| assets/original/*.btl：地图、部署、辖区及嵌入胜负 | [辖区](manual/docs/porting/BTL_JURISDICTIONS.md) · [战役](manual/docs/porting/SCENARIO_ARMIES.md) |",
+              "| assets/rewrite/scripts/*.lua：扩展脚本 | [脚本说明](scripts/README.md) |", "",
+              "Markdown 用来查说明，JSON、Lua 和素材文件用于修改内容。修改后保存 APK、签名安装，重新启动时读取配置。\n"]
     write(target / "README.md", "\n".join(index))
     write(target / "extension.md", "# 扩展注册入口\n\n[全部内置接口](README.md)。入口只登记路径，技能对象应写在 definitions/skills.json 的数组中。\n\n`schema:1`、`apiVersion:3`、`emptyTemplates:true` 保留。空配置继承原规则，已有字段和路径不能重复。scripts 是 Lua 路径数组。其他字段的类型与内容见各同名 .md。\n")
     index_path = root / "rewrite/data/runtime-content.json"
@@ -197,5 +235,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--docs-only", action="store_true", help="Refresh only manual Markdown and its resource index entries")
     args = parser.parse_args()
-    generate(args.root.resolve(), args.check)
+    generate(args.root.resolve(), args.check, args.docs_only)

@@ -1,9 +1,22 @@
-# 内置 Mod 接口
+# APK 包内修改：从这里开始
 
-所有入口文件与说明直接随 Android APK、Windows 运行目录和作者工程提供。
-APK 路径为 `assets/rewrite/`，Windows 为 `data/rewrite/`，作者工程为 `project/rewrite/`。引用一律使用 `rewrite/...`。
+用 APK 编辑器打开 R 版 APK，直接修改包内文件，保存后签名安装。第一次修改，先按[入门教程](manual/docs/README.md)把一位将领的炮兵能力改成六星。
 
-`extension.json` 已注册全部扩展入口。保留 `emptyTemplates:true` 时，空对象 `{}` 和空数组 `[]` 表示继承原规则；零字节文件、null、缺失文件、错误类型及未知字段仍会报错。填写时以同名 .md 的格式为准，带 schema 的对象须补 schema。已有非空配置保留，不能把地理、外交等现用设置清空来套模板。
+熟悉原版 XML 时，用[原版文件与 JSON 对应表](manual/docs/CONFIG_REFERENCE.md#原版文件与-r-版文件对应表)找到文件。例如 def_commander.xml 对应 legacy/commanders.json，def_army.xml 对应 legacy/units.json 和 unit-variants.json。
+
+## 文件在哪里
+
+本目录在 APK 中是 `assets/rewrite/`。将领、兵种等基础 JSON 在 `assets/data/`，原 XML 和剧本在 `assets/original/`，图片和显示配置在 `assets/www/content/`。JSON 内的资源引用按示例填写 `rewrite/...`、`client/...` 等路径。
+
+## 怎样使用下面的配置
+
+1. 按要改的功能找到一行，打开同名 `.md` 查看格式和 APK 路径。
+2. 直接编辑包内 JSON，保留其他记录与已有配置。
+3. 保存 APK、签名、安装，重新进入游戏检查；剧本和开局规则用新开局检查。
+
+`extension.json` 已登记扩展入口。保留 `emptyTemplates:true` 时，`{}` 和 `[]` 表示沿用原规则；启用功能时按说明填写完整对象或数组。
+
+## 按功能查配置
 
 | 接口 | 配置 | 说明 |
 | --- | --- | --- |
@@ -48,12 +61,12 @@ APK 路径为 `assets/rewrite/`，Windows 为 `data/rewrite/`，作者工程为 
 
 | 资源 | 说明 |
 | --- | --- |
-| legacy/*.json：将领、兵种、装备、建筑、招募与成长 | [基础表](manual/docs/porting/SPLIT_CATALOG.md) |
-| client/manifest.json：侧栏、地图文字、布局、图集 | [配置索引](manual/docs/CONFIG_REFERENCE.md) |
-| client/unit-visuals.json：国家兵模与动画 | [兵模](manual/docs/porting/UNIT_VISUALS.md) |
-| client/countries.json：国家与资源 | [国家](manual/docs/porting/GLOBAL_COUNTRIES.md) |
-| client/effects.json、音乐、音效与贴图 | [配置索引](manual/docs/CONFIG_REFERENCE.md) |
-| original/*.btl：地图、部署、辖区及嵌入胜负 | [辖区](manual/docs/porting/BTL_JURISDICTIONS.md) · [战役](manual/docs/porting/SCENARIO_ARMIES.md) |
-| scripts/*.lua：扩展脚本 | [脚本说明](scripts/README.md) |
+| assets/data/*.json：将领、兵种、装备、建筑、招募与成长 | [基础表](manual/docs/porting/SPLIT_CATALOG.md) |
+| assets/www/content/manifest.json：侧栏、地图文字、布局、图集 | [配置索引](manual/docs/CONFIG_REFERENCE.md) |
+| assets/www/content/unit-visuals.json：国家兵模与动画 | [兵模](manual/docs/porting/UNIT_VISUALS.md) |
+| assets/www/content/countries.json：国家与资源 | [国家](manual/docs/porting/GLOBAL_COUNTRIES.md) |
+| assets/www/content/effects.json、音乐、音效与贴图 | [配置索引](manual/docs/CONFIG_REFERENCE.md) |
+| assets/original/*.btl：地图、部署、辖区及嵌入胜负 | [辖区](manual/docs/porting/BTL_JURISDICTIONS.md) · [战役](manual/docs/porting/SCENARIO_ARMIES.md) |
+| assets/rewrite/scripts/*.lua：扩展脚本 | [脚本说明](scripts/README.md) |
 
-Markdown 仅作说明，随 Mod 导出保留，但不执行且不计入规则指纹。修改生效数据仍需重新封包导入；不是实时热加载。现有正式旧客户端不识别 emptyTemplates，须使用包含本接口的新宿主。
+Markdown 用来查说明，JSON、Lua 和素材文件用于修改内容。修改后保存 APK、签名安装，重新启动时读取配置。

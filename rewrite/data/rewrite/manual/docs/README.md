@@ -1,97 +1,118 @@
-# Mod制作与排查导航
+# R 版 APK 包内修改教程
 
-[装备完整属性与将领技能数值](porting/NUMERIC_SETTINGS.md)：每款装备一条，直接编辑名称、价格、多项数值并引用JSON/Lua技能；将领数值技能按Id、Name、Multiplier等具名字段预填原值。附[可打包示例](../examples/equipment-settings/README.md)。
+用 APK 编辑器打开 R 版安装包，修改其中的 JSON、XML 或图片，保存后重新签名并安装。下面以“把拿破仑的炮兵能力改成 6 星”为例，完成一次包内修改。
 
-[通用 UI 换肤](porting/UI_PRESENTATION.md)：既有界面控件图片、按下态和布局，以及旧设备布局差量迁移；附[最小源码](../examples/ui-skin/README.md)。
+## 第一步：备份并打开 APK
 
-两种 Mod 制作与打包流程（原工程路径：`MOD_WORKFLOW.zh-CN.md`）：分别说明使用 mod-editor 和手工制作的步骤、作者包用途、导出格式、基线兼容与发布验收。
+复制一份准备修改的 R 版 APK，用 APK 编辑器打开，进入 `assets/`。
 
-[自定义将领能力栏](porting/COMMANDER_ABILITIES.md)：API3增加独立能力、图标与数值，支持整编教学、兵种攻击星级绑定和存档，附[最小示例](../examples/commander-abilities/README.md)。
+包内主要有这几组文件：
 
-[被动光环与技能属性](porting/RULE_EXTENSIONS.md)：API 3 开放回合施加状态、生命上限/射程/免粮/地形移动、士气及 Lua 距离/地形/建筑条件，附[最小示例](../examples/passive-auras/README.md)。
+| APK 内目录 | 存放什么 |
+| --- | --- |
+| `assets/data/` | 将领、兵种、装备、招募、建筑等规则 JSON |
+| `assets/original/` | 保留的原版 XML、BTL 剧本和地图数据 |
+| `assets/rewrite/` | R 版新增技能、剧情、建筑、外交等配置 |
+| `assets/www/content/` | 显示配置、兵模、动画、贴图、音乐和音效 |
 
-[剧本粮食与收入](porting/SCENARIO_ECONOMY.md)：按剧本调整各级农田/城镇产出、事件设置势力基础与可夺取地点收入，附[最小示例](../examples/scenario-economy/README.md)。保留默认原版与其他剧本规则。
+本教程中的 `assets/...` 都是 APK 内可以直接打开的位置。专题说明中的 `rewrite/...` 等引用是游戏读取时使用的路径，填写示例配置时保留这种写法。
 
-[自定义建筑、工兵与招募](porting/CUSTOM_CONSTRUCTION.md)：API 3 默认关闭；新增建筑及等级、机场招募、指定工兵建工事、无驻军升级，附[双层协同队示例](../examples/advanced-units/README.md)。[分层接口](porting/UNIT_LAYERS.md)另含多层占位、组合兵模与目标层攻击动画。
+## 第二步：找到要改的文件
 
-[地图素材分辨率](porting/SPRITE_RESOLUTION.md)：图集条目可独立指定 `pixelRatio`，提高采样分辨率同时保持显示尺寸和锚点；默认1倍/高清2倍规则保持。
+熟悉原版 `def_*.xml` 时，按下表找到 R 版中的相应文件：
 
-[空中与地表分层接口](porting/UNIT_LAYERS.md)：API 3，默认关闭，由 Mod 显式启用空层与陆军/海军同格；含攻击/反击层、存档边界和[最小配置示例](../examples/unit-layers/README.md)。
-
-[国家、势力与阵营地块颜色](porting/MAP_COLORS.md)：国家表/事件颜色沿用现有接口，API 3 新增阵营地图按 ID 配色、默认色池及逐剧本覆盖。
-
-[暂停战局目标栏](porting/PAUSE_OBJECTIVES.md)支持 UI 配置、当前胜负条件及星级区间；暂停菜单居中，左栏避让并纵向滚动。
-
-[任务、成就与局外奖励接口](porting/OBJECTIVES.md)支持将领/装备持有、隐藏关卡解锁、战役/征服胜负、指定地点与占城/击杀累计条件；作者配置列表与原风格UI，R版默认条目为空。
-
-[物品/装备效果接口](porting/ITEM_EFFECTS.md)复用技能 JSON 与外置 Lua，支持装备授予技能、替换消耗品效果和原效果数值覆盖，另有[可打包示例](../examples/item-effects/README.md)。
-
-多阶段更新胜负条件、替换胜利/失败结算界面与控件绑定见[结算扩展指南](porting/VICTORY_MODDING.md)及[三阶段示例](../examples/victory-stages/README.md)。
-
-切换所扮演势力、动态胜负条件及分支结局见[控制接口](porting/SCENARIO_CONTROL.md)与[可选示例](../examples/scenario-control/README.md)。
-
-[剧本事件接口](porting/SCENARIO_EVENTS.md)支持自定义条件→直接结果，或条件→多按钮弹窗→所选结果；含完整条件/结果表、存档语义与[中文示例](../examples/scenario-events/README.md)。
-
-周期事件、军团补给费用及独立双边外交已接入同一接口，见[周期与外交示例](../examples/scenario-recurrence-diplomacy/README.md)。
-
-创建/复活势力及修改名称、国土颜色和旗帜见[势力接口](porting/SCENARIO_FACTIONS.md)及[分支示例](../examples/scenario-factions/README.md)。
-
-这份手册对应当前rewrite实现，不是“所有原包改版均已兼容”的承诺。真实APK的兼容性应以逐包测试结果为准；只通过内置版或构造样本不足以证明某个改版能运行。
-
-已有作品先读[原版Mod移植指南](porting/README.md)。其中列出UI/布局/交互、将领与规则、资源/账户隔离、函数入口及发布验收，并单列尚未实现的规划，避免使用不存在的接口。
-
-[原包入库与rewrite入口对照](porting/ENTRYPOINTS.md)按原资源文件串联转换函数、产物、执行函数，并另列已核实原SO地址和证据文件。
-
-[BTL手工辖区指南](porting/BTL_JURISDICTIONS.md)提供逐格中心配置、导出/写回/撤销命令、JURI v1二进制协议、编号规则和函数入口。无扩展的旧BTL继续自动划分。
-
-[技能与胜负规则API 1/2](porting/RULE_EXTENSIONS.md)提供自定义标签、动态兵种/将领技能、外置Lua、布局、主动技能和VICT条件；API 2新增召唤、传送、范围效果、持续状态和移动力。制作步骤见[修改指南README](porting/README.md)，另有[API 1示例](../examples/rule-extension/README.md)和[API 2六技能示例](../examples/common-skills/README.md)。
-
-## 先选制作方式
-
-| 手里的材料 | 操作 | 不需要做什么 |
+| 想修改什么 | 在 R 版 APK 中打开 | 原版对应文件 |
 | --- | --- | --- |
-| 修改后的APK | 主菜单Mod → 填标识/名称 → 导入APK → 等待校验 → 启用 | 不安装该APK、不先到电脑转换 |
-| 原assets资源 | 将修改文件按原相对路径压ZIP；根目录放原文件，或统一放assets下 | 不把原PKM直接改名PNG |
-| 已转换的rewrite资源 | 自建覆盖文件夹，放client/original/legacy/frontend，pack后导入/导出 | 不把DLL/SO当资源加载 |
-| 自定义技能/标签/胜负规则 | 按API 1/2放rewrite/extension.json、定义与Lua，pack导入 | 支持事件及操作内无需重新编译；API 2需新版引擎 |
+| 将领星级、移动、商业、初始技能 | `assets/data/commanders.json` | `def_commander.xml` |
+| 兵种生命、攻击、射程、粮耗 | `assets/data/units.json` | `def_army.xml` |
+| 各国采用哪些兵种和编制 | `assets/data/unit-variants.json` | `def_army.xml` 的国家分组与 ref |
+| 原装备的价格、类型和效果值 | `assets/data/items.json` | `def_item.xml` |
+| 招募、建造、运输卡的费用 | `assets/data/recruitment.json` | `def_card.xml` |
+| 建筑各等级的产出和防御 | `assets/data/buildings.json` | `def_construction.xml` |
+| 战壕、栅栏、掩体 | `assets/data/installations.json` | `def_installation.xml` |
+| 地形移动和战斗修正 | `assets/data/terrain-rules.json` | `def_terraintype.xml` |
+| 直接调整装备多项属性 | `assets/rewrite/EquipmentSettings.json` | 原装备体系的扩展配置 |
+| 调整原技能倍率、概率 | `assets/rewrite/SkillSettings.json` | 原版技能机制参数 |
+| 兵模、动作、特效 | `assets/www/content/unit-visuals.json`、`effects.json` | `def_motion.xml`、特效定义和素材 |
+| 剧本布兵、国家、设施、原事件 | `assets/original/剧本名.btl` | 同名 BTL |
+| 新技能和新剧情 | `assets/rewrite/` 下的对应配置 | R 版新增接口 |
 
-标识例如`my-history-mod`，1～64位小写字母/数字/点/横线/下划线；不可使用builtin和系统保留名称。同一个项目更新保持ID，多个不相干项目不要复用ID。
+更多文件与字段见[原版 XML 与 R 版 JSON 对应表](CONFIG_REFERENCE.md#原版文件与-r-版文件对应表)。
 
-## 直接修改 R 版 Android APK
+## 第三步：修改拿破仑的炮兵能力
 
-本地修改已发布的 R 版 APK 时，可以直接替换包内数据。`assets/original/` 用于原格式的 XML、BTL 和地图数据，`assets/data/` 用于拆分的规则 JSON，`assets/rewrite/` 用于扩展配置。改完按 Android 要求重新签名并安装，启动时读取包内数据，无需制作或导入 Mod。
+1. 打开 APK 内的 `assets/data/commanders.json`。
+2. 在 `commanders` 数组中搜索 `"id": "ew4.commander.1"`，原版这条记录的 `name` 是 `Napoleon`。
+3. 找到这一条的 `"artillery": 5`，改为 `"artillery": 6`。
+4. 保存这个 JSON，保留拿破仑的其他属性，以及数组中其他将领的记录。
 
-修改旧 XML 时，启动会自动重建对应的 JSON 规则段，其余 JSON 继续使用包内字节。同一规则段同时改 XML 和对应 JSON 时，以修改后的 XML 为准。新源码让同一Mod沿用稳定进度，原版的小幅本地修改也沿用原版进度；规则变化仍需检查兼容。[进度迁移及旧战局限制](porting/SAVE_PROGRESS.md)。0.2.52发行包仍按旧指纹隔离。
+只改这一项时，改前和改后的内容分别是：
 
-## 覆盖包从编辑到分发
-
-1. 在自己的目录，如`D:\mods\my-overlay`，建立`client/ui/`并放入`main.png`；不是直接编辑工具data或已安装哈希目录。
-2. 在工具包根目录执行下面命令。pack会在作者目录生成mod.json；verify失败先修资源，不跳过校验。
-3. export生成的文件在电脑或Android游戏内导入，再明确启用。导入本身不切换正在玩的内容。
-
-```powershell
-.\Ew4.ModTool.exe pack "D:\mods\my-overlay" --id=my-history-mod --name="历史改版" --version=1.0
-.\Ew4.ModTool.exe verify "D:\mods\my-overlay"
-.\Ew4.ModTool.exe import "D:\mods\my-overlay"
-.\Ew4.ModTool.exe list
-.\Ew4.ModTool.exe export <list中的key> "D:\mods\my-history-mod-1.0.ew4mod"
+```json
+{"artillery": 5}
 ```
 
-尖括号只是待替换参数，不要原样输入。输出目标必须不存在，更新用新文件名。CLI默认读取自身data，在自身mods/saves写内容；`--base=... --mods=... --saves=...`可指定工作目录。CLI activate只影响对应mods目录，不会自动操纵另一实例游戏。
+```json
+{"artillery": 6}
+```
 
-## 改动后的核对顺序
+上面展示的是要修改的字段。实际操作时，在原文件中替换这个值，完整文件继续保留。
 
-先确认启用名称/版本，再核对画面、菜单和新局。规则/剧本变更需验证实际值和行为并保存/重载。图片需核对HD、布局引用和预裁剪图；文本与自带TTF绘制分开，旧位图字库和预渲染label不是现行文字样式入口。大改UI还需验证点击范围、返回路径、遮挡和动画，不能只比截图。
+### 习惯改 XML 时怎么做
 
-不同Mod保持存档隔离，同一Mod的兼容更新沿用进度。旧指纹目录保留，唯一兼容进度可自动继承，多份旧进度在存档管理中选择；存档导入可按原位置恢复或迁入当前版本。切换前在游戏保存，不能依赖重载页面保住未保存的内存对局。
+也可以打开同一 APK 内的 `assets/original/def_commander.xml`，找到 `id="1"`、`name="Napoleon"` 的记录，把 `artillery` 改为 `6`，保存后继续下一步。
 
-## 深入资料
+启动时，R 版会检查原 XML 是否改过，并重建相应的规则 JSON：
 
-- [配置/字段总表](CONFIG_REFERENCE.md)：哪个文件控制哪一项。
-- [源码/函数总表](SOURCE_INDEX.md)：加载、转换、规则和绘制入口。
-- [故障定位](TROUBLESHOOTING.md)：报错和检查顺序。
-- [真实改版兼容状态](COMPATIBILITY.md)：六个真实APK的通过范围和阻塞，不能用构造测试代替。
-- [具体制作例子](../examples/README.md)：头像、将领、征服、章节。
-- 安装目录（原工程路径：`../mods/README.md`）、存档目录（原工程路径：`../saves/README.md`）：位置与版本隔离。
+| 修改的原文件 | 启动时重建的规则 |
+| --- | --- |
+| `def_commander.xml` | `commanders.json` |
+| `def_army.xml` | `units.json`、`unit-variants.json` |
+| `def_item.xml` | `items.json` |
+| `def_card.xml` | `recruitment.json` |
+| `def_construction.xml` | `buildings.json` |
+| `def_installation.xml` | `installations.json` |
+| `def_terraintype.xml` | `terrain-rules.json` |
+| `def_conquestlist.xml` | `conquest-list.json` |
+| `stringtable_cn.ini` | `skills.json` 的名称与说明 |
 
-原图集、BTL和地形BIN有各自二进制格式。本说明提供实际读取入口，不保证第三方编辑器生成任意变体都合法。当前真实改版测试仍在推进，失败原因应记录到报告再判断能否修复或属于原生代码扩展。
+这类原文件都位于 `assets/original/`。同一组规则同时改了原 XML 和 JSON 时，以修改后的 XML 重建结果为准。一次修改选一种方式即可；`catalog.json` 和 `runtime-content.json` 的摘要保持原样，由游戏启动流程处理资源变化。
+
+兵模、贴图和布局的实际显示文件在 `assets/www/content/`；修改方法看相应专题。
+
+## 第四步：保存、签名、安装
+
+1. 在 APK 编辑器中保存修改，把文件写回 APK 的原位置。
+2. 按编辑器的流程保存新 APK，并完成签名。
+3. 安装签名后的 APK，完全退出旧进程后重新进入游戏。
+
+沿用已安装版本的签名可以覆盖安装。更换签名需要重新安装时，先在原应用的“设定 → 存档备份”导出存档，保存到应用目录之外；安装后再导入。
+
+## 第五步：查看修改结果
+
+打开拿破仑的详情，查看炮兵能力是否为 6 星。改其他项目时，按对应操作检查：
+
+| 改了什么 | 怎样查看 |
+| --- | --- |
+| 将领能力 | 将领详情和任命后的实际能力 |
+| 兵种攻击、生命 | 新开局查看部队属性和战斗预览 |
+| 招募费用 | 招募界面显示的价格与实际扣款 |
+| 兵模、贴图 | 地图上的待机、移动和攻击 |
+| 剧本、初始部署、事件 | 新开相应剧本 |
+
+保存战局后退出再读一次，检查进度。已有战局中的部署、技能和剧情可能保留开局快照；完整查看新规则时新开局。具体进度规则见[存档说明](porting/SAVE_PROGRESS.md)。
+
+## 接下来想改什么
+
+| 目标 | 说明 |
+| --- | --- |
+| 装备属性、技能倍率和概率 | [直接修改数值](porting/NUMERIC_SETTINGS.md) |
+| 新增或组合技能 | [预设技能三步调用](porting/SKILL_PRESETS.md)、[全部技能总册](porting/PRESET_SKILL_CATALOG.md) |
+| 新增独立兵种 | [属性、兵模与招募](porting/INDEPENDENT_UNITS.md) |
+| 剧情事件、增援、势力响应 | [事件](porting/SCENARIO_EVENTS.md)、[部队](porting/SCENARIO_ARMIES.md)、[势力](porting/SCENARIO_FACTIONS.md) |
+| 剧情演出与分支 | [剧情播放器](porting/STORY_PRESENTATION.md) |
+| 界面、头像、兵模 | [UI](porting/UI_PRESENTATION.md)、[皮肤](porting/COMMANDER_SKINS.md)、[兵模](porting/UNIT_VISUALS.md) |
+| 国家、地图和辖区 | [国家表](porting/GLOBAL_COUNTRIES.md)、[地图文字](porting/MAP_TEXT_PATHS.md)、[辖区](porting/BTL_JURISDICTIONS.md) |
+| 玩家托管与 AI | [玩家 AI](porting/AI_CONTROL.md)、[AI 协防](porting/AI_DEFEND_ORDERS.md) |
+
+遇到问题先看[包内修改排错](TROUBLESHOOTING.md)。查完整文件和字段时看[配置索引](CONFIG_REFERENCE.md)，复制示例时把文件放到 APK 中对应的位置。

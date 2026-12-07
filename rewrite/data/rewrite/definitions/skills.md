@@ -1,10 +1,12 @@
 # 自定义技能（含原版效果组合、战术与指令）
 
-入口字段：`skills`；资源路径：`rewrite/definitions/skills.json`。已在 `extension.json` 注册。
+直接打开 APK 内的 `assets/rewrite/definitions/skills.json` 修改。保存 APK 后重新签名安装，重启游戏读取。
 
-空文件应写 `[]`，含义是继承默认规则。原文件已有配置时保留原内容。
+入口字段：`skills`；JSON 中引用为 `rewrite/definitions/skills.json`。已在 `assets/rewrite/extension.json` 注册。
 
-全部字段、可选值、限制及触发条件见[接口说明](../manual/docs/porting/RULE_EXTENSIONS.md)。
+空配置写 `[]`，表示沿用默认规则。修改时保留其他记录和已有配置。
+
+全部字段与示例见[接口说明](../manual/docs/porting/RULE_EXTENSIONS.md)。
 
 原版技能拼接使用 [nativeEffects](../manual/docs/porting/NATIVE_SKILL_COMPOSITION.md)；普通效果、战术和指令均写在此技能数组内，无须另造入口。
 
