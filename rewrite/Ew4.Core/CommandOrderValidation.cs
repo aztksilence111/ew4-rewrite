@@ -12,7 +12,7 @@ public static partial class CommandOrders
     private static void ValidateOrderNames(ExtensionSkill s, CommandOrder r, int api)
     {
         const string operations="op_swap op_recruit op_relocate op_entrench op_mountain op_retreat op_recover op_delay op_artillery op_contact op_air_ground op_cavalry op_sabotage op_armor";
-        bool Known(string names,string value)=>(names==Plans?names+" "+operations:names).Split(' ').Contains(value,StringComparer.Ordinal);
+        bool Known(string names,string value)=>(names==Plans?names+" "+operations+" preset_extra_action preset_kill_continuation preset_battle":names==SelectorConditions?names+" high_morale no_commander deployed":names).Split(' ').Contains(value,StringComparer.Ordinal);
         bool SelectorNames(OrderSelector? selector)=>selector==null || selector.Conditions.All(c=>Known(SelectorConditions,c));
         if (r.Additional==null || r.Additional.Length>16 || r.Additional.Any(a=>a==null || a.Additional==null || a.Additional.Length!=0)
             || r.Conditions==null || r.Conditions.Any(c=>!Known(SelectorConditions,c) && !Known(CombatConditions,c))

@@ -10,10 +10,11 @@ const base=process.argv[2]||'http://127.0.0.1:56230',out=path.resolve(process.ar
     for(const compat of [false,true]){
       const context=await browser.newContext({viewport:{width:1280,height:720}}),page=await context.newPage();
       if(!compat)await page.route(/\/compat\/[^/]+\.js(?:\?|$)/,route=>route.fulfill({path:path.resolve('rewrite/Ew4.Web/wwwroot',new URL(route.request().url()).pathname.split('/').pop())}));
-      let victories={},catalogRequests=0;
+      let victories={},localVictories={},catalogRequests=0;
       await page.route('**/api/catalog?*',async route=>{
         const response=await route.fetch(),body=await response.json();catalogRequests++;
         body.data.conquestVictories=victories;
+        body.data.localMultiplayerConquestVictories=localVictories;
         // Exercise the same custom-country flag path used by imported Mods.
         body.data.countries.sample={name:'示例国',flagImage:'rewrite/ui/sample-win.png'};
         await route.fulfill({response,json:body});
@@ -30,10 +31,29 @@ const base=process.argv[2]||'http://127.0.0.1:56230',out=path.resolve(process.ar
       await open();
       check(await page.locator('.conquest-victories').count()===0,'fresh account shows no flags');
       await page.locator('#menu-back').click();
-      victories={conquest1:['aus','gbr'],conquest2:['usa'],conquest3:['den','swe'],conquest4:['fra','tur'],conquest5:['spa'],conquest6:['pru']};
+      victories={conquest1:['aus','fra','gbr'],conquest2:['fra','usa'],conquest3:['den','swe'],conquest4:['fra','tur'],conquest5:['spa'],conquest6:['pru']};
       const before=catalogRequests;await open();
       check(catalogRequests>before,'opening conquest refreshes account progression');
-      check((await flags('conquest1').evaluateAll(rows=>rows.map(r=>r.dataset.country))).join(',')==='aus,gbr','countries stay on the matching conquest card');
+      check((await flags('conquest1').evaluateAll(rows=>rows.map(r=>r.dataset.country))).join(',')==='aus,fra,gbr','countries stay on the matching conquest card');
+      check(await page.locator('[data-scenario="conquest1"] [data-country="fra"], [data-scenario="conquest2"] [data-country="fra"]').count()===2,
+        'France appears simultaneously on the Europe and America conquest cards');
+      const setLocalMode=async enabled=>{
+        await page.locator('#main-settings').click();
+        await page.locator('#local-multiplayer-mode').setChecked(enabled);
+        await page.locator('#confirm-settings').click();
+      };
+      await page.locator('#menu-back').click();
+      localVictories={conquest1:['fra'],conquest2:['gbr']};
+      await setLocalMode(true);
+      await open();
+      check(await flags('conquest1').getAttribute('data-country')==='fra'
+        && await flags('conquest2').getAttribute('data-country')==='gbr'
+        && await flags('conquest3').count()===0,'local mode shows only local conquest victories');
+      await page.locator('#menu-back').click();
+      await setLocalMode(false);
+      await open();
+      check((await flags('conquest1').evaluateAll(rows=>rows.map(r=>r.dataset.country))).join(',')==='aus,fra,gbr'
+        && (await flags('conquest2').evaluateAll(rows=>rows.map(r=>r.dataset.country))).join(',')==='fra,usa','switching back restores the single-player flags');
       for(const [width,height] of [[1920,1080],[1280,720],[844,390],[390,844]]){
         await page.setViewportSize({width,height});
         await page.waitForFunction(()=>[...document.querySelectorAll('.conquest-victories img')].every(i=>i.complete&&i.naturalWidth>0));

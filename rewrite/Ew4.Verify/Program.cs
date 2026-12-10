@@ -1,5 +1,19 @@
 using System.Text.Json;
 using Ew4.Core;
+if (args.ElementAtOrDefault(1) == "--release-104-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { release104 = Release104Checks.Run(Path.GetFullPath(args[0])), errors = 0 })); return;
+}
+if (args.ElementAtOrDefault(1) == "--tactical-presets-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { tacticalPresets = TacticalPresetChecks.Run(Path.GetFullPath(args[0])),
+        commandOrders = CommandOrderChecks.Run(), errors = 0 })); return;
+}
+if (args.ElementAtOrDefault(1) == "--scenario-round-candidates-only")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { roundCandidates = ScenarioRoundCandidateChecks.Run(),
+        scenario = ScenarioRuleChecks.Run(Path.GetFullPath(args[0])), planning = PlanningLifecycleChecks.Run(), errors = 0 })); return;
+}
 if (args.ElementAtOrDefault(1) == "--december-feedback-only")
 {
     Console.WriteLine(JsonSerializer.Serialize(new { feedback = FeedbackDecemberChecks.Run(), paidSurrender = PaidSurrenderChecks.Run(),

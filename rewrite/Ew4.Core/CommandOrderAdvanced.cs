@@ -8,11 +8,11 @@ public static partial class CommandOrders
 {
     private static bool Weapon(WorldState w, UnitState u, string layer) => w.UnitLayers?.Profiles.TryGetValue(u.Combatant.Profile.Id, out var p) == true
         && p.AttackLayers.Contains(layer);
-    private static bool LegalAttack(WorldState w, UnitState a, UnitState d, bool requireUnspent = true) =>
+    private static bool LegalAttack(WorldState w, UnitState a, UnitState d, bool requireUnspent = true, RuleEventBus? bus = null) =>
         !WorldDiplomacy.Allied(w, a.Owner, d.Owner) && WorldUnitLayers.CanAttack(w, a, d)
         && !AttackLocked(w,a)
         && a.Combatant.ConstructionTurns == 0 && a.Morale.Effective != -3 && (!requireUnspent || !a.Acted && !a.AttackedThisTurn)
-        && Distance(w, a.Cell, d.Cell) >= a.Combatant.Profile.MinimumRange && Distance(w, a.Cell, d.Cell) <= a.Combatant.MaximumRange;
+        && Distance(w, a.Cell, d.Cell) >= a.Combatant.Profile.MinimumRange && Distance(w, a.Cell, d.Cell) <= MaximumRange(w, a, bus);
     private static bool PlanAvailable(WorldState w, UnitState source, ExtensionSkill skill, RuleEventBus? bus) => skill.Order!.Plan switch {
         "air_spot_action" => !source.Acted,
         "payload_action" => PayloadAvailable(w,source,skill.Order!,bus),
@@ -21,19 +21,19 @@ public static partial class CommandOrders
         _ => true
     };
     private static void ValidatePlanTargets(WorldState w, UnitState source, IReadOnlyList<UnitState> recipients,
-        ExtensionSkill skill, string? enemy, string? secondary)
+        ExtensionSkill skill, string? enemy, string? secondary, RuleEventBus? bus = null)
     {
         var r = skill.Order!; var foe = Unit(w, enemy);
-        ValidateOperation(w,source,recipients,skill,enemy,secondary);
+        ValidateOperation(w,source,recipients,skill,enemy,secondary,bus);
         bool valid = r.Plan switch {
-            "battle_confusion_escape" or "attack_or_kill_shock" => foe != null && LegalAttack(w,source,foe),
-            "calibration" => foe != null && recipients.Count == 1 && LegalAttack(w, recipients[0], foe),
-            "bombard_suppress" => foe != null && recipients.Count == 1 && LegalAttack(w, recipients[0], foe) && (w.Cells[foe.Cell].BuildingKind == "city" || Category(w, foe) == "fort"),
+            "battle_confusion_escape" or "attack_or_kill_shock" => foe != null && LegalAttack(w,source,foe,bus:bus),
+            "calibration" => foe != null && recipients.Count == 1 && LegalAttack(w, recipients[0], foe,bus:bus),
+            "bombard_suppress" => foe != null && recipients.Count == 1 && LegalAttack(w, recipients[0], foe,bus:bus) && (w.Cells[foe.Cell].BuildingKind == "city" || Category(w, foe) == "fort"),
             "terrain_sequence" => foe != null && recipients.Count == 2 && recipients.Select(t => Category(w, t)).Distinct().Count() == 2
-                && recipients.All(t => LegalAttack(w, t, foe)) && (w.Cells[foe.Cell].DefenseTerrain is "mountain" or "forest" || Category(w, foe) == "fort"),
+                && recipients.All(t => LegalAttack(w, t, foe,bus:bus)) && (w.Cells[foe.Cell].DefenseTerrain is "mountain" or "forest" || Category(w, foe) == "fort"),
             "combined_shock" => foe != null && (w.Cells[foe.Cell].BuildingKind == "city" || Category(w, foe) == "fort"),
-            "naval_block" => foe != null && LegalAttack(w, source, foe) && Condition(w, source, source, "port_near"),
-            "encircled_target" => recipients.Count == 1 && LegalAttack(w, source, recipients[0]),
+            "naval_block" => foe != null && LegalAttack(w, source, foe,bus:bus) && Condition(w, source, source, "port_near"),
+            "encircled_target" => recipients.Count == 1 && LegalAttack(w, source, recipients[0],bus:bus),
             "attacker_morale" => foe != null && Distance(w, source.Cell, foe.Cell) <= 2 && Get(w,source,"attacker."+foe.Id)>Get(w,source,"last_end"),
             "different_type_terrain" => recipients.Count is 1 or 2 && CanReactivate(w, recipients[0])
                 && (recipients.Count == 1 || Category(w, recipients[0]) != Category(w, recipients[1])),

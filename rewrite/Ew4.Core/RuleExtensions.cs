@@ -39,6 +39,7 @@ public sealed record ExtensionEffect
 public sealed record ExtensionSkill
 {
     public SkillPreset? Preset { get; init; }
+    public IReadOnlyList<SkillPreset> Presets { get; init; } = Array.Empty<SkillPreset>();
     public string Id { get; init; } = "";
     public string NameKey { get; init; } = "";
     public string DescriptionKey { get; init; } = "";
@@ -93,13 +94,24 @@ public sealed partial class RuleEventBus
     public bool NativeCompositionEnabled { get; }
     public bool PresetsEnabled { get; }
     public bool PresetAurasEnabled { get; }
+    public bool PresetRangeEnabled { get; }
+    public bool PresetContinuationEnabled { get; }
+    public bool PresetCrossFactionEnabled { get; }
+    public int PresetMaximumRadius { get; }
+    public int PresetRangeCeiling { get; }
     public RuleEventBus(IReadOnlyDictionary<string, ExtensionSkill> skills, IRuleScriptRuntime? scripts = null,
         IReadOnlyDictionary<string, ExtensionStatus>? statuses = null)
     { Skills = skills; Scripts = scripts; Statuses = statuses ?? new Dictionary<string, ExtensionStatus>();
         TacticalEnabled = skills.Values.Any(s => s.Maneuver != null || s.TerritoryAura != null || s.RecoveryNetwork != null);
         NativeCompositionEnabled = skills.Values.Any(s => s.NativeEffects.Count > 0);
-        PresetsEnabled = skills.Values.Any(s => s.Preset != null);
-        PresetAurasEnabled = skills.Values.Any(s => s.Preset?.EquipmentEffects is { } e
+        PresetsEnabled = skills.Values.Any(s => s.Preset != null || s.Presets.Count > 0);
+        PresetRangeEnabled = skills.Values.SelectMany(SkillPresets.Components).Any(p => p.Type == "range_support");
+        PresetContinuationEnabled = skills.Values.SelectMany(SkillPresets.Components).Any(p => p.Type is "extra_action" or "kill_continuation");
+        PresetCrossFactionEnabled = skills.Values.SelectMany(SkillPresets.Components).Any(p => p.Recipients is { } r && (r.Allied || !r.Own));
+        PresetMaximumRadius = skills.Values.SelectMany(SkillPresets.Components).Select(p => p.Recipients?.Radius ?? 0).DefaultIfEmpty().Max();
+        PresetRangeCeiling = skills.Values.Sum(s => SkillPresets.Components(s).Where(p => p.Type == "range_support")
+            .Select(p => p.Bonus?.Range ?? 0).DefaultIfEmpty().Max());
+        PresetAurasEnabled = skills.Values.SelectMany(SkillPresets.Components).Any(p => p.EquipmentEffects is { } e
             && (e.AdjacentAttack > 0 || e.AdjacentDefense > 0 || e.AdjacentHealing > 0));
         OrdersEnabled = skills.Values.Any(s => s.Order != null); }
 

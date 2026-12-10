@@ -109,13 +109,14 @@ public static partial class WorldAi
         var factions = PlanningScope.Queries(state)?.Factions ?? state.Factions.ToDictionary(f => f.Id, StringComparer.Ordinal);
         var result = new List<AiCandidate<AiStrikeCommand>>();
         var attacker = Facts(state, unit, rules);
-        var targets = PlanningScope.Queries(state)?.Nearby(map, unit.Cell, unit.Combatant.MaximumRange, true) ?? state.Units;
+        int maximumRange = CommandOrders.MaximumRange(state, unit, rules.Movement.Extensions);
+        var targets = PlanningScope.Queries(state)?.Nearby(map, unit.Cell, maximumRange, true) ?? state.Units;
         foreach (var target in targets)
         {
             var owner = factions[target.Owner];
             if (!WorldDiplomacy.Hostile(state, active.Id, owner.Id, rules.NeutralCamps) || !WorldUnitLayers.CanAttack(state, unit, target)) continue;
             if (AttackLegality.Check(true, true, unit.Combatant.ConstructionTurns, unit.Acted, unit.Morale.Effective,
-                map.Distance(unit.Cell, target.Cell), unit.Combatant.Profile.MinimumRange, unit.Combatant.MaximumRange) != AttackBlock.None) continue;
+                map.Distance(unit.Cell, target.Cell), unit.Combatant.Profile.MinimumRange, maximumRange) != AttackBlock.None) continue;
             long score = AiTactics.AttackScore(attacker, Facts(state, target, rules), Site(state, unit.Cell, rules), Site(state, target.Cell, rules), false, rules.Tactics);
             score = SkillPresets.TargetScore(target.Combatant, score, rules.Movement.Extensions);
             result.Add(new(new(state.Revision, unit.Id, target.Id), AiTactics.StrikeScore(score, attacker, rules.Tactics)));

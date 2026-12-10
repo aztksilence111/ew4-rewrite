@@ -137,25 +137,30 @@ def build():
     names = preset_source.split('public static string Name(SkillPreset p)', 1)[1].split('public static string Description', 1)[0]
     types = set(re.findall(r'"([a-z_]+)"\s*=>', names))
     assert types == {p['preset']['type'] for p in presets} and len(types) == 12
+    tactical = read_json('rewrite/mod-kit/examples/tactical-presets/rewrite/definitions/tactical-presets.json')
+    tactical_source = (ROOT / 'rewrite/Ew4.Core/TacticalSkillPresets.cs').read_text(encoding='utf-8-sig')
+    tactical_types = set(re.findall(r'"([a-z_]+)"', tactical_source.split('public static bool IsType', 1)[1].split(';', 1)[0]))
+    assert len(tactical_types) == 10 and tactical_types == {p['type'] for s in tactical for p in s['presets']}
     guide = (ROOT / 'rewrite/mod-kit/docs/porting/SKILL_PRESETS.md').read_text(encoding='utf-8-sig')
     parameter_table = guide.split('## 全部预设与默认值', 1)[1].split('源码回归入口', 1)[0].strip()
     parts = ['''---
 tags: [R平台, Mod开发, 预设技能, 调用手册]
 ---
 
-# R 1.0.0 全部预设技能速查与调用
+# R 1.0.4 全部预设技能速查与调用
 
-本手册随R 1.0.0提供，集中列出R通用层已经实现的技能机制。人物身份、技能名称、图标、强度和授予对象由Mod配置决定；JSON定义引用R机制，绑定文件决定谁获得技能。可按中文用途或完整英文机制键搜索。
+本手册随R 1.0.4提供，集中列出R通用层已经实现的技能机制。人物身份、技能名称、图标、强度和授予对象由Mod配置决定；JSON定义引用R机制，绑定文件决定谁获得技能。可按中文用途或完整英文机制键搜索。
 
 包内修改时，打开 APK 的 `assets/rewrite/extension.json`、技能定义和绑定文件。配置内部仍填写 `rewrite/...` 引用；修改完成后保存 APK、签名安装，再进入游戏检查。
 
-本册包含新增12种具名预设及20项可复制定义、原版40种效果、3种战役技能接口、6种常用主动技能、8种内置特性，以及全部101个军令机制键。军令机制需与模式、时机、目标和数值组合使用。
+本册包含既有12种具名预设及20项定义、新增10类战术预设及4项组合定义、原版40种效果、3种战役技能接口、6种常用主动技能、8种内置特性，以及全部101个公开军令机制键。军令机制需与模式、时机、目标和数值组合使用。
 
 ## 导航
 
 - [注册与三种绑定调用](#注册与三种绑定调用)
 - [新增12种具名预设](#新增12种具名预设)
 - [20项完整JSON定义](#20项完整json定义)
+- [10类战术预设与组合](#10类战术预设与组合)
 - [原版40种技能效果](#原版40种技能效果)
 - [3种战役技能接口](#3种战役技能接口)
 - [6种常用主动技能](#6种常用主动技能)
@@ -179,7 +184,7 @@ tags: [R平台, Mod开发, 预设技能, 调用手册]
     parts.append(code([{'target': 'ew4.item.8', 'replaceLegacyEffect': True, 'skills': [{'id': 'my.hydrology', 'instanceId': 'hydrology'}]}]))
     parts.append('''`id` 是作者定义的技能ID；`instanceId` 是该技能实例的唯一身份。将领／兵种分别使用 `commander.`／`unit.` 前缀；装备的局部实例会由宿主补成 `item.8.hydrology`。`append` 追加，`replace` 替换，`remove` 按实例移除。
 
-`preset`、`nativeEffects`、战役字段和 `order` 是不同的R通用入口，分别写成技能定义后可一起绑定。`preset.type` 的参数百分比使用0—100整数；军令和战役接口的比例字段沿用0—1小数，原版 `multiplier` 则是直接倍率。
+`preset` 或 `presets` 可与 `nativeEffects` 在同一技能定义中组合，占一个技能槽。战役字段和 `order` 使用独立定义。既有12类预设的Percent后缀参数使用0—100整数；新战术预设、军令和战役接口的比例字段沿用0—1小数，原版 `multiplier` 则是直接倍率。
 
 ## 新增12种具名预设
 
@@ -195,6 +200,11 @@ tags: [R平台, Mod开发, 预设技能, 调用手册]
 
 ''')
     parts.append(code(presets))
+    tactical_guide = (ROOT / 'rewrite/mod-kit/docs/porting/TACTICAL_PRESET_COMPOSITION.md').read_text(encoding='utf-8-sig')
+    parts.append('## 10类战术预设与组合\n\nR 1.0.4起支持以下10类，`presets` 最多16项，可与既有12类及 `nativeEffects` 组合。数值、来源条件和光环半径均由JSON配置。\n\n')
+    parts.append(tactical_guide.split('## 新增10类', 1)[1].split('## 多项与多个来源', 1)[0].replace('[[COMMAND_ORDERS|通用军令]]', '[通用军令](COMMAND_ORDERS.md)'))
+    parts.append('\n以下4项覆盖全部10类机制，可作为独立技能定义注册；[完整示例](../../examples/tactical-presets/README.md)含注册和三种绑定。[完整参数、叠加与保存规则](TACTICAL_PRESET_COMPOSITION.md)。\n\n')
+    parts.append(code(tactical))
     parts.append('''## 原版40种技能效果
 
 R内置类型为 `ew4.skill.0`—`ew4.skill.39`，内部编号从0开始。直接给绑定的 `skills[].id` 填原版类型即可沿用原规则；需要单独调数值并组合成新技能时，使用 `nativeEffects`：
@@ -318,7 +328,7 @@ R内置类型为 `ew4.skill.0`—`ew4.skill.39`，内部编号从0开始。直�
         json.loads(block)
     assert all('`ew4.skill.' + str(i) + '`' in result for i in range(40))
     assert all('`' + key + '`' in result for key in plans + operations)
-    return result, dict(presetTypes=len(types), definitions=len(presets), nativeTypes=40, tacticalTypes=3,
+    return result, dict(presetTypes=len(types), definitions=len(presets), tacticalPresetTypes=len(tactical_types), tacticalDefinitions=len(tactical), nativeTypes=40, tacticalTypes=3,
         commonActiveTypes=6, builtinTraits=8, militaryPlans=len(plans), militaryOperations=len(operations),
         selectorConditions=len(keys('SelectorConditions')), combatConditions=len(keys('CombatConditions')))
 

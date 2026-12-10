@@ -29,6 +29,9 @@ public sealed record DiplomacyPresentation
     public Dictionary<string, string> Reasons { get; init; } = new() {
         ["target"] = "无效目标", ["defeated"] = "已灭亡", ["turn"] = "等待本国回合", ["ai"] = "请先停止AI执行",
         ["protected"] = "剧情目标国家，暂不开放外交", ["war"] = "双方已交战", ["peace"] = "需先宣战",
+        ["surrender_round"] = "战局尚未进入收尾阶段", ["surrender_territory"] = "目标仍控制较多据点",
+        ["surrender_occupation"] = "先攻占目标的据点", ["surrender_units"] = "目标仍有较多部队",
+        ["surrender_advantage"] = "本部兵力优势不足", ["surrender_payment"] = "满足条件后支付资源招降",
         ["human"] = "不能随机劝降真人国家", ["legacy"] = "本局缺少开局记录", ["no_buildings"] = "没有可计入的核心地区",
         ["occupation"] = "尚未占领核心地区", ["progress"] = "需再攻占一处新核心"
     };
@@ -92,6 +95,7 @@ public sealed record DiplomacyConfiguration
     public const string Path = "rewrite/diplomacy.json";
     public int Schema { get; init; } = 1;
     public DemandRules Rules { get; init; } = new();
+    public Dictionary<string, SurrenderEligibility> ScenarioEligibility { get; init; } = new();
     public Dictionary<string, string[]> ScenarioLocks { get; init; } = new();
     public Dictionary<string, FactionPairModifier[]> ScenarioPairs { get; init; } = new();
     public Dictionary<string, Dictionary<string, int>> ScenarioCapitals { get; init; } = new();
@@ -107,6 +111,9 @@ public sealed record DiplomacyConfiguration
             || value.ScenarioCapitals.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Value == null || p.Value.Any(c => string.IsNullOrWhiteSpace(c.Key) || c.Value < 0))
             || value.ScenarioLocks.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Value == null || p.Value.Any(string.IsNullOrWhiteSpace)))
             throw new RuleViolation("diplomacy.configuration", "Invalid diplomacy configuration");
+        if (value.ScenarioEligibility == null || value.ScenarioEligibility.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Value == null))
+            throw new RuleViolation("diplomacy.eligibility", "Invalid scenario surrender eligibility");
+        foreach (var eligibility in value.ScenarioEligibility.Values) eligibility.Validate();
         value.Rules.Validate(); value.Presentation.Validate(read);
         foreach (var pairs in value.ScenarioPairs.Values) (new DemandRules { PairModifiers = pairs }).Validate();
         return value with { Presentation = value.Presentation with { Reasons = new DiplomacyPresentation().Reasons
@@ -122,6 +129,7 @@ public sealed record DiplomacyConfiguration
                 .Select(t => p with { Actor = a, Target = t }))).GroupBy(p => (p.Actor, p.Target)).Select(g => g.Last()).ToArray();
         var locked = Rules.LockedFactions.Concat(ScenarioLocks.GetValueOrDefault("*") ?? []).Concat(ScenarioLocks.GetValueOrDefault(scenario) ?? [])
             .SelectMany(Resolve).Distinct().OrderBy(f => f, StringComparer.Ordinal).ToArray();
-        return Rules with { LockedFactions = locked, PairModifiers = pairs };
+        return Rules with { LockedFactions = locked, PairModifiers = pairs,
+            Eligibility = ScenarioEligibility.GetValueOrDefault(scenario) ?? ScenarioEligibility.GetValueOrDefault("*") ?? Rules.Eligibility };
     }
 }

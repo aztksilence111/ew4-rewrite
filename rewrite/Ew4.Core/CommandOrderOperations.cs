@@ -109,13 +109,13 @@ public static partial class CommandOrders
         foreach(var (s,g) in SiteTokens(w,cell,"op_recruit").ToArray()) w=UpdateGrant(w,s.Id,g,g with{Uses=1});
         return w;
     }
-    private static void ValidateOperation(WorldState w,UnitState s,IReadOnlyList<UnitState> targets,ExtensionSkill skill,string? enemy,string? secondary)
+    private static void ValidateOperation(WorldState w,UnitState s,IReadOnlyList<UnitState> targets,ExtensionSkill skill,string? enemy,string? secondary,RuleEventBus? bus=null)
     {
         var r=skill.Order!;var foe=Unit(w,enemy);
         bool valid=r.Plan switch {
-            "op_artillery" => foe!=null && LegalAttack(w,s,foe) && !AttackLocked(w,s)
+            "op_artillery" => foe!=null && LegalAttack(w,s,foe,bus:bus) && !AttackLocked(w,s)
                 && TacticalSkills.Ground(w,foe) && (Category(w,foe)=="fort" || w.Cells[foe.Cell].BuildingKind=="city"),
-            "op_air_ground" or "op_armor" => foe!=null && LegalAttack(w,s,foe) && !AttackLocked(w,s) && LandForce(w,foe)
+            "op_air_ground" or "op_armor" => foe!=null && LegalAttack(w,s,foe,bus:bus) && !AttackLocked(w,s) && LandForce(w,foe)
                 && (r.Plan!="op_armor" || w.Cells[foe.Cell].BuildingKind==null)
                 && (r.Plan!="op_air_ground" || Get(w,s,"coordinated."+foe.Id)!=Epoch(w,s.Owner)+1),
             "op_swap" => targets.Count==2 && targets.Select(u=>Category(w,u)).OrderBy(x=>x).SequenceEqual(new[]{"artillery","infantry"}),

@@ -61,7 +61,7 @@ public sealed partial class ClientGame
             if (def.Order != null) available = unit.Morale.Effective != -3 && (pendingOrder || ready <= world.Round)
                 && CommandOrders.CanActivate(world, unit, def, content.Extensions.Bus);
             var enemies = CommandOrders.EnemyTargets(world, unit, def);
-            var legalSelections=CommandOrders.LegalSelections(world,unit,def)?.ToArray();
+            var legalSelections=CommandOrders.LegalSelections(world,unit,def,content.Extensions.Bus)?.ToArray();
             if (def.Order?.Enemy != null && !def.Order.EnemyOptional && enemies.Length == 0) available = false;
             var secondaryEnemies = def.Order?.SecondaryEnemy == null ? Array.Empty<string>() : world.Units.Where(t =>
                 CommandOrders.Matches(world, unit, t, def.Order.SecondaryEnemy) && new HexMap(world.Width, world.Height).Distance(unit.Cell, t.Cell) <= def.Order.SecondaryEnemy.Radius).Select(t => t.Id).ToArray();

@@ -20,7 +20,7 @@ public static partial class CommandOrders
                 || !CanActivate(w,source,skill,bus)) continue;
             if (!pending && r.Mode is not ("heal" or "income" or "summon") && r.Income==0 && r.Plan!="payload_action"
                 && !w.Units.Any(e=>!WorldDiplomacy.Allied(w,source.Owner,e.Owner) && Distance(w,source.Cell,e.Cell)<=6)) continue;
-            if(LegalSelections(w,source,skill) is {} legal)
+            if(LegalSelections(w,source,skill,bus) is {} legal)
             {
                 foreach(var choice in legal)
                     try { RuleMetrics.Count("ai.orderAttempts"); return WorldSkillActions.Execute(w,w.Revision,source.Id,slot.InstanceId,choice.Enemy,bus,move,targets:choice.Targets,battle:battle); }

@@ -156,6 +156,7 @@ public sealed partial class ClientContent
                 : n.StartsWith("tutorial", StringComparison.Ordinal) ? 4 : n.StartsWith("multiplay", StringComparison.Ordinal) ? 3 : 1)).OrderBy(s => s.Mode).ThenBy(s => s.Id, StringComparer.Ordinal).ToArray();
         if (Extensions.Victories.Keys.Any(id => !Scenarios.Any(s => s.Id == id)))
             throw new RuleViolation("extension.victory_scenario", "Victory rules reference an unknown scenario");
+        LoadConquestSelection();
         if (Extensions.VictoryPresentations.Keys.Any(id => id != "*" && !Scenarios.Any(s => s.Id == id)))
             throw new RuleViolation("extension.victory_presentation", "Victory screen references an unknown scenario");
         if (Extensions.ScenarioEvents.Keys.Any(id => !Scenarios.Any(s => s.Id == id)))

@@ -149,14 +149,16 @@ public static partial class WorldAi
                     }
                     var endpoints = new List<int>();
                     // HexMap.Within preserves ascending cell order, including edge maps.
-                    foreach (int i in goal.Facts.HasUnit ? map.Within(goal.Cell, unit.Combatant.MaximumRange, true) : new[] { goal.Cell })
+                    int maximumRange = checked(unit.Combatant.MaximumRange + (rules.Movement.Extensions?.PresetRangeCeiling ?? 0));
+                    foreach (int i in goal.Facts.HasUnit ? map.Within(goal.Cell, maximumRange, true) : new[] { goal.Cell })
                     {
                         var cell = state.Cells[i];
                         if (!(air ? cell.Terrain.Active : cell.Terrain.CanTraverse())
                             || (layered ? !WorldUnitLayers.HasSpace(state, unit.Combatant.Profile, unit.Owner, i, unit.Id) : occupants.ContainsKey(i) && i != unit.Cell)
                             || !air && (strategyUnit.Naval && !cell.Terrain.Sea || !strategyUnit.Naval && cell.Terrain.Sea && !mover.Transport)) continue;
                         int d = map.Distance(i, goal.Cell);
-                        if (i == goal.Cell && !goal.Facts.HasUnit || goal.Facts.HasUnit && d >= unit.Combatant.Profile.MinimumRange && d <= unit.Combatant.MaximumRange)
+                        if (i == goal.Cell && !goal.Facts.HasUnit || goal.Facts.HasUnit && d >= unit.Combatant.Profile.MinimumRange
+                            && d <= CommandOrders.MaximumRangeAt(state, unit, i, rules.Movement.Extensions))
                             endpoints.Add(i);
                     }
                     if (endpoints.Count == 0) continue;

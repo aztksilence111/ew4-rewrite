@@ -1,5 +1,7 @@
 # 预设技能：定义、调数值与调用
 
+R 1.0.4新增接口见[战术预设与组合技能](TACTICAL_PRESET_COMPOSITION.md)：10类战术预设可通过presets数组与既有预设及nativeEffects组合成一个技能槽。
+
 包内位置：`assets/rewrite/extension.json`、`assets/rewrite/definitions/skills.json`。
 
 在 APK 中修改这些文件，保存后签名安装。配置内部的资源引用按示例填写。

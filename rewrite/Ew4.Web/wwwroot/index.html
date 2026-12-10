@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self'; style-src 'self'; connect-src 'self'">
   <title>欧陆战争4</title>
   <link rel="stylesheet" href="style.css?v=20261027.3">
+  <link rel="stylesheet" href="conquest-picker.css">
   <link rel="stylesheet" href="campaign-technology.css?v=20261026.1">
   <link rel="stylesheet" href="original-ui.css?v=20261119.skill-map">
   <link rel="stylesheet" href="skill-map.css?v=20261119.1">
@@ -48,10 +49,13 @@
         </nav>
       </section>
       <section id="countries" hidden>
-        <canvas id="strategic-map" width="1136" height="640" aria-label="征服战略地图"></canvas>
+        <canvas id="strategic-map" width="1136" height="640" aria-label="征服战略地图" tabindex="0"></canvas>
         <div class="selection-backplate" aria-hidden="true"></div>
         <header class="menu-bar"><button id="cancel-country" class="back-icon" aria-label="返回" title="返回"></button><h1 data-label="country_label">选择国家</h1></header>
         <div id="country-list" aria-label="国家列表"></div><button id="confirm-country" aria-label="确认" title="确认" disabled></button>
+        <div id="map-faction-confirm" hidden role="dialog" aria-modal="true" aria-label="确认势力">
+          <div class="map-faction-card"><header class="menu-bar"><button id="map-faction-close" class="close-icon" aria-label="取消选择" title="取消选择"></button><h2 id="map-faction-title"></h2></header><div class="map-faction-body"><canvas id="map-faction-flag" width="180" height="112" aria-hidden="true"></canvas><strong id="map-faction-name"></strong></div><button id="map-faction-accept" aria-label="确认选择" title="确认选择"></button></div>
+        </div>
       </section>
       <section id="campaign-screen" hidden>
         <canvas id="campaign-map" aria-label="战役战略地图"></canvas>
@@ -240,7 +244,8 @@
   <script src="item-gallery.js"></script>
   <script src="commander-records.js"></script>
   <script src="resource-lifetime.js?v=20261204.1"></script>
-  <script src="app.js?v=20261120.conquest-latency"></script>
+  <script src="conquest-picker.js"></script>
+  <script src="app.js?v=20261209.conquest-picker"></script>
   <script src="mods.js?v=20261020.4"></script>
   <script src="save-export.js?v=20261027.1"></script>
 </body>

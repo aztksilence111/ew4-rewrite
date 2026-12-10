@@ -99,7 +99,7 @@ public static class WorldBattle
         if(rules.Combat.Extensions?.OrdersEnabled==true && CommandOrders.AttackLocked(state,attacker))
             throw new RuleViolation("attack.unavailable","Main attack is locked for this owner turn");
         if (AttackLegality.Check(true, true, attacker.Combatant.ConstructionTurns, attacker.Acted, attacker.Morale.Effective,
-            distance, attacker.Combatant.Profile.MinimumRange, attacker.Combatant.MaximumRange) != AttackBlock.None)
+            distance, attacker.Combatant.Profile.MinimumRange, CommandOrders.MaximumRange(state, attacker, rules.Combat.Extensions)) != AttackBlock.None)
             throw new RuleViolation("attack.unavailable", "Attacker cannot attack this target");
         if (rules.Combat.Extensions is { OrdersEnabled: true } orders)
         {
@@ -109,11 +109,13 @@ public static class WorldBattle
         var a = CombatContext.Resolve(state, attacker, defender.Combatant.Profile.Category, rules.Context);
         var bus = rules.Combat.Extensions;
         a = SkillPresets.Context(state, attacker, a, bus);
+        a = CommandOrders.PresetRangeContext(state, attacker, a, bus);
         if (bus?.TacticalEnabled == true) a = a with { Tactical = TacticalSkills.Resolve(state, attacker, bus), GroundMobile = TacticalSkills.Mobile(state, attacker) };
         if (!WorldUnitLayers.CanAttack(state, defender, attacker, counterattack: true))
             a = a with { Profile = a.Profile with { Traits = a.Profile.Traits.Append("no_retaliation").Distinct().ToArray() } };
         var d = CombatContext.Resolve(state, defender, attacker.Combatant.Profile.Category, rules.Context);
         d = SkillPresets.Context(state, defender, d, bus);
+        d = CommandOrders.PresetRangeContext(state, defender, d, bus);
         if (bus?.TacticalEnabled == true) d = d with { Tactical = TacticalSkills.Resolve(state, defender, bus), GroundMobile = TacticalSkills.Mobile(state, defender) };
         if (bus != null && bus.Skills.Values.Any(s => s.Order != null))
         {
@@ -258,6 +260,7 @@ public static class WorldBattle
                 notices.AddRange(RuleEventBus.ChangeNotices(beforeEffects, state));
             }
             state = SkillPresets.AfterAttack(state, attacker.Id, cavalryRetained, rules.Combat.Extensions, notices);
+            state = CommandOrders.PresetContinuation(before, state, attacker.Id, defender.Id, cavalryRetained, rules.Combat.Extensions, notices);
             var scenarioEvents = ScenarioRules.Evaluate(state, rules.Combat.Extensions?.Scripts);
             state = scenarioEvents.State; notices.AddRange(scenarioEvents.Notices);
             if (rules.PlayerCamp != null && state.Outcome == BattleOutcome.Continue && (state.ScenarioEvents.Count == 0 || state.PendingDialogue == null))

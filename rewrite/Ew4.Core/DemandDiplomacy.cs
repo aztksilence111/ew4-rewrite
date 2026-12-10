@@ -8,6 +8,7 @@ namespace Ew4.Core;
 
 public sealed record DemandRules
 {
+    public SurrenderEligibility? Eligibility { get; init; }
     public PaidSurrenderRules Purchase { get; init; } = new();
     public SurrenderPressureRules? Pressure { get; init; } = new();
     public int LossWeight { get; init; } = 75;
@@ -20,6 +21,7 @@ public sealed record DemandRules
     public IReadOnlyList<string> LockedFactions { get; init; } = Array.Empty<string>();
     public void Validate()
     {
+        Eligibility?.Validate();
         if (Purchase == null) throw new RuleViolation("diplomacy.purchase_rules", "Missing paid surrender rules");
         Purchase.Validate();
         Pressure?.Validate();
@@ -223,6 +225,11 @@ public static class DemandDiplomacy
                 : state is not { Ready: true } ? "legacy" : n == 0 ? "no_buildings" : k == 0 ? "occupation"
                 : progress is { Attempts: > 0 } && !progress.Captured.Except(progress.Consumed)
                     .Any(c => homes.Any(b => b.Cell == c) && world.Cells[c].Owner == actor) ? "progress" : null;
+        }
+        if (rules.Eligibility is { } eligibility)
+        {
+            demand ??= eligibility.Block(world, actor, target, n, r, k);
+            if (eligibility.RequirePayment) demand ??= "surrender_payment";
         }
         return new(n, r, k, chance, common ?? (enemy ? "war" : null), demand, shared, coreBonus, pairBonus,
             CapitalTreasury.Percent(world, actor, target), new(lossPercent, occupationPercent, corePercent,

@@ -148,7 +148,7 @@ public static partial class Ew4Combat
     public static int AttackCount(Combatant unit, RuleEventBus? extensions = null)
     {
         int percent = (int)((long)unit.Health * 100 / unit.MaximumHealth);
-        if ((UnitTypes.Effect(unit.Profile, "infantry") && unit.Has(Skill(15))) || unit.FullAttackRolls || SkillPresets.FullStrength(unit, extensions))
+        if ((UnitTypes.Effect(unit.Profile, "infantry") && unit.Has(Skill(15))) || unit.FullAttackRolls || unit.OrderCombat?.FullStrength == true || SkillPresets.FullStrength(unit, extensions))
             percent = 100;
         return unit.Profile.AttackBands.Where(b => percent > b.StrictMinimumPercent)
             .OrderByDescending(b => b.StrictMinimumPercent).Select(b => b.Rolls).DefaultIfEmpty(1).First();

@@ -95,6 +95,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
                         countryAliases = content.Countries.Aliases, formationCounts = content.Extensions.FormationCounts },
                     "/api/country-registry" => new { schema = 1, countries = content.Countries.Countries, aliases = content.Countries.Aliases },
                     "/api/countries" => Countries(Command(body)),
+                    "/api/conquest-preview" => content.ConquestPreview(Command(body).Scenario!),
                     "/api/local-players" => LocalPlayers(Command(body)),
                     "/api/headquarters" => Headquarters(),
                     "/api/commander-records" => CommanderRecordsView(),
@@ -145,7 +146,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
     private static ClientCommand Command(string body) => JsonSerializer.Deserialize<ClientCommand>(body, Json)
         ?? throw new RuleViolation("client.command", "Missing command payload");
     private object Countries(ClientCommand command) => content.Battle(command.Scenario!).Factions
-        .Where(f => f.Camp != 4).Select(f => new { id = content.Countries.Canonical(f.CountryId), name = content.CountryName(f.CountryId), camp = f.Camp,
+        .Where(f => content.ConquestCountrySelectable(command.Scenario!, f)).Select(f => new { id = content.Countries.Canonical(f.CountryId), name = content.CountryName(f.CountryId), camp = f.Camp,
             flag = content.Country(f.CountryId)?.Flag ?? f.Variant, flagImage = content.Country(f.CountryId)?.FlagImage }).ToArray();
     private object Leave(ClientCommand command)
     {
@@ -159,6 +160,9 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
     }
     private object Start(ClientCommand command)
     {
+        // Selection is a new-game rule. Loading an existing slot must keep its
+        // recorded player even if the author later narrows the selection list.
+        content.ValidateConquestCountrySelection(command.Scenario!, command.Country);
         ValidateLocalSelection(command);
         if (!CampaignProgress.Accessible(content, Account(), command.Scenario!))
             throw new RuleViolation("campaign.locked", "请先完成对应黄圈目标并赢得战役，解锁此隐藏关卡");
@@ -560,7 +564,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             range = reachable.Keys.Where(c => c != unit.Cell && (WorldUnitLayers.Enabled(world)
                 ? WorldUnitLayers.HasSpace(world, unit.Combatant.Profile, unit.Owner, c, unit.Id) : !occupied.Contains(c))).ToArray();
         }
-        var attackTargets = ready && unit?.Owner == world.ActiveFaction ? AttackTargets(world, unit).ToArray() : [];
+        var attackTargets = ready && unit?.Owner == world.ActiveFaction ? AttackTargets(world, unit, current.Rules.Movement.Extensions).ToArray() : [];
         var targets = attackTargets.Select(u => u.Cell).ToArray();
         var disbandRules = DisbandConfiguration();
         var refund = ready && unit != null && WorldDisband.CanDisband(world, unit.Id, disbandRules)
@@ -602,13 +606,14 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             undo = ready && unit != null && movementHistory.Available(world, unit.Id) != null,
             transport = ready && unit?.Owner == world.ActiveFaction && WorldSupportActions.CanBuyTransport(world, unit.Id, current.Rules.Transport) };
     }
-    private static IEnumerable<UnitState> AttackTargets(WorldState world, UnitState unit)
+    private static IEnumerable<UnitState> AttackTargets(WorldState world, UnitState unit, RuleEventBus? bus)
     {
         var map = new HexMap(world.Width, world.Height);
+        int maximumRange = CommandOrders.MaximumRange(world, unit, bus);
         return world.Units.Where(target => !WorldDiplomacy.Allied(world, target.Owner, unit.Owner)
             && WorldUnitLayers.CanAttack(world, unit, target)
             && AttackLegality.Check(true, true, unit.Combatant.ConstructionTurns, unit.Acted, unit.Morale.Effective,
-                map.Distance(unit.Cell, target.Cell), unit.Combatant.Profile.MinimumRange, unit.Combatant.MaximumRange) == AttackBlock.None);
+                map.Distance(unit.Cell, target.Cell), unit.Combatant.Profile.MinimumRange, maximumRange) == AttackBlock.None);
     }
     private static bool CanNavigate(GameSession session) => session.World.Phase == TurnPhase.Active
         && session.World.ActiveFaction == session.PlayerFaction && session.World.PendingDialogue == null;
@@ -714,7 +719,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
         bool CanAttack(UnitState unit)
         {
             if (unit.Owner != world.ActiveFaction || world.Phase != TurnPhase.Active || world.PendingDialogue != null) return false;
-            int range = unit.Combatant.MaximumRange;
+            int range = CommandOrders.MaximumRange(world, unit, current.Rules.Movement.Extensions);
             var candidates = (long)range * range > world.Units.Count ? world.Units
                 : attackMap.Within(unit.Cell, range, includeCenter: true).SelectMany(cell => unitsAt[cell]);
             return candidates.Any(target => enemies.Contains(target.Owner) && WorldUnitLayers.CanAttack(world, unit, target)
@@ -785,7 +790,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             skills = SkillViews(u.Combatant), statuses = StatusViews(u.Combatant).Concat(ManeuverViews(world, u)).ToArray(), traits = u.Combatant.Profile.Traits.Where(content.Extensions.Bus.Skills.ContainsKey)
                 .Select(id => SkillView(new SkillSlot(id, "trait." + id))).ToArray(),
             attack = AttackView(u.Combatant),
-            health = u.Combatant.Health, maxHealth = u.Combatant.MaximumHealth, maximumRange = u.Combatant.MaximumRange,
+            health = u.Combatant.Health, maxHealth = u.Combatant.MaximumHealth, maximumRange = CommandOrders.MaximumRange(world, u, current.Rules.Movement.Extensions),
             movement = u.ExtensionMovementLimit ?? u.Combatant.Profile.Movement,
             u.Combatant.ConstructionTurns, u.RemainingMovement, u.Acted, u.CommanderId, u.Transport, u.Burning, u.Objective,
             aiControlled = flags.Managed, aiPolicy = PlayerAi.Order(u).Policy, aiGoal = PlayerAi.Order(u).Goal, aiGoals = PlayerAi.Targets(PlayerAi.Order(u)), aiTask = PlayerAi.Order(u).TaskId,

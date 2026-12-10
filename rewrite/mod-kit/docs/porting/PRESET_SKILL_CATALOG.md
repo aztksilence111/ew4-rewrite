@@ -2,19 +2,20 @@
 tags: [R平台, Mod开发, 预设技能, 调用手册]
 ---
 
-# R 1.0.0 全部预设技能速查与调用
+# R 1.0.4 全部预设技能速查与调用
 
-本手册随R 1.0.0提供，集中列出R通用层已经实现的技能机制。人物身份、技能名称、图标、强度和授予对象由Mod配置决定；JSON定义引用R机制，绑定文件决定谁获得技能。可按中文用途或完整英文机制键搜索。
+本手册随R 1.0.4提供，集中列出R通用层已经实现的技能机制。人物身份、技能名称、图标、强度和授予对象由Mod配置决定；JSON定义引用R机制，绑定文件决定谁获得技能。可按中文用途或完整英文机制键搜索。
 
 包内修改时，打开 APK 的 `assets/rewrite/extension.json`、技能定义和绑定文件。配置内部仍填写 `rewrite/...` 引用；修改完成后保存 APK、签名安装，再进入游戏检查。
 
-本册包含新增12种具名预设及20项可复制定义、原版40种效果、3种战役技能接口、6种常用主动技能、8种内置特性，以及全部101个军令机制键。军令机制需与模式、时机、目标和数值组合使用。
+本册包含既有12种具名预设及20项定义、新增10类战术预设及4项组合定义、原版40种效果、3种战役技能接口、6种常用主动技能、8种内置特性，以及全部101个公开军令机制键。军令机制需与模式、时机、目标和数值组合使用。
 
 ## 导航
 
 - [注册与三种绑定调用](#注册与三种绑定调用)
 - [新增12种具名预设](#新增12种具名预设)
 - [20项完整JSON定义](#20项完整json定义)
+- [10类战术预设与组合](#10类战术预设与组合)
 - [原版40种技能效果](#原版40种技能效果)
 - [3种战役技能接口](#3种战役技能接口)
 - [6种常用主动技能](#6种常用主动技能)
@@ -95,7 +96,7 @@ tags: [R平台, Mod开发, 预设技能, 调用手册]
 
 `id` 是作者定义的技能ID；`instanceId` 是该技能实例的唯一身份。将领／兵种分别使用 `commander.`／`unit.` 前缀；装备的局部实例会由宿主补成 `item.8.hydrology`。`append` 追加，`replace` 替换，`remove` 按实例移除。
 
-`preset`、`nativeEffects`、战役字段和 `order` 是不同的R通用入口，分别写成技能定义后可一起绑定。`preset.type` 的参数百分比使用0—100整数；军令和战役接口的比例字段沿用0—1小数，原版 `multiplier` 则是直接倍率。
+`preset` 或 `presets` 可与 `nativeEffects` 在同一技能定义中组合，占一个技能槽。战役字段和 `order` 使用独立定义。既有12类预设的Percent后缀参数使用0—100整数；新战术预设、军令和战役接口的比例字段沿用0—1小数，原版 `multiplier` 则是直接倍率。
 
 ## 新增12种具名预设
 
@@ -316,6 +317,247 @@ tags: [R平台, Mod开发, 预设技能, 调用手册]
       "chancePercent": 5,
       "incomingDamagePercent": 100
     }
+  }
+]
+```
+
+## 10类战术预设与组合
+
+R 1.0.4起支持以下10类，`presets` 最多16项，可与既有12类及 `nativeEffects` 组合。数值、来源条件和光环半径均由JSON配置。
+
+
+
+
+| type | 用途 | 生效时间与配置 |
+| --- | --- | --- |
+| movement_support | 自身或范围移动／地形减耗 | 来源所属方回合开始取样；bonus.movement为0—8；waivers可填mountain、forest、river、road |
+| combat_support | 自身或范围攻防、反击、压制 | 按当前来源、受益者及敌军条件实时判断；bonus使用下表的战斗字段 |
+| range_support | 自身或范围射程 | bonus.range为0—8；按当前位置判断，进出覆盖范围立即变化 |
+| full_strength | 维持残部攻击骰数 | 按满生命档位取攻击次数；当前生命与生命上限保持原值 |
+| extra_action | 完整额外行动 | 普通主攻结束后恢复当下完整移动预算和1次主攻资格；perTurn为1—6，默认1 |
+| kill_continuation | 战果续攻及续攻光环 | 主攻击毁主目标后恢复主攻资格，保留该次攻击前的剩余移动；perTurn为1—6，默认1 |
+| recovery_support | 自身或范围恢复 | 回合开始，恢复max(bonus.heal,ceil(最大生命×bonus.healFraction))，以缺失生命为上限 |
+| morale_support | 自身或范围士气 | 回合开始，沿用正常士气、领导力免疫与包围／缺粮重算 |
+| battle_recovery | 战后恢复自身或周围部队 | trigger为kill（默认）、after_attack或after_defend；恢复口径同recovery_support，perTurn默认1 |
+| battle_morale | 战后鼓舞或士气影响 | trigger和perTurn同上；bonus使用morale、moraleFloor、moraleChange |
+
+以上预设的来源与受益者须已经部署、完成施工。运输态部队不参与。造兵／召唤当回合的行动封锁保留，预设通过正常主攻结果触发，不能主动替未行动的新兵领取机会。
+
+## 条件、范围与单位
+
+`source` 和 `recipients` 沿用[通用军令](COMMAND_ORDERS.md)的选择器：categories、abilities、terrains、buildings、conditions、minHealth、maxHealth，以及recipients的radius、count、other、own、allied、sort。省略recipients时只作用本部，半径0。默认本国；allied:true包含外交友军。
+
+新增选择条件：`high_morale`表示有效士气高昂（+1），`no_commander`表示当前无将领，`deployed`表示已部署且完成施工。已有self、mobile、ground、city、fortified、stationary、infantry_near、two_categories_near等条件可继续使用。categories与abilities分别判断兵种及能力分支，避免把全部骑兵当作装甲。
+
+回合开始与战后取样效果按count、sort选人，count最大32，默认按生命比例、生命点数、稳定ID排序。持续战斗／射程／行动能力的范围判断作用于覆盖内全部匹配部队；其count不用于截取一个随血量变化的名次。需要只支援一队时采用独立的军令授予效果。
+
+`conditions` 数组沿用军令战斗条件，表示对当前交战的限制，例如main、counter、enemy_siege、enemy_infantry、other_type_hit。movement_support、range_support、full_strength只接受来源／受益者选择条件，不接受依赖某个敌军的conditions。所有填写的条件同时成立。
+
+| bonus字段 | 数值与含义 |
+| --- | --- |
+| attack / defense | 0—1；普通主攻加伤／受到敌军主攻减伤 |
+| counterAttack / counterDefense | 0—1；反击加伤／本队主攻时所受反击减伤 |
+| suppressCounter / ignoreEvasion | 布尔；取消本次普通反击／无视回避 |
+| ignoreTerrain / ignoreBuilding | 0—1；忽略对应地形／建筑防御比例 |
+| lowerAttack / upperAttack | 0—100整数；基础攻击上下限加值 |
+| movement / range | 0—8整数；移动预算／最大射程加值 |
+| heal / healFraction | 0—10000整数与0—1比例；两者取较大值 |
+| morale / moraleFloor / moraleChange | 前两项−3至+1；变化−4至+4级 |
+
+新战术预设的bonus沿用军令比例：0.15表示15%。既有12类预设的Percent后缀参数继续使用0—100整数，原版nativeEffects的multiplier仍是直接倍率。
+
+
+
+以下4项覆盖全部10类机制，可作为独立技能定义注册；[完整示例](../../examples/tactical-presets/README.md)含注册和三种绑定。[完整参数、叠加与保存规则](TACTICAL_PRESET_COMPOSITION.md)。
+
+
+```json
+[
+  {
+    "id": "example.breakthrough",
+    "nameKey": "突击行军",
+    "descriptionKey": "本部步兵每个所属方回合开始移动预算+2，主攻结束后额外获得1次完整行动。对要塞伤害乘1.5。",
+    "nativeEffects": [
+      {
+        "type": "ew4.skill.4",
+        "parameters": {
+          "multiplier": 1.5
+        }
+      }
+    ],
+    "presets": [
+      {
+        "type": "movement_support",
+        "source": {
+          "categories": [
+            "infantry"
+          ]
+        },
+        "bonus": {
+          "movement": 2
+        }
+      },
+      {
+        "type": "extra_action",
+        "source": {
+          "categories": [
+            "infantry"
+          ]
+        },
+        "perTurn": 1
+      }
+    ]
+  },
+  {
+    "id": "example.layered_command",
+    "nameKey": "梯次协同",
+    "descriptionKey": "本国步兵在来源3格内主攻伤害+15%，2格内所受反击伤害−15%，1格内最大射程+1；1格内无将步兵按满血档位结算攻击次数。",
+    "presets": [
+      {
+        "type": "combat_support",
+        "recipients": {
+          "categories": [
+            "infantry"
+          ],
+          "radius": 3,
+          "count": 32
+        },
+        "bonus": {
+          "attack": 0.15
+        }
+      },
+      {
+        "type": "combat_support",
+        "recipients": {
+          "categories": [
+            "infantry"
+          ],
+          "radius": 2,
+          "count": 32
+        },
+        "bonus": {
+          "counterDefense": 0.15
+        }
+      },
+      {
+        "type": "range_support",
+        "recipients": {
+          "categories": [
+            "infantry"
+          ],
+          "radius": 1,
+          "count": 32
+        },
+        "bonus": {
+          "range": 1
+        }
+      },
+      {
+        "type": "full_strength",
+        "recipients": {
+          "categories": [
+            "infantry"
+          ],
+          "conditions": [
+            "no_commander"
+          ],
+          "radius": 1,
+          "count": 32
+        }
+      }
+    ]
+  },
+  {
+    "id": "example.cohesion",
+    "nameKey": "整队互助",
+    "descriptionKey": "所属方回合开始，为2格内生命比例最低的3支受损本国步兵各恢复6点或最大生命的8%，取较大值；另使2格内士气最低的3支本国步兵恢复至正常。",
+    "presets": [
+      {
+        "type": "recovery_support",
+        "recipients": {
+          "categories": [
+            "infantry"
+          ],
+          "conditions": [
+            "damaged"
+          ],
+          "radius": 2,
+          "count": 3
+        },
+        "bonus": {
+          "heal": 6,
+          "healFraction": 0.08
+        }
+      },
+      {
+        "type": "morale_support",
+        "recipients": {
+          "categories": [
+            "infantry"
+          ],
+          "radius": 2,
+          "count": 3,
+          "sort": "morale"
+        },
+        "bonus": {
+          "moraleFloor": 0
+        }
+      }
+    ]
+  },
+  {
+    "id": "example.pursuit",
+    "nameKey": "战果接续",
+    "descriptionKey": "1格内处于高昂士气的本国步兵主攻击毁目标后恢复攻击并保留战前剩余移动，每队每个所属方回合1次。本部击毁后为1格内生命比例最低的2支其他本国步兵各恢复最大生命的10%，并为士气最低的1支其他本国步兵鼓舞一级；两种支援各每回合1次。",
+    "presets": [
+      {
+        "type": "kill_continuation",
+        "recipients": {
+          "categories": [
+            "infantry"
+          ],
+          "conditions": [
+            "high_morale"
+          ],
+          "radius": 1,
+          "count": 32
+        },
+        "perTurn": 1
+      },
+      {
+        "type": "battle_recovery",
+        "trigger": "kill",
+        "recipients": {
+          "categories": [
+            "infantry"
+          ],
+          "other": true,
+          "radius": 1,
+          "count": 2
+        },
+        "bonus": {
+          "healFraction": 0.1
+        },
+        "perTurn": 1
+      },
+      {
+        "type": "battle_morale",
+        "trigger": "kill",
+        "recipients": {
+          "categories": [
+            "infantry"
+          ],
+          "other": true,
+          "radius": 1,
+          "count": 1,
+          "sort": "morale"
+        },
+        "bonus": {
+          "moraleChange": 1
+        },
+        "perTurn": 1
+      }
+    ]
   }
 ]
 ```

@@ -1,5 +1,7 @@
 # 最小覆盖示例
 
+[战术预设组合](tactical-presets/README.md)演示移动、完整再动、歼敌续攻、圈层光环、恢复和士气组合为单槽技能，要求R 1.0.4或更新版本。
+
 [全部预设技能总册](../docs/porting/PRESET_SKILL_CATALOG.md)将全部通用技能及军令机制汇总到同一 Markdown，含可直接复制的 JSON 和调用方法。
 
 [预设技能与三种调用](skill-presets/README.md)提供水文学、教官、装备效果、百分比作战技能及负面技能的20项可读JSON定义，并演示将领、兵种、装备绑定。

@@ -22,7 +22,7 @@ internal static class ContentValidation
                 if (!content.Maps.ContainsKey(battle.MapId)) throw new InvalidDataException("剧本缺少地图");
                 if (startScenarios && scenario.Mode != 3)
                 {
-                    var started = content.Start(scenario.Id, scenario.Mode == 2 ? battle.Factions.First(f => f.Camp != 4).CountryId : null);
+                    var started = content.Start(scenario.Id, scenario.Mode == 2 ? battle.Factions.First(f => content.ConquestCountrySelectable(scenario.Id, f)).CountryId : null);
                     foreach (var diagnostic in started.MapDiagnostics)
                         diagnostics?.Add(new { scenario = scenario.Id, diagnostic.Code, diagnostic.Cell, diagnostic.Value });
                 }

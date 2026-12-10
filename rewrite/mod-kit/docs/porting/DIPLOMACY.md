@@ -1,5 +1,29 @@
 # 征服外交、核心地区与首都国库
 
+## R 1.0.4剧本招降资格
+
+可在本文件增加 `scenarioEligibility`，按剧本ID设置招降门槛；`*`为默认，具体剧本优先，未配置时继承 `rules.eligibility`。未启用时沿用原规则。
+
+```json
+{
+  "schema": 1,
+  "scenarioEligibility": {
+    "conquest16": {
+      "minimumRound": 20,
+      "maximumRemainingBuildingPercent": 30,
+      "minimumOccupiedBuildings": 2,
+      "maximumTargetUnits": 5,
+      "minimumUnitRatio": 2,
+      "requirePayment": true
+    }
+  }
+}
+```
+
+这些条件同时成立：已到最低轮次，目标剩余开局据点不超过指定百分比，发起方占领目标据点达到数量，目标现有部队不超上限，发起方部队至少为目标的指定倍数。`requirePayment:true`关闭随机劝降，改用已定价的资源招降；付费招降仍须满足相同资格、交战、部队定价和资源条件。
+
+默认最低轮次／占领数量为0、剩余据点百分比100、目标部队上限2147483647、兵力倍数1、无需强制付费。百分比0—100、倍数1—100，其余数量为非负整数。已存在的剧情锁定和第三方归属规则继续生效。
+
 包内位置：`assets/rewrite/diplomacy.json`。
 
 在 APK 中修改这些文件，保存后签名安装。配置内部的资源引用按示例填写。

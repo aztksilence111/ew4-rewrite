@@ -20,6 +20,12 @@ public sealed record SkillPreset
     public int? UnitExperienceMultiplier { get; init; }
     public int? DefensePenalty { get; init; }
     public int? TargetPriorityBonus { get; init; }
+    public OrderSelector? Source { get; init; }
+    public OrderSelector? Recipients { get; init; }
+    public string[]? Conditions { get; init; }
+    public OrderBonus? Bonus { get; init; }
+    public int? PerTurn { get; init; }
+    public string? Trigger { get; init; }
 }
 
 public sealed record PresetEquipmentEffects
@@ -37,9 +43,28 @@ public sealed record PresetEquipmentEffects
 
 public static class SkillPresets
 {
+    public static IEnumerable<SkillPreset> Components(ExtensionSkill skill) =>
+        (skill.Preset == null ? Enumerable.Empty<SkillPreset>() : new[] { skill.Preset }).Concat(skill.Presets);
     public static void Validate(ExtensionSkill skill, int apiVersion)
     {
+        if (skill.Presets == null || skill.Presets.Count > 16 || skill.Presets.Any(p => p == null)
+            || skill.Preset != null && skill.Presets.Count > 0)
+            throw new RuleViolation("preset.configuration", "Choose preset or up to 16 presets");
+        if (skill.Presets.Count > 0)
+        {
+            if (apiVersion < 3 || skill.Kind != "passive" || skill.Effects.Count != 0 || skill.Order != null
+                || skill.Maneuver != null || skill.TerritoryAura != null || skill.RecoveryNetwork != null)
+                throw new RuleViolation("preset.configuration", "Preset composition requires an API 3 passive skill");
+            foreach (var component in skill.Presets)
+                Validate(skill with { Preset = component, Presets = Array.Empty<SkillPreset>(), NativeEffects = Array.Empty<NativeSkillEffect>(), NativeSkills = Array.Empty<string>() }, apiVersion);
+            return;
+        }
         if (skill.Preset is not { } p) return;
+        if (TacticalSkillPresets.IsType(p.Type))
+        {
+            TacticalSkillPresets.Validate(skill, p, apiVersion);
+            return;
+        }
         if (apiVersion < 3 || skill.Kind != "passive" || skill.Effects.Count != 0 || skill.NativeEffects.Count != 0
             || skill.NativeSkills.Length != 0 || skill.Maneuver != null || skill.TerritoryAura != null
             || skill.RecoveryNetwork != null || skill.Order != null)
@@ -63,7 +88,9 @@ public static class SkillPresets
             ["counterattackBonusPercent"] = p.CounterattackBonusPercent, ["counterattackPenaltyPercent"] = p.CounterattackPenaltyPercent,
             ["incomingDamagePercent"] = p.IncomingDamagePercent, ["chancePercent"] = p.ChancePercent,
             ["trainingDiscountPercent"] = p.TrainingDiscountPercent, ["unitExperienceMultiplier"] = p.UnitExperienceMultiplier,
-            ["defensePenalty"] = p.DefensePenalty, ["targetPriorityBonus"] = p.TargetPriorityBonus };
+            ["defensePenalty"] = p.DefensePenalty, ["targetPriorityBonus"] = p.TargetPriorityBonus,
+            ["source"] = p.Source, ["recipients"] = p.Recipients, ["conditions"] = p.Conditions,
+            ["bonus"] = p.Bonus, ["perTurn"] = p.PerTurn, ["trigger"] = p.Trigger };
         if (supplied.Any(kv => kv.Value != null && !allowed.Split(' ').Contains(kv.Key))
             || new[] { p.DamageBonusPercent, p.CounterattackBonusPercent, p.CounterattackPenaltyPercent,
                 p.IncomingDamagePercent, p.ChancePercent, p.TrainingDiscountPercent }.Any(v => v is < 0 or > 100)
@@ -89,7 +116,7 @@ public static class SkillPresets
     public static string Name(SkillPreset p) => p.Type switch {
         "equipment" => "装备效果", "hydrology" => "水文学", "instructor" => "教官", "anti_unit" => "兵种克制",
         "crossfire" => "交叉火力", "artillery_close" => "炮兵冲锋", "tactical_mastery" => "战术精通",
-        "surprise" => "出其不意", "arrogant" => "傲慢", "reckless" => "鲁莽", "aged" => "衰老", "careless" => "疏忽大意", _ => p.Type };
+        "surprise" => "出其不意", "arrogant" => "傲慢", "reckless" => "鲁莽", "aged" => "衰老", "careless" => "疏忽大意", _ => TacticalSkillPresets.Name(p) };
     public static string Description(SkillPreset p) => p.Type switch {
         "equipment" when p.EquipmentEffects is { } e => (e.TargetCategory is not (null or "all") ? $"适用于{CategoryName(e.TargetCategory)}。" : "") + string.Join("；", new[] {
             e.MovementBonus > 0 ? $"移动力+{e.MovementBonus}" : null, e.AttackBonus > 0 ? $"攻击加值+{e.AttackBonus}" : null,
@@ -108,12 +135,12 @@ public static class SkillPresets
         "arrogant" => $"受到伤害增加{p.IncomingDamagePercent ?? 5}%，敌方攻击目标评分增加{p.TargetPriorityBonus ?? 10}点。",
         "reckless" => $"主动攻击伤害增加{p.DamageBonusPercent ?? 10}%，反击伤害减少{p.CounterattackPenaltyPercent ?? 10}%。",
         "aged" => $"防御加值与护甲合计减少{p.DefensePenalty ?? 1}，最低为0。",
-        "careless" => $"受到攻击时有{p.ChancePercent ?? 5}%概率使本次伤害增加{p.IncomingDamagePercent ?? 100}%。", _ => "" };
+        "careless" => $"受到攻击时有{p.ChancePercent ?? 5}%概率使本次伤害增加{p.IncomingDamagePercent ?? 100}%。", _ => TacticalSkillPresets.Description(p) };
     private static string CategoryName(string category) => category switch {
         "infantry" => "步兵", "cavalry" => "骑兵", "artillery" => "炮兵", "naval" => "舰艇", "fort" => "要塞", _ => category };
 
     private static IEnumerable<SkillPreset> Bound(Combatant unit, RuleEventBus? bus) => bus?.PresetsEnabled == true
-        ? bus.Bound(unit).Where(p => p.Skill.Kind == "passive" && p.Skill.Preset != null).Select(p => p.Skill.Preset!) : Enumerable.Empty<SkillPreset>();
+        ? bus.Bound(unit).Where(p => p.Skill.Kind == "passive").SelectMany(p => Components(p.Skill)) : Enumerable.Empty<SkillPreset>();
     private static IEnumerable<PresetEquipmentEffects> Equipment(Combatant unit, RuleEventBus? bus) => Bound(unit, bus)
         .Where(p => p.Type == "equipment" && p.EquipmentEffects != null).Select(p => p.EquipmentEffects!)
         .Where(e => e.TargetCategory is null or "all" || UnitTypes.Effect(unit.Profile, e.TargetCategory));

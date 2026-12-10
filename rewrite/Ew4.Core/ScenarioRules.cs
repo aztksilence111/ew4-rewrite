@@ -218,7 +218,9 @@ public static class ScenarioRules
         // Recheck chains, but a recurring event can only fire once in each eligible whole round.
         for (int step = 0; step < state.ScenarioEvents.Count; step++)
         {
-            var ev = next.ScenarioEvents.FirstOrDefault(e => !blocked.Contains(e.Id) && Due(next, e) && Match(next, e.Condition, scripts));
+            var candidates = next.ScenarioEvents is ScenarioEventCatalog catalog && (scripts == null || scripts.SupportsPlanningQueries)
+                ? catalog.EvaluationCandidates(next.Round) : next.ScenarioEvents;
+            var ev = candidates.FirstOrDefault(e => !blocked.Contains(e.Id) && Due(next, e) && Match(next, e.Condition, scripts));
             if (ev == null) break;
             var beforeEvent = next;
             int beforeNotices = notices.Count;

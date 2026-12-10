@@ -20,11 +20,43 @@ internal sealed class ScenarioEventCatalog : IReadOnlyList<ScriptedScenarioEvent
     internal IReadOnlyList<ScenarioEffect> Effects { get; }
     internal IReadOnlyList<ScenarioEffect> ArmyEffects { get; }
     internal bool? SupportsPlanningQueries { get; }
+    private readonly ScenarioCondition?[] leadingRoundConditions;
+    private readonly object roundGate = new();
+    private readonly Dictionary<int, IReadOnlyList<ScriptedScenarioEvent>> roundCandidates = new();
+
+    // Only prune a condition that the original left-to-right evaluator would
+    // reach before any other predicate or script. Dynamic conditions still run
+    // after every effect, including retries of blocked reinforcement events.
+    private static ScenarioCondition? LeadingRound(ScriptedScenarioEvent ev)
+    {
+        if (!ScenarioRules.IsFrozenDefinition(ev)) return null;
+        var condition = ev.Condition;
+        while (condition.Type == "all" && condition.Conditions.Count > 0)
+            condition = condition.Conditions[0];
+        return condition.Type == "round" ? condition : null;
+    }
+
+    internal IReadOnlyList<ScriptedScenarioEvent> EvaluationCandidates(int round)
+    {
+        lock (roundGate)
+        {
+            if (roundCandidates.TryGetValue(round, out var cached)) return cached;
+            var candidates = new List<ScriptedScenarioEvent>(events.Length);
+            for (int i = 0; i < events.Length; i++)
+                if (leadingRoundConditions[i] is not { } gate || ScenarioRules.Compare(round, gate.Compare, gate.Value))
+                    candidates.Add(events[i]);
+            // Bound retained rounds. The catalog owns immutable definitions;
+            // this cache never retains worlds, condition results or Lua VMs.
+            if (roundCandidates.Count == 4) roundCandidates.Clear();
+            return roundCandidates[round] = Array.AsReadOnly(candidates.ToArray());
+        }
+    }
 
     private ScenarioEventCatalog(ScriptedScenarioEvent[] events, ScenarioEventCatalog? identity = null)
     {
         if (identity == null) ScenarioRules.ValidateDefinitions(events);
         this.events = events;
+        leadingRoundConditions = events.Select(LeadingRound).ToArray();
         eventIds = identity?.eventIds ?? events.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
         ById = events.ToDictionary(e => e.Id, StringComparer.Ordinal);
         MutableDefinitions = Array.AsReadOnly(events.Where(e => !ScenarioRules.IsFrozenDefinition(e)).ToArray());

@@ -30,7 +30,8 @@ public static class PaidSurrender
     {
         var policy = world.Demands?.Rules.Purchase ?? new PaidSurrenderRules(); policy.Validate();
         var original = DemandDiplomacy.Quote(world, actor, target);
-        string? blocked = original.DemandBlocked is "occupation" or "progress" or "legacy" or "no_buildings" ? null : original.DemandBlocked;
+        string? blocked = original.DemandBlocked is "occupation" or "progress" or "legacy" or "no_buildings" or "surrender_payment" ? null : original.DemandBlocked;
+        blocked ??= world.Demands?.Rules.Eligibility?.Block(world, actor, target, original.Initial, original.Remaining, original.Occupied);
         var units = world.Units.Where(u => u.Owner == target).ToArray();
         if (units.Length == 0) blocked ??= "no_units";
         var prices = offers.Where(o => o.Template != null).GroupBy(o => o.Template!.Profile.Id)

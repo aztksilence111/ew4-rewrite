@@ -305,7 +305,7 @@ public sealed partial class ExtensionLoader
         if (m.ItemBindings != null && m.ApiVersion < 2) throw new RuleViolation("extension.version", "Item bindings require API 2");
         ValidateItems(items, skills);
         items = items.Select(b => b with { Skills = b.Skills?.Select(s => NativeSkillComposition.Bind(s, skills)).ToArray() }).ToArray();
-        if (skills.Values.Any(s => s.Preset != null))
+        if (skills.Values.Any(s => s.Preset != null || s.Presets.Count > 0))
         {
             // Resolve equipment data once, under the same content fingerprint.
             // Imported Mod XML and numeric/item overrides are the actual source.

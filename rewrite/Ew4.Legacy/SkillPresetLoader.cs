@@ -6,6 +6,17 @@ public sealed partial class ExtensionLoader
 {
     private static ExtensionSkill ResolvePreset(ExtensionSkill skill, Func<string, Equipment> equipment)
     {
+        if (skill.Presets.Count > 0)
+        {
+            var parts = skill.Presets.Select(p => ResolvePreset(new ExtensionSkill {
+                Id = skill.Id, Preset = p, DescriptionKey = skill.DescriptionKey
+            }, equipment)).ToArray();
+            return TacticalSkillPresets.Compile(skill with {
+                Presets = parts.Select(s => s.Preset!).ToArray(),
+                NameKey = skill.NameKey.Length > 0 ? skill.NameKey : string.Join("·", parts.Select(s => s.NameKey)),
+                DescriptionKey = skill.DescriptionKey.Length > 0 ? skill.DescriptionKey : string.Join("", parts.Select(s => s.DescriptionKey))
+            });
+        }
         if (skill.Preset is not { } preset) return skill;
         if (preset.EquipmentItem is { } id)
         {
@@ -25,6 +36,6 @@ public sealed partial class ExtensionLoader
         skill = skill with { Preset = preset, NameKey = skill.NameKey.Length > 0 ? skill.NameKey : SkillPresets.Name(preset),
             DescriptionKey = skill.DescriptionKey.Length > 0 ? skill.DescriptionKey : SkillPresets.Description(preset) };
         SkillPresets.Validate(skill, 3);
-        return skill;
+        return TacticalSkillPresets.Compile(skill);
     }
 }

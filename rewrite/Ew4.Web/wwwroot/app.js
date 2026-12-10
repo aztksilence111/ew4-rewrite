@@ -116,6 +116,31 @@ function cityLabelText(name,cell,map,language){
   const translated=manifest.maps[map].cityNames?.[cell];
   return translated?.name===name?translated[language]:Ew4MenuArt.cityName(name,language,cityNames);
 }
+const conquestPicker=new Ew4ConquestPicker.Picker($('strategic-map'),{
+  requestFrame:requestRender,loadImage,
+  blocked:()=>busy||!$('map-faction-confirm').hidden||$('countries').hidden||$('menu').hidden,
+  choose:id=>openMapFactionConfirm(id),
+  render:{image,sprite,animation,libraries,loadLibrary,requestFrame:requestRender,
+    get manifest(){return manifest;},get imageRevision(){return imageRevision;},get visible(){return !$('countries').hidden;},
+    get cityLanguage(){return settings.cityLanguage;},get geographicLanguage(){return settings.geographicLanguage;},
+    cityLabelSize:name=>{const layout=originalTextRenderer.layout(name,'font_city_labels_hd');return {width:(layout.width+8)/2,height:(layout.height+10)/2};},
+    cityLabel:(name,cell,rasterScale=1)=>originalTextRenderer.element(name,'font_city_labels_hd','#ffffff',undefined,'left',{rasterScale})}
+});
+function openMapFactionConfirm(id){
+  const country=countryChoices.find(item=>item.id===id);if(!country)return;
+  chosenCountry=id;conquestPicker.select(id);
+  $('map-faction-name').replaceChildren(originalTextRenderer.element(country.name,'font_text_2_cn_hd','#404040',160,'center',{size:19,singleLine:true}));
+  $('map-faction-title').replaceChildren(originalTextRenderer.element(manifest.strings.country_label||'选择国家','font_text_4_cn_hd','#ebe6e1',210,'center',{size:16,singleLine:true}));
+  const canvas=$('map-faction-flag'),draw=canvas.getContext('2d'),flag=conquestPicker.flags.get(id);
+  draw.clearRect(0,0,canvas.width,canvas.height);
+  if(flag?.flag)conquestPicker.api.render.sprite('buildings',flag.flag+Ew4Battlefield.flagFrame(performance.now())+'.png',25,16,5,draw);
+  $('map-faction-confirm').hidden=false;requestAnimationFrame(()=>$('map-faction-accept').focus());
+}
+function closeMapFactionConfirm(){ $('map-faction-confirm').hidden=true;if(!$('countries').hidden)$('strategic-map').focus({preventScroll:true}); }
+$('map-faction-close').onclick=closeMapFactionConfirm;
+$('map-faction-confirm').addEventListener('click',event=>{if(event.target===$('map-faction-confirm'))closeMapFactionConfirm();});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('map-faction-confirm').hidden)closeMapFactionConfirm();});
+ $('map-faction-accept').onclick=()=>{if(chosenScenario&&chosenCountry&&!busy)start(chosenScenario,chosenCountry).then(()=>{if(!$('play').hidden){closeMapFactionConfirm();conquestPicker.close();}}).catch(e=>notice(e.message));};
 async function prepareMapFonts(next,preferences=settings){
   const names=next.cells.flatMap((cell,index)=>cell.name?[cityLabelText(cell.name,index,next.map,preferences.cityLanguage)]:[]);
   const geography=preferences.geographicLanguage==='zh'?(manifest.maps[next.map].labels||[]):[];
@@ -129,7 +154,7 @@ const menus = new Ew4Menus.Menus({rpc,button,uiImage,countryImage,labels:labelIm
   refresh:async()=>{if(state&&!$('play').hidden){await installState(await rpc('action',{op:'state',revision:state.revision}));}},get menuArt(){return menuArt;},closeDetail,acquisitionEffect,particleEffect});
 window.ew4Portraits=new Ew4PortraitGallery.Library({notice,changed:()=>{imageRevision++;requestRender();},panelChanged:()=>menus.refreshCommanderSkinPanel?.(),countryName:id=>catalog?.countries?.[id]?.name||manifest?.strings['name_'+id]||id,original:name=>{const atlas=['princesses_hd','commanders1_hd','commanders2_hd'].find(a=>manifest?.atlases[a]?.[name]);return '/content/ui/'+(atlas?atlas+'/'+name:'image_ui_hd/button_add_generals.png');},updated:()=>{if(menus.data&&!$('hq-screen').hidden)menus.drawRoster();}});
 window.ew4ItemTextures=new Ew4ItemGallery.Library({notice,original:name=>'/content/ui/image_item_hd/'+encodeURIComponent(name)});
-let chosenScenario, chosenCountry, countryChoices = [], showGrid = false, selectedAt = 0;
+let chosenScenario, chosenCountry, countryChoices = [], conquestSelectionGeneration=0, showGrid = false, selectedAt = 0;
 const turnUi=new Ew4TurnUI.Turns({
   state:()=>state,get manifest(){return manifest;},rpc,button,detail:detailWindow,close:closeDetail,notice,
   text:(...args)=>originalTextRenderer.element(...args),uiImage,portrait:name=>menus.portrait(name),
@@ -448,30 +473,44 @@ function turnConquestPage(offset){
 async function chooseScenario(scenario) {
   if (busy) return;
   if (scenario.mode !== 2) return start(scenario.id, null);
+  const mapSelection=manifest.strategic[scenario.id]?.selection==='map';
+  const generation=++conquestSelectionGeneration;
   busy = true;
   try {
+    conquestPicker.close();$('countries').classList.remove('map-selection');
+    closeMapFactionConfirm();
     const countries = await rpc('countries', {scenario:scenario.id});
+    if(generation!==conquestSelectionGeneration)return;
     countryChoices = countries;
     await loadLibrary('strategicmap');
     chosenScenario = scenario.id; chosenCountry = undefined; $('confirm-country').disabled = true;
     $('country-list').replaceChildren(); $('country-list').scrollTop = 0;
-    for (const country of countries) {
-      const row = button('', () => {
-        chosenCountry = country.id;
-        for (const entry of $('country-list').children) entry.setAttribute('aria-pressed', String(entry === row));
-        $('confirm-country').disabled = false;
-        drawStrategicMap();
-      }, $('country-list'));
-      row.className = 'country-entry'; row.setAttribute('aria-label', country.name); row.setAttribute('aria-pressed', 'false');
-      const flag = countryImage(country.id,51,30,country); flag.className = 'country-flag';
-      row.append(flag, labelImage('country_' + country.id, country.name));
+    if(mapSelection){
+      $('country-list').hidden=true;$('confirm-country').hidden=true;
+      await menus.transitionPage(()=>{menus.camera=null;$('countries').hidden=false;$('countries').classList.add('map-selection');});
+      const preview=await rpc('conquest-preview',{scenario:scenario.id});
+      if(generation!==conquestSelectionGeneration)return;
+      await Ew4OriginalUI.prepareText(preview.factions.map(f=>f.name).join(''));
+      await prepareMapFonts(preview);
+      if(generation!==conquestSelectionGeneration)return;
+      await conquestPicker.open(preview);
+    }else{
+      $('country-list').hidden=false;$('confirm-country').hidden=false;
+      for (const country of countries) {
+        const row = button('', () => {
+          chosenCountry = country.id;
+          for (const entry of $('country-list').children) entry.setAttribute('aria-pressed', String(entry === row));
+          $('confirm-country').disabled = false;
+        }, $('country-list'));
+        row.className = 'country-entry'; row.setAttribute('aria-label', country.name); row.setAttribute('aria-pressed', 'false');
+        row.dataset.country=country.id;
+        const flag = countryImage(country.id,51,30,country); flag.className = 'country-flag';
+        row.append(flag, labelImage('country_' + country.id, country.name));
+      }
+      await menus.transitionPage(()=>{menus.camera=null;$('countries').hidden=false;$('country-list').firstElementChild?.click();menus.slideInSidebar($('country-list'));});
     }
-    await menus.transitionPage(()=>{
-      menus.camera=null;$('countries').hidden=false;$('country-list').firstElementChild?.click();
-      menus.slideInSidebar($('country-list'));
-    });
   } finally { busy = false; }
-  preloadBattleResources();
+  if(!mapSelection)preloadBattleResources();
 }
 async function loadLibrary(name) {
   if (libraries.has(name)){const data=libraries.get(name);sceneResources.claim(name,data,data.texturePath);return data;}
@@ -1628,6 +1667,7 @@ function animation(lib, item, tick, depth=0, draw=ctx, frameFor=null) {
   draw.restore();
 }
 function drawStrategicMap(time=performance.now()) {
+  if(conquestPicker.enabled){conquestPicker.frame(time);return;}
   const surface=$('strategic-map'), draw=surface.getContext('2d'), lib=libraries.get('strategicmap');
   if(!lib || !chosenScenario)return;
   const definition=manifest.strategic[chosenScenario]||{};
@@ -1826,7 +1866,7 @@ function zoom(factor,x=viewport.w/2,y=viewport.h/2){cameraInputUntil=performance
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=async()=>{if(!startupReady)return;mode=Number(b.dataset.mode);if(mode===4){menus.tutorialMenu();return;}await menus.transitionPage(async()=>{if(mode===2)catalog=await rpc('catalog');$('main-menu').hidden=true;$('scenario-menu').hidden=false;$('countries').hidden=true;$('conquest-pagination').hidden=mode!==2;$('scenario-menu').classList.toggle('campaign-mode',mode===1);menuArt.apply(mode);$('mode-title').replaceChildren(labelImage(b.dataset.label,b.getAttribute('aria-label'),$('mode-title')));if(!await menus.open(mode))scenarioList();});});
 $('conquest-prev').onclick=()=>turnConquestPage(-1);
 $('conquest-next').onclick=()=>turnConquestPage(1);
-$('cancel-country').onclick=()=>menus.transitionPage(()=>{cancelBattlePreload();$('countries').hidden=true;});
+$('cancel-country').onclick=()=>menus.transitionPage(()=>{conquestSelectionGeneration++;cancelBattlePreload();conquestPicker.close();closeMapFactionConfirm();$('countries').classList.remove('map-selection');$('countries').hidden=true;});
 $('confirm-country').onclick=()=>{if(chosenScenario&&chosenCountry&&!busy)start(chosenScenario,chosenCountry).catch(e=>notice(e.message));};
 $('menu-back').onclick=showMain;
 $('headquarters').onclick=()=>{if(startupReady)menus.headquarters().catch(e=>notice(e.message));};
@@ -1926,6 +1966,7 @@ window.ew4Back=()=>{
   if(visible('hq-screen')){$('hq-back').click();return 'handled';}
   if(visible('play')){$(visible('pause')?'resume':'menu-button').click();return 'handled';}
   if(visible('campaign-screen')){$('campaign-back').click();return 'handled';}
+  if(visible('map-faction-confirm')){closeMapFactionConfirm();return 'handled';}
   if(visible('countries')){$('cancel-country').click();return 'handled';}
   const preview=document.querySelector('.chapter-preview');
   if(preview){preview.remove();return 'handled';}

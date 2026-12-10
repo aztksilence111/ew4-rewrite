@@ -1,5 +1,7 @@
 # 按原版类型组合技能
 
+R 1.0.4允许同一技能同时填写nativeEffects和[战术presets数组](TACTICAL_PRESET_COMPOSITION.md)，组合只占一个技能实例。
+
 包内位置：`assets/rewrite/definitions/skills.json`。
 
 在 APK 中修改这些文件，保存后签名安装。配置内部的资源引用按示例填写。

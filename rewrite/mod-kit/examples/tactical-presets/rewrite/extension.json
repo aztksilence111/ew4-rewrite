@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "apiVersion": 3,
+  "skills": ["rewrite/definitions/tactical-presets.json"],
+  "commanderBindings": "rewrite/definitions/tactical-bindings.json"
+}

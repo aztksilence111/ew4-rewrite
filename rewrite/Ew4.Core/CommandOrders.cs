@@ -45,6 +45,8 @@ public sealed record OrderBonus
     public double FoodDiscount { get; init; }
     public int LowerAttack { get; init; }
     public int UpperAttack { get; init; }
+    public int Range { get; init; }
+    public bool FullStrength { get; init; }
 }
 
 public sealed record CommandOrder
@@ -85,7 +87,7 @@ public sealed record OrderGrant(string Skill, string Instance, string Source, st
 public sealed record OrderCombatBonus(double Attack = 0, double Defense = 0, double CounterAttack = 0, double CounterDefense = 0,
     double GenericAttack = 0, double GenericDefense = 0, bool SuppressCounter = false, bool IgnoreEvasion = false,
     double IgnoreTerrain = 0, double IgnoreBuilding = 0, int LowerAttack = 0, int UpperAttack = 0, bool Survive = false,
-    double GenericCounterAttack = 0, double GenericCounterDefense = 0, int RedirectCapacity = 0);
+    double GenericCounterAttack = 0, double GenericCounterDefense = 0, int RedirectCapacity = 0, bool FullStrength = false);
 
 public sealed record OrderMoraleContribution(string Effect, string Source, int Change, int? Set, long EndEpoch);
 
@@ -138,7 +140,7 @@ public static partial class CommandOrders
             || b == null || b.Waivers == null || b.Waivers.Any(n => n is not ("mountain" or "forest" or "river" or "road"))
             || new[] { b.Attack, b.Defense, b.CounterAttack, b.CounterDefense, b.HealFraction, b.MoneyDiscount, b.IndustryDiscount, b.FoodDiscount, b.IgnoreTerrain, b.IgnoreBuilding, r.Price, r.Income }
                 .Any(n => !double.IsFinite(n) || n < 0 || n > 1)
-            || b.Heal is < 0 or > 10000 || b.Movement is < 0 or > 8 || b.MovementPenalty is < 0 or > 8 || b.Morale is < -3 or > 1 || b.MoraleFloor is < -3 or > 1
+            || b.Heal is < 0 or > 10000 || b.Movement is < 0 or > 8 || b.MovementPenalty is < 0 or > 8 || b.Range is < 0 or > 8 || b.Morale is < -3 or > 1 || b.MoraleFloor is < -3 or > 1
             || s.Kind == "active" && r.Event != "activate" || s.Kind == "passive" && r.Event == "activate")
             throw new RuleViolation("orders.configuration", "Invalid data-defined order: " + s.Id);
         ValidateOrderNames(s,r,api);
@@ -162,6 +164,8 @@ public static partial class CommandOrders
     private static string Category(WorldState w, UnitState u) => WorldUnitLayers.Air(w, u) ? "air" : u.Combatant.Profile.Category;
     private static bool Condition(WorldState w, UnitState s, UnitState u, string c) => c switch
     {
+        "high_morale" => u.Morale.Effective >= 1, "no_commander" => u.CommanderId == null,
+        "deployed" => !u.Transport && u.Combatant.ConstructionTurns == 0 && w.Cells[u.Cell].Terrain.Active,
         "ground" => TacticalSkills.Ground(w, u), "mobile" => TacticalSkills.Mobile(w, u),
         "self" => s.Id == u.Id,
         "armor" => u.Combatant.Profile.CommanderAbility is "cavalry" or "tyej.armor" && Category(w, u) == "cavalry",
@@ -247,7 +251,7 @@ public static partial class CommandOrders
             && (r.Mode != "summon" || bus != null && SummonAvailable(w, source, skill, bus))
             && PlanAvailable(w, source, skill, bus)
             && OperationAvailable(w,source,skill)
-            && (LegalSelections(w,source,skill) is not { } choices || choices.Any())
+            && (LegalSelections(w,source,skill,bus) is not { } choices || choices.Any())
             && (r.SelectSelf || r.Mode is "assault" or "guard" or "income" || Candidates(w, source, skill).Length >= (r.Mode == "swap" && !r.IncludesSelf ? 2 : 1));
     }
     private static bool CanReactivate(WorldState w, UnitState u) => (u.MovedThisTurn || u.AttackedThisTurn)
@@ -282,7 +286,7 @@ public static partial class CommandOrders
             w = Replace(Replace(w, Relocate(w, a, b.Cell)), Relocate(w, b, a.Cell));
             w=Set(Set(w,a,"any_move",Epoch(w,a.Owner)+1),b,"any_move",Epoch(w,b.Owner)+1);
         }
-        ValidatePlanTargets(w, source, recipients, skill, enemy, secondary);
+        ValidatePlanTargets(w, source, recipients, skill, enemy, secondary,bus);
         foreach (var old in recipients.DefaultIfEmpty(source))
         {
             var u = Unit(w, old.Id)!;
@@ -423,9 +427,10 @@ public static partial class CommandOrders
     public static OrderCombatBonus Resolve(WorldState w, UnitState u, UnitState enemy, bool main, RuleEventBus bus)
     {
         var bonuses = new List<(ExtensionSkill Skill, CommandOrder Rule)>();
-        foreach (var source in w.Units.Where(t => t.Owner == u.Owner))
+        foreach (var source in w.Units.Where(t => t.Owner == u.Owner || bus.PresetCrossFactionEnabled))
             foreach (var (skill, _, r, _) in BoundRules(source, bus).Where(p => p.Rule.Event == "combat"))
             {
+                if (source.Owner != u.Owner && (!(skill.Preset != null || skill.Presets.Count > 0) || !r.Recipients.Allied)) continue;
                 if (!Matches(w, source, source, r.Source) || !Matches(w, source, u, r.Recipients)
                     || Distance(w, source.Cell, u.Cell) > r.Recipients.Radius || !r.Conditions.All(c => CombatCondition(w, source, u, enemy, c, main))) continue;
                 bonuses.Add((skill, r));
@@ -445,7 +450,8 @@ public static partial class CommandOrders
                 ? WarningRange(w, Unit(w, g.Source)!, bus, true) : r.Recipients.Radius)) continue;
             bonuses.Add((skill, r));
         }
-        var unique = bonuses.GroupBy(p => p.Skill.Id).Select(g => g.OrderByDescending(p=>p.Rule.Bonus.Attack+p.Rule.Bonus.Defense+p.Rule.Bonus.CounterAttack+p.Rule.Bonus.CounterDefense).First()).ToArray();
+        var unique = bonuses.GroupBy(p => p.Skill.Id).Select(g => g.First().Skill.Presets.Count > 0
+            ? MergePresetCombat(g) : g.OrderByDescending(p=>p.Rule.Bonus.Attack+p.Rule.Bonus.Defense+p.Rule.Bonus.CounterAttack+p.Rule.Bonus.CounterDefense).First()).ToArray();
         double Sum(Func<OrderBonus, double> f, bool common) => unique.Where(p => p.Skill.Id.Contains(".common.") == common).Sum(p => f(p.Rule.Bonus));
         double Strongest(Func<OrderBonus,double> f)=>unique.Where(p=>!p.Skill.Id.Contains(".common.")).Select(p=>f(p.Rule.Bonus)).DefaultIfEmpty().Max();
         var resolved = new OrderCombatBonus(Math.Min(.35, Sum(b => b.Attack, false)), Math.Min(.25, Strongest(b=>b.Defense)),
@@ -454,7 +460,8 @@ public static partial class CommandOrders
             unique.Any(p => p.Rule.Bonus.IgnoreEvasion), unique.Select(p => p.Rule.Bonus.IgnoreTerrain).DefaultIfEmpty().Max(),
             unique.Select(p => p.Rule.Bonus.IgnoreBuilding).DefaultIfEmpty().Max(), unique.Sum(p => p.Rule.Bonus.LowerAttack),
             unique.Sum(p => p.Rule.Bonus.UpperAttack), !main && unique.Any(p => p.Rule.Plan == "survive"),
-            Math.Min(.3,Sum(b => b.CounterAttack, true)), Math.Min(.25,Sum(b => b.CounterDefense, true)));
+            Math.Min(.3,Sum(b => b.CounterAttack, true)), Math.Min(.25,Sum(b => b.CounterDefense, true)),
+            FullStrength: unique.Any(p => p.Rule.Bonus.FullStrength));
         return FireBonus(w, u, enemy, main, bus, ResolvePlans(w, u, enemy, main, bus, resolved));
     }
 
@@ -550,7 +557,9 @@ public static partial class CommandOrders
             {
                 if (r.Mode == "followup" || r.Plan == "choose" || r.Plan == "counter_heal") continue;
                 if (!Matches(before, old, old, r.Source) || !r.Conditions.All(c => c == "kill" ? Unit(w, enemy.Id) == null : CombatCondition(before, old, old, enemy, c, main))) continue;
-                foreach (var target in r.SelectSelf ? new[] { u } : Select(w, u, r.Recipients).ToArray())
+                var targets = r.SelectSelf ? new[] { u } : Select(w, u, r.Recipients).ToArray();
+                if (r.Plan == "preset_battle" && (targets.Length == 0 || !PresetBattleUse(ref w, u, skill, branch, r.Uses))) continue;
+                foreach (var target in targets)
                     w = ApplyBonus(w, u, Unit(w, target.Id)!, skill, slot, r, null, bus, branch);
             }
         }

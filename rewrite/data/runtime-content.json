@@ -13839,8 +13839,8 @@
     },
     {
       "path": "rewrite/manual/docs/README.md",
-      "bytes": 6712,
-      "sha256": "bb12f326bee85135ec7d759f068fc40195cf3bc8a818cbb408d960889ce75a6c"
+      "bytes": 6839,
+      "sha256": "89e5b2237d238db6825b37fa7f5668d024dc61221b018140aa620239f108243f"
     },
     {
       "path": "rewrite/manual/docs/SOURCE_INDEX.md",
@@ -13909,8 +13909,8 @@
     },
     {
       "path": "rewrite/manual/docs/porting/DIPLOMACY.md",
-      "bytes": 14746,
-      "sha256": "7d46380c5208af036e951a5b6dcc6038239d0dfb2224e67db3052e53ed35da92"
+      "bytes": 15891,
+      "sha256": "0e7966afc2c0db3930af2d7b361716adf810d315a01536049b868e166fe8409b"
     },
     {
       "path": "rewrite/manual/docs/porting/ENTRYPOINTS.md",
@@ -13964,8 +13964,8 @@
     },
     {
       "path": "rewrite/manual/docs/porting/NATIVE_SKILL_COMPOSITION.md",
-      "bytes": 5604,
-      "sha256": "9922e47a89062da6060b1ad8f6b7dbb156bba9c4808b08d084237064ad276eb8"
+      "bytes": 5748,
+      "sha256": "85d3b2628f55eff8cece2153b950a3b7e553cab947a4258511dd11dfba24e140"
     },
     {
       "path": "rewrite/manual/docs/porting/OBJECTIVES.md",
@@ -14069,8 +14069,8 @@
     },
     {
       "path": "rewrite/manual/examples/README.md",
-      "bytes": 8673,
-      "sha256": "5984a531eccdc7a0e0cc5130bacb1c8a7358784057734ba315204bedb75e4d46"
+      "bytes": 8853,
+      "sha256": "110d2c4ac1382c33de08b52c265b03ea4ed4c2b253747b2921741a13c4d81cd5"
     },
     {
       "path": "rewrite/manual/examples/advanced-units/README.md",
@@ -14974,8 +14974,8 @@
     },
     {
       "path": "rewrite/manual/docs/porting/PRESET_SKILL_CATALOG.md",
-      "bytes": 30682,
-      "sha256": "68db36bfcb883e349f295712b0b1e4f7aa656ed0d3cc2dd40a7c0be15b3270ea"
+      "bytes": 39608,
+      "sha256": "dd8cee82ad4ecce7b7a642a7e20b7f0d7c0ddead0349df149333d5fa6bd8def4"
     },
     {
       "path": "rewrite/manual/docs/porting/RUNTIME_INHERITANCE.md",
@@ -14984,8 +14984,8 @@
     },
     {
       "path": "rewrite/manual/docs/porting/SKILL_PRESETS.md",
-      "bytes": 9076,
-      "sha256": "9b8e4088ad7c2d61ce2349ccbfb8df67737cd01e8b5e1b5b81a51b9b7f7cf438"
+      "bytes": 9261,
+      "sha256": "403deb4f7e508502a3b0e7151d2cd05e192b1a200b29d401a0e4bcdfdf81ea50"
     },
     {
       "path": "rewrite/manual/docs/porting/TRANSACTIONS_AND_SCENE_RESOURCES.md",
@@ -15056,6 +15056,36 @@
       "path": "client/sounds/sfx_slide.wav",
       "bytes": 17070,
       "sha256": "e89b865b53d1c2cfdd55f0f1eb2812f1f5205b98805a0395dd8417def0e65016"
+    },
+    {
+      "path": "rewrite/manual/docs/porting/CONQUEST_SELECTION.md",
+      "bytes": 1904,
+      "sha256": "6b5a1fc8153476e482ef7455dcf692024a1a10692cada5ba3ec10be01386a6b8"
+    },
+    {
+      "path": "rewrite/manual/docs/porting/TACTICAL_PRESET_COMPOSITION.md",
+      "bytes": 8006,
+      "sha256": "476de9cb46c09324d5be1448be2b347df2811590b5f38cfd0c53dd06248a8962"
+    },
+    {
+      "path": "rewrite/manual/examples/tactical-presets/README.md",
+      "bytes": 644,
+      "sha256": "7f13e61c5f43f7baf9e6fc02d86bcec621c601e6c0046144b62c94d461a89f6c"
+    },
+    {
+      "path": "rewrite/manual/examples/tactical-presets/rewrite/definitions/tactical-bindings.json.md",
+      "bytes": 495,
+      "sha256": "3d821676c8a99d182ec1142d9ac8d6d0e259ec540cc2f875322eb90237d4aa76"
+    },
+    {
+      "path": "rewrite/manual/examples/tactical-presets/rewrite/definitions/tactical-presets.json.md",
+      "bytes": 3063,
+      "sha256": "8328847039967172798830461b6ce697344712082480757768733a22e4976d55"
+    },
+    {
+      "path": "rewrite/manual/examples/tactical-presets/rewrite/extension.json.md",
+      "bytes": 290,
+      "sha256": "afea10077520605e17f14b701859ded2c624f0e5cd7aaceb15cc3c585c57c74d"
     }
   ]
 }

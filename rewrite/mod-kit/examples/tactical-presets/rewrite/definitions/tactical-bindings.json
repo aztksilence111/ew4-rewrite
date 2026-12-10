@@ -1,0 +1,8 @@
+[
+  {"target": "ew4.commander.1", "mode": "append", "skills": [
+    {"id": "example.breakthrough", "instanceId": "commander.breakthrough"},
+    {"id": "example.layered_command", "instanceId": "commander.layered_command"},
+    {"id": "example.cohesion", "instanceId": "commander.cohesion"},
+    {"id": "example.pursuit", "instanceId": "commander.pursuit"}
+  ]}
+]

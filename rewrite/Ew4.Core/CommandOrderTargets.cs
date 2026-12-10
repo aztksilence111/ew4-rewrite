@@ -10,7 +10,7 @@ public static partial class CommandOrders
 {
     // Joint constraints are shared by availability and the UI. Order is retained:
     // the first destination designates the rear hex in a paired swap.
-    public static IEnumerable<OrderSelection>? LegalSelections(WorldState w, UnitState source, ExtensionSkill skill)
+    public static IEnumerable<OrderSelection>? LegalSelections(WorldState w, UnitState source, ExtensionSkill skill, RuleEventBus? bus = null)
     {
         var r=skill.Order;
         if(r==null || HasPending(w,source,skill) || r.Mode=="summon") return null;
@@ -50,7 +50,7 @@ public static partial class CommandOrders
                             || !LegalDestination(w,a,b.Cell,a.Id,b.Id) || !LegalDestination(w,b,a.Cell,a.Id,b.Id)) return false;
                         ValidateSwap(w,source,a,b,r,enemy);
                     }
-                    ValidatePlanTargets(w,source,recipients,skill,enemy,null);
+                    ValidatePlanTargets(w,source,recipients,skill,enemy,null,bus);
                     return true;
                 }
                 catch(RuleViolation) { return false; }

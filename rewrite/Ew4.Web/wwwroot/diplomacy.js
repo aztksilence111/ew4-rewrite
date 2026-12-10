@@ -113,7 +113,7 @@
           paid.disabled=!!data.purchase.blocked&&data.purchase.blocked!=='resources'||this.submitting;
           const face=node('span','native-command diplomacy-action-face');face.append(this.icon('client/ui/image_ui_hd/marker_money.png'));paid.append(face);
           paid.onclick=()=>this.ask(f,data.purchase,'purchase_surrender');actions.append(paid);
-          details.append(node('div','diplomacy-stats','招降：金币 '+data.purchase.cost.money+' / 工业 '+data.purchase.cost.industry+(data.purchase.blocked==='resources'?'（资源不足）':data.purchase.blocked==='unpriced'?'（部队缺少造价）':'')));
+          details.append(node('div','diplomacy-stats','招降：金币 '+data.purchase.cost.money+' / 工业 '+data.purchase.cost.industry+(data.purchase.blocked==='resources'?'（资源不足）':data.purchase.blocked==='unpriced'?'（部队缺少造价）':data.purchase.blocked?'（'+(p.reasons[data.purchase.blocked]||data.purchase.blocked)+'）':'')));
           action.title=action.ariaLabel=p.demandText+'（概率）';
         }
         actions.append(action);

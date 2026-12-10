@@ -1,5 +1,7 @@
 # 现代核心重构
 
+R 1.0.4新增10类可配置战术预设及单槽组合、征服地图选国与可选国家名单、剧本招降条件和回合事件候选处理。完整说明见 [1.0.4](RELEASE_1.0.4_20261210.md)和[预设技能总册](mod-kit/docs/porting/PRESET_SKILL_CATALOG.md)。Android／Windows共用同一规则；此前1.0.3的音效、外交、AI及存档修复全部保留。
+
 R 1.0.1 补齐攻防战术与附属动画、原备用攻击及建筑烟雾。发行说明见 [1.0.1](RELEASE_1.0.1_20261205.md)，原版资源通知绑定与片段调用见 [动画接口](mod-kit/docs/porting/ANIMATION_CUES.md)。
 
 R 1.0.0 的预设技能维护在共用规则层，Android与Windows共用。[全部预设技能总册](mod-kit/docs/porting/PRESET_SKILL_CATALOG.md)集中提供技能清单、JSON参数和注册／绑定调用。
