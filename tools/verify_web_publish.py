@@ -26,6 +26,9 @@ for name in ("Ew4.Web.exe", "MoonSharp.Interpreter.dll", "hostfxr.dll", "coreclr
              "Start-Web.cmd", "Open-Web-When-Ready.cmd"):
     check((web / name).is_file(), "Missing standalone dependency: " + name)
 check(not (web / "saves").exists(), "Player saves must not be distributed")
+check(not any(path.suffix.lower() == ".ew4mod" for path in web.rglob("*")), "Mod package must not be distributed")
+check(not any(part.lower() == "content-mods" for path in web.rglob("*") for part in path.relative_to(web).parts),
+      "Installed Mod content must not be distributed")
 for source_dir, destination in (("rewrite/Ew4.Web/wwwroot", "wwwroot"),
                                 ("rewrite/mod-kit/docs", "docs"),
                                 ("rewrite/mod-kit/examples", "examples")):
@@ -43,7 +46,8 @@ actual = {p.relative_to(web / "data/client/fonts").as_posix() for p in (web / "d
 check(expected == actual, "Missing or superseded fonts in publish")
 for face in coverage["faces"]:
     check(hashlib.sha256((web / "data/client/fonts" / face["file"]).read_bytes()).hexdigest() == face["sha256"], "Font hash: " + face["file"])
-report = dict(checks=checks, errors=0, directory=args.directory, playerSaves=False,
-              scope="Exact frontend, runtime hashes, font inventory, author docs/examples, standalone dependencies")
+report = dict(checks=checks, errors=0, directory=args.directory, playerSaves=False, modPayload=False,
+              authorDocsAndExamples=True,
+              scope="Exact frontend, runtime hashes, font inventory, author docs/examples, no Mod payload, standalone dependencies")
 (ROOT / args.report).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))

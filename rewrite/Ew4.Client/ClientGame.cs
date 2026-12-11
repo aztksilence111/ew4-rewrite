@@ -239,7 +239,19 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
         if (recovered) state = SessionActions.CommitWorld(state, state.Revision, recovery).State;
         var profile = Account();
         var unlocks = profile.UnlockedCampaigns.Union(state.Account.UnlockedCampaigns, StringComparer.Ordinal).ToArray();
-        if (profile.Revision > state.Account.Revision) state = BattleEquipment.SynchronizeAccount(state, profile, start.Rules.Roster);
+        bool refreshedAccount = profile.Revision > state.Account.Revision;
+        var technologyAccount = refreshedAccount ? profile : state.Account;
+        var technology = content.CampaignTechnologySnapshot(slot.Scenario, technologyAccount);
+        bool refreshedTechnology = technology != null && !technology.SequenceEqual(start.TechnologySnapshot!);
+        if (refreshedTechnology)
+        {
+            var updatedStart = content.Start(slot.Scenario, slot.Country, technologyAccount, slot.LocalPlayers);
+            state = CampaignRecruitmentMigration.Refresh(state, start.Session, updatedStart.Session);
+            state = state with { ContentRevision = updatedStart.Session.ContentRevision,
+                World = state.World with { ContentRevision = updatedStart.Session.World.ContentRevision } };
+            start = updatedStart;
+        }
+        if (refreshedAccount) state = BattleEquipment.SynchronizeAccount(state, profile, start.Rules.Roster);
         if (!state.Account.UnlockedCampaigns.SequenceEqual(unlocks))
             state = state with { Account = state.Account with { Revision = checked(Math.Max(profile.Revision, state.Account.Revision) + 1), UnlockedCampaigns = unlocks } };
         state = SettleBattle(state, turnRules: start.Rules.Turns);
@@ -249,7 +261,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
         game = start with { Session = state, Notices = (recovered ? recovery.Notices : start.Notices).Concat(installationRepair.Notices).ToArray() }; country = slot.Country;
         storyRestored = StoryPlayback.Current(state.World) != null;
         tutorialCheckpoint = slot.Tutorial;
-        if (migratedContent || recovered || upgradedCapacity || repairedInstallations) movementHistory.Reset(state.World);
+        if (migratedContent || recovered || upgradedCapacity || repairedInstallations || refreshedAccount || refreshedTechnology) movementHistory.Reset(state.World);
         else movementHistory.Load(slot.MovementHistory, state.World);
         using (ClientRequestMetrics.Measure("load.autoSave")) AutoSave();
         using (ClientRequestMetrics.Measure("load.view")) return View();

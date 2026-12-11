@@ -246,6 +246,13 @@ public sealed partial class ClientContent
             throw new RuleViolation("country.reference", "CNTR references an unregistered global country in " + id);
         return battle;
     }
+    internal IReadOnlyList<int>? CampaignTechnologySnapshot(string id, PlayerAccount account)
+    {
+        if (Scenarios.Single(s => s.Id == id).Mode != 1) return null;
+        int warzone = Presentations.Values.FirstOrDefault(p => p.Id == id || p.Alternate == id)?.Chapter is int chapter && chapter > 0 ? chapter - 1 : 0;
+        return Catalogs.Technology.Snapshot(account, warzone);
+    }
+
     public LegacyScenarioStart Start(string id, string? country, PlayerAccount? account = null, IReadOnlyList<string>? localPlayers = null,
         IReadOnlyList<int>? technologySnapshot = null)
         => Start(id, country, account, localPlayers, technologySnapshot, null, null);

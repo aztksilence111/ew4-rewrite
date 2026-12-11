@@ -66,7 +66,9 @@ public sealed record GameSession
         // History belongs to the deploying country even if an event later transfers the commander.
         foreach (var quota in RosterDeployments)
             if (!World.Factions.Any(f => f.Id == quota.Faction) || quota.Limit < 0 || quota.CommanderIds.Count > quota.Limit
-                || quota.CommanderIds.Any(id => !Account.Roster.Any(c => c.Id == id) || !World.Commanders.Any(c => c.Id == id)))
+                || quota.CommanderIds.Any(id => !World.Commanders.Any(c => c.Id == id)
+                    || !Account.Roster.Any(c => c.Id == id) && (!World.Commanders.Any(c => c.Id == id && c.Withdrawn)
+                        || World.Units.Any(u => u.CommanderId == id))))
                 throw new RuleViolation("session.roster_history", "Invalid deployment quota or historical commander reference");
     }
     public GameSession Copy() => this with { World = World.Copy(), Account = Account.Copy(),

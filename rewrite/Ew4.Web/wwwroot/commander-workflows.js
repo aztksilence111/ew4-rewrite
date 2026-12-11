@@ -206,7 +206,17 @@
     for(const [key,track] of [['rank_military','rank'],['rank_nobility','title']])l.fill(key,this.progressionBadge(track,held.learning[track]));
     l.text('text_life',held.healthBonus);l.text('text_apply',held.healing);
     let chosen=null,removing=false;
-    const choose=(item,remove,b)=>{chosen=item;removing=remove;for(const n of l.body.querySelectorAll('.native-item'))n.setAttribute('aria-pressed',String(n===b));l.text('intitle_desc',item.name);l.text('text_desc',item.description);l.text('btn_equip',this.text(remove?'text_unequip':'btn_equip').replace('text_unequip','卸下'));l.action('btn_equip',remove?'卸下 '+item.name:'装备 '+item.name,async()=>{await this.updateAccount({op:remove?'unequip':'equip',commander:id,item:item.id},{refreshRoster:false});if(l.current())this.equipment(id,l);},!held.locked&&(remove||this.canEquipItem(held,item)));};
+    const choose=(item,remove,b)=>{
+      if(l.equipmentPending)return;
+      chosen=item;removing=remove;
+      for(const n of l.body.querySelectorAll('.native-item'))n.setAttribute('aria-pressed',String(n===b));
+      l.text('intitle_desc',item.name);l.text('text_desc',item.description);l.text('btn_equip',this.text(remove?'text_unequip':'btn_equip').replace('text_unequip','卸下'));
+      l.action('btn_equip',remove?'卸下 '+item.name:'装备 '+item.name,async()=>{
+        if(l.equipmentPending)return;l.equipmentPending=true;
+        try{await this.updateAccount({op:remove?'unequip':'equip',commander:id,item:item.id},{refreshRoster:false});if(l.current())this.equipment(id,l);}
+        finally{l.equipmentPending=false;}
+      },!held.locked&&(remove||this.canEquipItem(held,item)));
+    };
     for(let i=0;i<(this.data.equipmentCapacity??2);i++){
       const item=this.data.items.find(d=>d.id===held.items[i]);let b=this.itemButton(item,0,()=>item&&choose(item,true,b));b.disabled=!item;l.get('lbox_equipitem').append(b);
     }
@@ -214,6 +224,18 @@
       let b=this.itemButton(item,item.available,()=>choose(item,false,b));l.get('grid_items').append(b);
     }
     l.action('btn_equip',this.text('btn_equip'),()=>{},false);l.text('intitle_desc','');
+    this.equipmentKeys(l);
+  };
+  proto.equipmentKeys=function(l){
+    l.body.ew4EquipmentKey=e=>{
+      if(!l.current())return false;
+      const key=e.key.toLowerCase();
+      const id=key==='arrowleft'||key==='a'?'btn_prev':key==='arrowright'||key==='d'?'btn_next':e.code==='Space'||key===' '?'btn_equip':null;
+      if(!id)return false;
+      const button=l.get(id);
+      if(!button.disabled&&!button.hidden&&!l.equipmentPending)button.click();
+      return true;
+    };
   };
   proto.battleEquipment=async function(held,onClose,layout=null){
     const l=layout||this.native('form_deployitem',onClose),definition=this.definition(held);
@@ -223,7 +245,16 @@
     l.get('lbox_equipitem').replaceChildren();l.get('grid_items').replaceChildren();
     for(const [key,track] of [['rank_military','rank'],['rank_nobility','title']])l.fill(key,this.progressionBadge(track,held.learning[track]));
     l.text('text_life',held.healthBonus);l.text('text_apply',held.healing);
-    for(const key of ['btn_prev','btn_next'])l.action(key,key==='btn_prev'?'上一位将领':'下一位将领',()=>{},false);
+    const candidates=this.api.state().units.filter(u=>u.owner===this.api.state().playerFaction&&u.commanderId&&this.data.roster.some(c=>c.id===u.commanderId));
+    const index=candidates.findIndex(u=>u.id===held.unit);
+    for(const [key,offset] of [['btn_prev',-1],['btn_next',1]])l.action(key,offset<0?'上一位将领':'下一位将领',async()=>{
+      if(l.equipmentPending)return;l.equipmentPending=true;
+      try{
+        const unit=candidates[index+offset];
+        const info=await this.api.rpc('unit-info',{unit:unit.id,revision:this.api.state().revision});
+        if(l.current()&&info.commander)await this.battleEquipment(info.commander,onClose);
+      }finally{l.equipmentPending=false;}
+    },index>=0&&index+offset>=0&&index+offset<candidates.length);
     const description=l.get('group_desc'),equip=l.get('btn_equip');
     description.append(equip);
     Object.assign(equip.style,{left:'50%',transform:'translateX(-50%)',top:'auto',bottom:'4px',width:'83px',height:'30px'});
@@ -231,18 +262,22 @@
     l.hide('btn_equip',!editable);l.text('intitle_desc','');
     l.action('btn_equip',this.text('btn_equip'),()=>{},false);
     const choose=(item,remove,b)=>{
+      if(l.equipmentPending)return;
       for(const n of l.body.querySelectorAll('.native-item'))n.setAttribute('aria-pressed',String(n===b));
       l.text('intitle_desc',item.name);l.text('text_desc',item.description);
       const consume=item.consumable&&!remove,verb=remove?'卸下':consume?'使用':this.text('btn_equip');
       const available=remove||consume?remove||item.available:this.canEquipItem(held,item);
       l.text('btn_equip',verb);
       l.action('btn_equip',verb+' '+item.name,async()=>{
+        if(l.equipmentPending)return;l.equipmentPending=true;
+        try{
         await this.api.act(remove?'unequip':consume?'use_item':'equip',{unit:held.unit,commander:held.id,item:item.id});
         this.data=await this.api.rpc('headquarters');
         const info=await this.api.rpc('unit-info',{unit:held.unit,revision:this.api.state().revision});
         if(!l.current())return;
         if(!info.commander)return onClose();
         Object.assign(held,info.commander);await this.battleEquipment(held,onClose,l);
+        }finally{l.equipmentPending=false;}
       },editable&&available);
     };
     for(let i=0;i<Math.max(this.data.equipmentCapacity??2,held.items.length);i++){
@@ -251,6 +286,7 @@
     for(const item of this.inventoryItems(this.data.items,held.items).filter(i=>editable&&(i.consumable||i.available>0)).map(i=>i.consumable?{...i,...consumables.items.find(c=>c.id===i.id)}:i)){
       let b=this.itemButton(item,item.available,()=>choose(item,false,b));l.get('grid_items').append(b);
     }
+    this.equipmentKeys(l);
   };
   proto.promotion=function(id,onClose){
     const held=this.held(id),definition=this.definition(held),l=this.native('form_generalupgrade',onClose||(()=>this.reopenCommander(id)));

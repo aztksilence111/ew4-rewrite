@@ -78,6 +78,11 @@ internal static class CriticalDamageChecks
             var victimAfter = after.GetProperty("units").EnumerateArray().FirstOrDefault(u => u.GetProperty("id").GetString() == victim.Id);
             int healthAfter = victimAfter.ValueKind == JsonValueKind.Undefined ? 0 : victimAfter.GetProperty("health").GetInt32();
             Check(healthAfter == Math.Max(0, victim.Combatant.Health - preview.Main.DefenderDamage), kind + " actual health commit");
+            var replay = Call("load", new { slot, mode = 1 });
+            var repeated = Call("action", new { op = "attack", revision = replay.GetProperty("revision").GetInt64(), unit = shooter.Id, target = victim.Id });
+            Check(repeated.GetProperty("combat").GetProperty("damage").GetInt32() == preview.Main.DefenderDamage
+                && repeated.GetProperty("combat").GetProperty("critical").GetBoolean() == critical,
+                kind + " identical save and action replay the same saved combat RNG");
             fixtures.Add(new { kind, slot, attacker = shooter.Id, defender = victim.Id, healthBefore = victim.Combatant.Health,
                 healthAfter, damage = preview.Main.DefenderDamage, critical, seed = world.RandomState });
         }

@@ -38,6 +38,9 @@ check("name='org.ew4.reconstruction'" in badging and f"versionCode='{project.fin
 native = 0
 native_by_abi = {abi: 0 for abi in args.android_abis}
 with zipfile.ZipFile(apk) as archive:
+    names = archive.namelist()
+    check(not any(name.lower().endswith(".ew4mod") for name in names), "Mod package must not be distributed")
+    check(not any("content-mods/" in name.lower() for name in names), "Installed Mod content must not be distributed")
     for source in (root / "rewrite/Ew4.Web/wwwroot").rglob("*"):
         if source.is_file():
             name = "assets/www/" + source.relative_to(root / "rewrite/Ew4.Web/wwwroot").as_posix()

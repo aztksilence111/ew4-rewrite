@@ -2,16 +2,18 @@ using System.Text.Json;
 using Ew4.Core;
 if (args.ElementAtOrDefault(1) == "--player-territory-priority-only")
 {
-    string project = Path.GetFullPath(args[0]);
     Console.WriteLine(JsonSerializer.Serialize(new { priority = PlayerTerritoryPriorityChecks.Run(),
         alliedDistrict = AlliedDistrictCaptureChecks.Run(), queries = JurisdictionQueryChecks.Run(),
-        custom = CustomMechanicsChecks.Run(project),
-        fullMod = args.Length > 2 ? PlayerTerritoryPriorityChecks.RunMod(project, Path.GetFullPath(args[2])) : 0,
+        custom = CustomMechanicsChecks.Run(Path.GetFullPath(args[0])),
+        fullMod = args.Length > 2 ? PlayerTerritoryPriorityChecks.RunMod(Path.GetFullPath(args[0]), Path.GetFullPath(args[2])) : 0,
         errors = 0 })); return;
 }
-if (args.ElementAtOrDefault(1) == "--release-104-only")
+if (args.ElementAtOrDefault(1) == "--feedback-dec11-only")
 {
-    Console.WriteLine(JsonSerializer.Serialize(new { release104 = Release104Checks.Run(Path.GetFullPath(args[0])), errors = 0 })); return;
+    string project = Path.GetFullPath(args[0]);
+    Console.WriteLine(JsonSerializer.Serialize(new { feedback = FeedbackDecember11Checks.Run(project),
+        deployment = RosterDeploymentChecks.Run(project), technology = CampaignTechnologyChecks.Run(project),
+        critical = CriticalDamageChecks.Run(project), equipment = BattleEquipmentChecks.Run(project), errors = 0 })); return;
 }
 if (args.ElementAtOrDefault(1) == "--tactical-presets-only")
 {

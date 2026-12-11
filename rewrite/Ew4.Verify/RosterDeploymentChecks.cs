@@ -94,6 +94,16 @@ internal static class RosterDeploymentChecks
         Check(deployed.Revision == 1 && deployed.World.Revision == 1 && deployed.Account.Revision == 0
             && deployed.Account.Medals == initial.Account.Medals && deployed.World.Factions.Select(f => f.Resources).SequenceEqual(initial.World.Factions.Select(f => f.Resources)), "free owned deployment touches no wallet or battlefield funds");
         Check(initial.World.Commanders.Count == 0 && initial.RosterDeployments[0].CommanderIds.Count == 0, "deployment input isolation");
+        var regrouped = BattleEquipment.SynchronizeAccount(deployed,
+            deployed.Account with { Revision = deployed.Account.Revision + 1, Roster = deployed.Account.Roster.Skip(1).ToArray() }, rules);
+        var regroupedUnit = regrouped.World.Units.Single(u => u.Id == "unit.2");
+        Reject(() => (deployed with { Account = regrouped.Account }).Validate(), "session.roster_history");
+        Check(regroupedUnit.CommanderId == null && regroupedUnit.CommanderBase == null
+            && regrouped.World.Commanders.Single(c => c.Id == roster[0].Id).Withdrawn, "opening a saved battle after account regroup removes the vanished commander and detaches its unit");
+        Check(regrouped.RosterDeployments[0].CommanderIds.SequenceEqual(new[] { roster[0].Id })
+            && SessionSave.Decode(SessionSave.Encode(regrouped), new(regrouped.ContentRevision, regrouped.World.ContentRevision, regrouped.Account.ContentRevision))
+                .RosterDeployments[0].CommanderIds.SequenceEqual(new[] { roster[0].Id }),
+            "a regrouped commander disappears without refunding its saved deployment quota");
         var lethal = deployed.World with { ActiveFaction = "loser", Units = deployed.World.Units.Select(u => u.Id == "unit.2"
             ? u with { Combatant = u.Combatant with { Health = 1, Evasion = 0 } }
             : u with { Cell = 7, Combatant = u.Combatant with { AttackBonus = 10000 } }).ToArray() };

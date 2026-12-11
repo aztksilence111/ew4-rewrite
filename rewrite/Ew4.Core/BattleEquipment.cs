@@ -8,6 +8,19 @@ public static class BattleEquipment
     public static GameSession SynchronizeAccount(GameSession state, PlayerAccount account, RosterDeploymentRules rules)
     {
         var world = state.World;
+        var retained = account.Roster.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        var removed = state.Account.Roster.Where(c => !retained.Contains(c.Id)).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (string commanderId in removed)
+        {
+            var unit = world.Units.FirstOrDefault(u => u.CommanderId == commanderId);
+            if (unit != null)
+                world = WorldCommanders.DetachForOwner(world, unit.Id, unit.Owner,
+                    rules.Assignment with { RefillAvailableMovement = false }).State;
+        }
+        // Keep withdrawn runtimes as authenticated deployment history, including used quota.
+        if (removed.Count > 0)
+            world = world with { Commanders = world.Commanders.Select(c => removed.Contains(c.Id) ? c with { Withdrawn = true } : c).ToArray(),
+                CommanderOffers = world.CommanderOffers.Where(o => !removed.Contains(o.CommanderId)).ToArray() };
         foreach (var owned in account.Roster)
         {
             var saved = state.Account.Roster.FirstOrDefault(c => c.Id == owned.Id);

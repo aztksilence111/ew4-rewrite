@@ -47,7 +47,12 @@ public static class AccountCommanders
 {
     public static Commander Resolve(OwnedCommander source, AccountCommanderRules rules)
     {
-        source.Validate(); rules.Validate();
+        rules.Validate();
+        return ResolveValidated(source, rules);
+    }
+    private static Commander ResolveValidated(OwnedCommander source, AccountCommanderRules rules)
+    {
+        source.Validate();
         if (!rules.Definitions.TryGetValue(source.DefinitionId, out var definition)
             || source.Items.Any(id => !rules.Items.ContainsKey(id)) || source.Items.Count > rules.EquipmentCapacity
             || !source.Learning.Abilities.TryGetValue("movement", out int movement)
@@ -63,7 +68,7 @@ public static class AccountCommanders
         account.Validate(); rules.Validate();
         if (revision != account.Revision) throw new RuleViolation("account.revision", "Stale roster transaction");
         if (account.Roster.Count > rules.MaximumRoster) throw new RuleViolation("account.roster_capacity", "Roster exceeds configured capacity");
-        foreach (var commander in account.Roster) Resolve(commander, rules);
+        foreach (var commander in account.Roster) ResolveValidated(commander, rules);
     }
     public static PlayerAccount Inherit(PlayerAccount account, long expectedRevision, string donorId, string receiverId,
         IReadOnlyCollection<string> lockedCommanderIds, AccountCommanderRules rules)

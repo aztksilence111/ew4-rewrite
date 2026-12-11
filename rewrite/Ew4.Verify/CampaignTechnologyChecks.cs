@@ -147,7 +147,22 @@ internal static class CampaignTechnologyChecks
         Check(Call("technology").GetProperty("entries")[0].GetProperty("level").GetInt32() == 3, "default-tech save cannot roll back upgrade");
         // An old slot has no outer snapshot; its authenticated content was built from defaults.
         string slotPath = Path.Combine(folder, "saves/mode-1/slot-1.json");
-        var slotJson = JsonNode.Parse(File.ReadAllText(slotPath))!;slotJson.AsObject().Remove("technologySnapshot");File.WriteAllText(slotPath, slotJson.ToJsonString());
+        using (var originalSlot = JsonDocument.Parse(File.ReadAllBytes(slotPath)))
+        using (var rewritten = new MemoryStream())
+        {
+            using (var writer = new Utf8JsonWriter(rewritten))
+            {
+                writer.WriteStartObject();
+                foreach (var property in originalSlot.RootElement.EnumerateObject())
+                {
+                    if (property.Name == "technologySnapshot") continue;
+                    writer.WritePropertyName(property.Name);
+                    writer.WriteRawValue(property.Value.GetRawText());
+                }
+                writer.WriteEndObject();
+            }
+            File.WriteAllBytes(slotPath, rewritten.ToArray());
+        }
         host = new(content, folder);Call("load", new { slot = 1, mode = 1 });
         Check(Call("technology").GetProperty("stars").GetInt32() == 22, "legacy slot remains readable");
         Call("technology", new { op = "invalid" }, "technology.command");

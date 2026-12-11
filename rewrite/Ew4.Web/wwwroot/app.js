@@ -139,7 +139,7 @@ function openMapFactionConfirm(id){
 function closeMapFactionConfirm(){ $('map-faction-confirm').hidden=true;if(!$('countries').hidden)$('strategic-map').focus({preventScroll:true}); }
 $('map-faction-close').onclick=closeMapFactionConfirm;
 $('map-faction-confirm').addEventListener('click',event=>{if(event.target===$('map-faction-confirm'))closeMapFactionConfirm();});
-document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('map-faction-confirm').hidden)closeMapFactionConfirm();});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('map-faction-confirm').hidden){closeMapFactionConfirm();event.preventDefault();}});
  $('map-faction-accept').onclick=()=>{if(chosenScenario&&chosenCountry&&!busy)start(chosenScenario,chosenCountry).then(()=>{if(!$('play').hidden){closeMapFactionConfirm();conquestPicker.close();}}).catch(e=>notice(e.message));};
 async function prepareMapFonts(next,preferences=settings){
   const names=next.cells.flatMap((cell,index)=>cell.name?[cityLabelText(cell.name,index,next.map,preferences.cityLanguage)]:[]);
@@ -1390,6 +1390,7 @@ function detailWindow(title,width,height,confirm,onClose,sound='sfx_pop.wav'){
   closeSingleAction();
   const generation=++detailRevision;
   menus.dismissSkillTip();detailReturn=onClose;
+  delete $('detail-content').ew4EquipmentKey;
   const dialog=$('detail-modal').firstElementChild;dialog.style.width=width+'px';dialog.style.height=height+'px';
   dialog.classList.remove('native-dialog','country-selection-dialog');
   $('detail-modal').classList.remove('country-selection-modal');
@@ -1456,7 +1457,18 @@ async function openUnitInfo(unit){
   const info=await rpc('unit-info',{unit:unit.id,revision});
   if(!l.current()||revision!==state.revision)return;
   card.querySelector('.cost-strip').replaceChildren(...['money','industry'].flatMap(key=>info.cost?[uiImage('marker_'+key+'.png',10),originalTextRenderer.element(info.cost[key],'font_char_2_hd','#ebe6e1')]:[]));
-  if(!info.commander)return;
+  if(!info.commander){
+    const deployment=await rpc('deployment',{unit:unit.id,revision});
+    if(!l.current()||revision!==state.revision)return;
+    if(deployment.commanders.length){
+      l.hide('group_info',false);
+      l.action('btn_info','任命将领',async()=>{closeDetail();await menus.deployGeneral(unit.id,revision);});
+      const empty=l.get('tcmder');empty.setAttribute('role','button');empty.tabIndex=0;empty.setAttribute('aria-label','任命将领');
+      empty.onclick=()=>l.get('btn_info').click();
+      empty.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();empty.click();}};
+    }
+    return;
+  }
   menus.data=await rpc('headquarters');
   if(!l.current()||revision!==state.revision)return;
   const definition=menus.data.definitions.find(d=>d.id===info.commander.definitionId);
@@ -1973,6 +1985,16 @@ window.ew4Back=()=>{
   if(visible('scenario-menu')){$('menu-back').click();return 'handled';}
   return visible('main-menu')?'exit':'handled';
 };
+document.addEventListener('keydown',event=>{
+  if(event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey)return;
+  if(event.target instanceof Element&&event.target.closest('input,textarea,select,[contenteditable="true"]'))return;
+  if(event.repeat){if(event.key==='Escape'||!$('detail-modal').hidden&&$('detail-content').ew4EquipmentKey)event.preventDefault();return;}
+  if(event.key==='Escape'){
+    if(menus.skillPopup)menus.dismissSkillTip();else window.ew4Back();
+    event.preventDefault();return;
+  }
+  if(!$('detail-modal').hidden&&$('detail-content').ew4EquipmentKey?.(event))event.preventDefault();
+});
 window.addEventListener('resize',()=>{sizeUi();requestRender();});sizeUi();
 function startupStatus(){
   if(Ew4Startup.failed)return;
