@@ -251,9 +251,19 @@ public static class JurisdictionClaims
     private static bool AlliedTerritory(WorldState state, int cell, string owner) => state.Cells[cell].Owner is string previous
         && previous != owner && WorldDiplomacy.Allied(state, previous, owner);
 
+    private static bool Human(WorldState state, string owner) => PlanningScope.Queries(state)?.Factions.TryGetValue(owner, out var faction) == true
+        ? faction.Human : state.Factions.Any(f => f.Id == owner && f.Human);
+
+    private static bool ProtectedPlayerTerritory(WorldState state, int cell, string owner) =>
+        AlliedTerritory(state, cell, owner) && !Human(state, owner) && Human(state, state.Cells[cell].Owner!);
+
+    private static bool CanOccupyAlliedSite(WorldState state, int cell, string owner) =>
+        !ProtectedPlayerTerritory(state, cell, owner)
+        && (TerritorialJurisdictions.IsCenter(state.Cells[cell]) || state.Cells[cell].BuildingKind == "port");
+
     private static IReadOnlyList<CellState> PreserveAllies(WorldState state, IReadOnlyList<CellState> proposed, string owner, HashSet<int>? occupied = null) =>
         proposed.Select((c, i) => c.Owner != state.Cells[i].Owner && AlliedTerritory(state, i, owner)
-            && !(occupied?.Contains(i) == true && (TerritorialJurisdictions.IsCenter(c) || c.BuildingKind == "port")) ? state.Cells[i] : c).ToArray();
+            && !(occupied?.Contains(i) == true && CanOccupyAlliedSite(state, i, owner)) ? state.Cells[i] : c).ToArray();
 
     private sealed class Policy
     {
@@ -284,6 +294,7 @@ public static class JurisdictionClaims
         internal bool CanClaim(int cell, bool occupyFarm = false, bool occupiedSite = false, bool requireFrontier = false)
         {
             var site = state.Cells[cell];
+            if (ProtectedPlayerTerritory(state, cell, owner)) return false;
             if ((!transferAllies && AlliedTerritory(state, cell, owner)) || !site.Terrain.CanTraverse()) return false;
             // A district follows the faction actually occupying its center.
             // Allied paint, facilities and allied garrisons must not leave holes
@@ -332,14 +343,14 @@ public static class JurisdictionClaims
             if (policy.CanClaim(cell, true, true, requireFrontier: false)) capturedFarms.Add(cell); else policy.Released.Remove(cell);
         }
         var result = proposed.Select((c, i) => c.Owner == state.Cells[i].Owner || c.Owner == null && c.Terrain.Sea && state.Cells[i].BuildingKind == null
-            || occupied.Contains(i) && (TerritorialJurisdictions.IsCenter(c) || c.BuildingKind == "port") && AlliedTerritory(state, i, owner)
+            || occupied.Contains(i) && CanOccupyAlliedSite(state, i, owner) && AlliedTerritory(state, i, owner)
             || policy.CanClaim(i, capturedFarms.Contains(i), occupied.Contains(i)) ? c : state.Cells[i]).ToArray();
         foreach (int farm in capturedFarms)
             foreach (int cell in policy.Ring(farm))
                 if (cell == farm || policy.CanClaim(cell, requireFrontier: true)) result[cell] = result[cell] with { Owner = owner };
         foreach (int center in path.Skip(1).Distinct().Where(i => TerritorialJurisdictions.IsCenter(state.Cells[i])
-            && state.Cells[i].Owner != owner && result[i].Owner == owner))
-            TransferDistrict(state, result, center, owner, new Policy(state, owner, true));
+            && (state.Cells[i].Owner != owner || Human(state, owner)) && result[i].Owner == owner))
+            TransferDistrict(state, result, center, owner, new Policy(state, owner, true), alliedOnly: state.Cells[center].Owner == owner);
         return result;
     }
 
@@ -348,7 +359,7 @@ public static class JurisdictionClaims
         var occupied = path.Skip(1).ToHashSet();
         foreach (int i in result.Touched.ToArray())
             if (result[i].Owner != state.Cells[i].Owner && AlliedTerritory(state, i, owner)
-                && !(occupied.Contains(i) && (TerritorialJurisdictions.IsCenter(result[i]) || result[i].BuildingKind == "port")))
+                && !(occupied.Contains(i) && CanOccupyAlliedSite(state, i, owner)))
                 result.SetOwner(i, state.Cells[i].Owner);
         if (state.Jurisdictions == null) return;
         var policy = new Policy(state, owner);
@@ -363,7 +374,7 @@ public static class JurisdictionClaims
         {
             var c = result[i];
             if (c.Owner == state.Cells[i].Owner || c.Owner == null && c.Terrain.Sea && state.Cells[i].BuildingKind == null
-                || occupied.Contains(i) && (TerritorialJurisdictions.IsCenter(c) || c.BuildingKind == "port") && AlliedTerritory(state, i, owner)
+                || occupied.Contains(i) && CanOccupyAlliedSite(state, i, owner) && AlliedTerritory(state, i, owner)
                 || policy.CanClaim(i, capturedFarms.Contains(i), occupied.Contains(i))) continue;
             result.SetOwner(i, state.Cells[i].Owner);
         }
@@ -371,20 +382,20 @@ public static class JurisdictionClaims
             foreach (int cell in policy.Ring(farm))
                 if (cell == farm || policy.CanClaim(cell, requireFrontier: true)) result.SetOwner(cell, owner);
         foreach (int center in path.Skip(1).Distinct().Where(i => TerritorialJurisdictions.IsCenter(state.Cells[i])
-            && state.Cells[i].Owner != owner && result[i].Owner == owner))
+            && (state.Cells[i].Owner != owner || Human(state, owner)) && result[i].Owner == owner))
         {
             var transfer = new Policy(state, owner, true);
             transfer.OccupiedCenter(center);
             foreach (int i in transfer.DistrictCells(center))
-                if (transfer.CanClaim(i, true)) result.SetOwner(i, owner);
+                if ((state.Cells[center].Owner != owner || AlliedTerritory(state, i, owner)) && transfer.CanClaim(i, true)) result.SetOwner(i, owner);
         }
     }
 
-    private static void TransferDistrict(WorldState state, CellState[] result, int center, string owner, Policy policy)
+    private static void TransferDistrict(WorldState state, CellState[] result, int center, string owner, Policy policy, bool alliedOnly = false)
     {
         policy.OccupiedCenter(center);
         foreach (int i in policy.DistrictCells(center))
-            if (policy.CanClaim(i, true)) result[i] = result[i] with { Owner = owner };
+            if ((!alliedOnly || AlliedTerritory(state, i, owner)) && policy.CanClaim(i, true)) result[i] = result[i] with { Owner = owner };
     }
 
     public static WorldState UpgradeCapturedDistricts(WorldState state, WorldState original)
@@ -407,6 +418,9 @@ public static class JurisdictionClaims
     public static IReadOnlyList<CellState> DestroyFort(WorldState before, int cell, string owner)
     {
         if (before.Jurisdictions == null) return before.Cells;
+        int center = before.Jurisdictions.CellCenters[cell];
+        if (!Human(before, owner) && center >= 0 && before.Cells[center].Owner is string controller
+            && Human(before, controller) && WorldDiplomacy.Allied(before, owner, controller)) owner = controller;
         var policy = new Policy(before, owner); policy.Released.Add(cell);
         // Destroying a deep or overseas fort cannot bypass the city frontier.
         if (!policy.CanClaim(cell, true, requireFrontier: true)) return before.Cells;

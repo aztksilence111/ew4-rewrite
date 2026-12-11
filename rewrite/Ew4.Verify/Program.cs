@@ -1,5 +1,14 @@
 using System.Text.Json;
 using Ew4.Core;
+if (args.ElementAtOrDefault(1) == "--player-territory-priority-only")
+{
+    string project = Path.GetFullPath(args[0]);
+    Console.WriteLine(JsonSerializer.Serialize(new { priority = PlayerTerritoryPriorityChecks.Run(),
+        alliedDistrict = AlliedDistrictCaptureChecks.Run(), queries = JurisdictionQueryChecks.Run(),
+        custom = CustomMechanicsChecks.Run(project),
+        fullMod = args.Length > 2 ? PlayerTerritoryPriorityChecks.RunMod(project, Path.GetFullPath(args[2])) : 0,
+        errors = 0 })); return;
+}
 if (args.ElementAtOrDefault(1) == "--release-104-only")
 {
     Console.WriteLine(JsonSerializer.Serialize(new { release104 = Release104Checks.Run(Path.GetFullPath(args[0])), errors = 0 })); return;

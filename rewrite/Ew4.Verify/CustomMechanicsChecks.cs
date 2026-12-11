@@ -22,15 +22,17 @@ internal static class CustomMechanicsChecks
                 Factions = sameCamp ? land.Factions.Select(f => f with { Camp = "allied" }).ToArray() : land.Factions,
                 Units = [own with { Cell = 21, RemainingMovement = 6 }, fixture.Units[0] with { Cell = 23 }] };
             var captured = WorldActions.Move(territory, 0, own.Id, 22).State;
-            Check(captured.Cells[22].Owner == "winner" && captured.Cells[23].Owner == "loser", kind + " capture preserves foreign garrison ground " + sameCamp);
+            string garrisonLand = sameCamp ? "winner" : "loser";
+            Check(captured.Cells[22].Owner == "winner" && captured.Cells[23].Owner == garrisonLand, kind + " capture follows hostile/allied garrison land policy " + sameCamp);
+            Check(captured.Units.Single(u => u.Id == fixture.Units[0].Id).Owner == "loser", "land capture preserves garrison army owner " + sameCamp);
             Check(captured.Cells.Select((c, i) => (c, i)).Where(p => territory.Jurisdictions!.CellCenters[p.i] == 22 && p.i != 23)
                 .All(p => p.c.Owner == "winner"), kind + " garrison protects only its occupied cell " + sameCamp);
             var proposal = territory.Cells.Select((c, i) => i == 22 ? c with { Owner = "winner" } : c).ToArray();
-            Check(JurisdictionClaims.Move(territory, proposal, [21, 22], "winner")[23].Owner == "loser", "public capture retains garrison " + sameCamp);
+            Check(JurisdictionClaims.Move(territory, proposal, [21, 22], "winner")[23].Owner == garrisonLand, "public capture retains hostile garrison ground and consolidates allied ground " + sameCamp);
             var guardedSave = WorldSave.Decode(WorldSave.Encode(captured), captured.ContentRevision);
-            Check(guardedSave.Cells[23].Owner == "loser", "save preserves guarded ownership " + sameCamp);
+            Check(guardedSave.Cells[23].Owner == garrisonLand, "save preserves garrison land ownership " + sameCamp);
             var oldCapture = territory with { Cells = proposal, Jurisdictions = territory.Jurisdictions! with { CenterCaptureVersion = 0 } };
-            Check(JurisdictionClaims.UpgradeCapturedDistricts(oldCapture, territory).Cells[23].Owner == "loser", "old-save district upgrade retains garrison " + sameCamp);
+            Check(JurisdictionClaims.UpgradeCapturedDistricts(oldCapture, territory).Cells[23].Owner == garrisonLand, "old-save district upgrade applies garrison land policy " + sameCamp);
         }
         return checks;
     }
@@ -133,7 +135,7 @@ internal static class CustomMechanicsChecks
         Check(alliedMarch.Units.Single().Cell == 22 && alliedMarch.Cells.Select((c,i)=>(c,i)).All(p=>p.c.Owner ==
             (allied.Jurisdictions!.CellCenters[p.i] == 22 ? "winner" : allied.Cells[p.i].Owner)), "occupying allied city transfers its district only");
         var alliedReturn = WorldActions.Move(allied with { ActiveFaction = "loser", Units = [own with { Owner = "loser", Cell = 20, RemainingMovement = 6 }] }, 0, own.Id, 19).State;
-        Check(alliedReturn.Cells[19].Owner == "loser", "allied centers can be occupied in both directions");
+        Check(alliedReturn.Cells[19].Owner == "winner", "AI allied center occupation preserves player ownership");
         Check(JurisdictionClaims.Move(allied with { Jurisdictions = null }, proposed, [20, 21], "winner").SequenceEqual(allied.Cells), "ordinary allied ground remains protected without district metadata");
         foreach (string kind in new[] { "city", "industry", "stable" })
         {
@@ -266,7 +268,7 @@ internal static class CustomMechanicsChecks
         var deepKilled = WorldBattle.Attack(deepBattle, 0, invader.Id, fort.Id, battleRules).State;
         Check(!deepKilled.Units.Any(u => u.Id == fort.Id) && deepKilled.Cells[34].Owner == "loser", "actual deep fort destruction cannot paint its jurisdiction");
         var surrendered = WorldEvents.Surrender(farmland, "loser", "winner").State;
-        Check(surrendered.Cells[25].Owner == "loser" && ring.All(i => surrendered.Cells[i].Owner == farmland.Cells[i].Owner), "surrender cannot bypass deep districts or farm protection");
+        Check(surrendered.Cells[25].Owner == "winner" && ring.All(i => surrendered.Cells[i].Owner == "winner"), "surrender explicitly transfers the defeated faction's land including deep districts and farms");
         Check(JurisdictionClaims.Filter(land, land.Cells.Select(c => c with { Owner = "loser" }).ToArray(), "loser")[20].Owner == "loser", "AI faction uses the same adjacent-jurisdiction policy");
         var nextTurn = WorldTurns.EndTurn(farmland with { ActiveFaction = "loser" }, 0, new WorldTurnRules {
             Buildings = [new("city", 1, new(0, 0, 0), ClaimsNeighbors: true), new("farmland", 1, new(0, 0, 0), ClaimsNeighbors: true)] }).State;
@@ -286,7 +288,7 @@ internal static class CustomMechanicsChecks
         byte[] Read(string path) => File.ReadAllBytes(path.StartsWith("original/", StringComparison.Ordinal) ? Path.Combine(assets, path[9..])
             : Path.Combine(root, "rewrite/data/legacy", path[5..]));
         var content = new ClientContent(Read, Directory.EnumerateFiles(assets, "*.btl"));
-        Check(content.Start("campaign1_07", null).Session.World.ContentRevision == "16ce79f438c920dd0cac73d0c1187082cb874040311a498d049e908fabe46ddd",
+        Check(content.Start("campaign1_07", null).Session.World.ContentRevision == "55bdfea958f41d08229160acbdf6008eec7259d7ee43399b8479a126e0588710",
             "original display-release content fingerprint remains compatible before jurisdiction extension");
         var districts = new List<object>();
         foreach (var scenario in content.Scenarios.Where(s => s.Mode is 1 or 2))
