@@ -49,7 +49,7 @@ public static class WorldSupportActions
     }
 
     private static (FactionState faction, UnitState unit, CellState cell) Ready(WorldState state, long expectedRevision,
-        string unitId, UnitPurchaseRules rules, bool allowAlliedTerritory = false)
+        string unitId, UnitPurchaseRules rules, bool allowAlliedTerritory = false, bool allowHostileTerritory = false)
     {
         var faction = WorldActions.Ready(state, expectedRevision);
         rules.Validate();
@@ -57,10 +57,14 @@ public static class WorldSupportActions
         if (unit == null || unit.Owner != faction.Id || WorldUnitLayers.Air(state, unit)) throw new RuleViolation("purchase.unit", "Unit is not an eligible surface unit");
         var cell = state.Cells[unit.Cell];
         if (!cell.Terrain.Active || !rules.AllowSea && cell.Terrain.Sea
-            || cell.Owner != faction.Id && !(allowAlliedTerritory && cell.Owner != null && WorldDiplomacy.Allied(state, faction.Id, cell.Owner)))
+            || cell.Owner != faction.Id && !(allowAlliedTerritory && cell.Owner != null && WorldDiplomacy.Allied(state, faction.Id, cell.Owner))
+                && !(allowHostileTerritory && HostileSite(state, faction.Id, cell)))
             throw new RuleViolation("purchase.site", "Purchase requires an eligible owned or permitted allied site");
         return (faction, unit, cell);
     }
+
+    private static bool HostileSite(WorldState state, string faction, CellState cell) =>
+        cell.Owner != null && WorldDiplomacy.Hostile(state, faction, cell.Owner, state.DiplomacyNeutralCamps);
 
     internal static Resources Price(UnitState unit, UnitPurchaseRules rules)
     {
@@ -103,8 +107,8 @@ public static class WorldSupportActions
     {
         if (string.IsNullOrWhiteSpace(rules.Kind) || rules.Builders.Any(string.IsNullOrWhiteSpace))
             throw new RuleViolation("installation.configuration", "Invalid installation kind or builder categories");
-        var (faction, unit, cell) = Ready(state, expectedRevision, unitId, rules.Purchase);
-        if (!WorldConstruction.Builder(state, unit) || WorldUnitLayers.Air(state, unit)
+        var (faction, unit, cell) = Ready(state, expectedRevision, unitId, rules.Purchase, allowHostileTerritory: true);
+        if (unit.Acted || !WorldConstruction.Builder(state, unit) || WorldUnitLayers.Air(state, unit)
             || !rules.Builders.Contains(unit.Combatant.Profile.Category) || cell.BuildingKind != null || cell.InstallationKind != null
             || !((unit.RemainingMovement > 0 && unit.Morale.Effective != -3) || unit.Combatant.ConstructionTurns < 1))
             throw new RuleViolation("installation.unavailable", "Unit or site is unavailable for installation construction");
@@ -124,9 +128,9 @@ public static class WorldSupportActions
 
     internal static bool CanBuildInstallationValidated(WorldState state, FactionState faction, UnitState unit, InstallationBuildRules rules)
     {
-        if (WorldUnitLayers.Air(state, unit) || !WorldConstruction.Builder(state, unit)) return false;
+        if (unit.Owner != faction.Id || unit.Acted || WorldUnitLayers.Air(state, unit) || !WorldConstruction.Builder(state, unit)) return false;
         var cell = state.Cells[unit.Cell];
-        if (cell.Owner != faction.Id || !cell.Terrain.Active || !rules.Purchase.AllowSea && cell.Terrain.Sea
+        if (cell.Owner != faction.Id && !HostileSite(state, faction.Id, cell) || !cell.Terrain.Active || !rules.Purchase.AllowSea && cell.Terrain.Sea
             || !rules.Builders.Contains(unit.Combatant.Profile.Category) || cell.BuildingKind != null || cell.InstallationKind != null
             || !((unit.RemainingMovement > 0 && unit.Morale.Effective != -3) || unit.Combatant.ConstructionTurns < 1)) return false;
         var cost = Price(unit, rules.Purchase);

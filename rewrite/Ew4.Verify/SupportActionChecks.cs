@@ -26,6 +26,8 @@ internal static class SupportActionChecks
             int Int(string name) => v.GetProperty(name).GetInt32();
             bool Flag(string name) => v.GetProperty(name).GetBoolean();
             int identity = Int("identity"), skill = identity switch { 41 => 27, 42 => 28, 43 => 25, _ => 26 };
+            // Ownership and spent-action installation rules now have dedicated modern checks below.
+            if (identity != 46 && (!Flag("own") || Flag("acted"))) continue;
             var commander = new CommanderRuntime { Id = "builder", Owner = "winner" };
             var unit = fixture.Units[1] with
             {
@@ -113,8 +115,12 @@ internal static class SupportActionChecks
             Reject(() => WorldSupportActions.TransportCost(blocked, actor.Id, transportRules), "purchase.site");
             Reject(() => WorldSupportActions.BuyTransport(blocked, blocked.Revision, actor.Id, transportRules), "purchase.site");
         }
-        var built = WorldSupportActions.BuildInstallation(used, used.Revision, actor.Id, installationRules).State;
-        Check(built.Cells[4].InstallationKind == "custom.trench" && built.Units.Single().Acted, "native stationary builder branch does not require unused attack or positive morale");
+        Check(!WorldSupportActions.CanBuildInstallation(used, actor.Id, installationRules), "spent action has no installation offer");
+        Reject(() => WorldSupportActions.InstallationCost(used, actor.Id, installationRules), "installation.unavailable");
+        Reject(() => WorldSupportActions.BuildInstallation(used, used.Revision, actor.Id, installationRules), "installation.unavailable");
+        var built = WorldSupportActions.BuildInstallation(sea, sea.Revision, actor.Id, installationRules).State;
+        Check(built.Cells[4].InstallationKind == "custom.trench" && built.Units.Single().Acted && built.Units.Single().RemainingMovement == 0,
+            "installation consumes movement and attack");
         var context = new CombatContextRules { InstallationDefense = new Dictionary<string, IReadOnlyDictionary<string, int>>
             { ["custom.trench"] = new Dictionary<string, int> { ["infantry"] = 45 } } };
         Check(CombatContext.Resolve(built, built.Units.Single(), "infantry", context).Evasion == .45f, "newly built installation participates in map defense");

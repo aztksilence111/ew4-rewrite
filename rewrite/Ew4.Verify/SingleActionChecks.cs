@@ -220,7 +220,7 @@ internal static class SingleActionChecks
                 Check(Call(fresh, "action", new { op = "select", cell = builder.Cell, revision = initial.Revision + 1 }).GetProperty("installationOffers").GetArrayLength() == 0, "existing defense hides construction offers");
             }
         }
-        foreach (string mode in new[] { "building", "installed", "foreign", "cavalry" })
+        foreach (string mode in new[] { "building", "installed", "foreign", "cavalry", "acted" })
         {
             var sample = defenseWorld with {
                 Cells = defenseWorld.Cells.Select((c, i) => i != builder.Cell ? c : c with {
@@ -228,9 +228,20 @@ internal static class SingleActionChecks
                     InstallationKind = mode == "installed" ? "bunker" : null,
                     Owner = mode == "foreign" ? original.Factions.First(f => f.Id != player).Id : player }).ToArray(),
                 Units = defenseWorld.Units.Select(u => u.Id == builder.Id && mode == "cavalry" ? u with {
-                    CommanderBase = null, Combatant = u.Combatant with { Profile = u.Combatant.Profile with { Category = "cavalry" } } } : u).ToArray() };
+                    CommanderBase = null, Combatant = u.Combatant with { Profile = u.Combatant.Profile with { Category = "cavalry" } } }
+                    : u.Id == builder.Id && mode == "acted" ? u with { Acted = true } : u).ToArray() };
             var host = DefenseHost(mode, sample);
-            Check(Call(host, "action", new { op = "select", cell = builder.Cell, revision = initial.Revision }).GetProperty("installationOffers").GetArrayLength() == 0, mode + " prevents defense construction");
+            int expected = mode == "foreign" && WorldDiplomacy.Hostile(sample, player, sample.Cells[builder.Cell].Owner!, sample.DiplomacyNeutralCamps) ? 3 : 0;
+            var offers = Call(host, "action", new { op = "select", cell = builder.Cell, revision = initial.Revision }).GetProperty("installationOffers");
+            Check(offers.GetArrayLength() == expected, mode + " defense construction offers");
+            if (expected > 0)
+            {
+                Check(!WorldSupportActions.CanBuyTransport(sample, builder.Id, rules.Transport), "enemy defense site excludes transport");
+                var result = Call(host, "action", new { op = "installation", unit = builder.Id,
+                    offer = offers[0].GetProperty("id").GetString(), revision = initial.Revision });
+                Check(result.GetProperty("cells")[builder.Cell].GetProperty("installationKind").ValueKind == JsonValueKind.String,
+                    "client builds defense on enemy land");
+            }
         }
         File.WriteAllText(Path.Combine(defenseFolder, "backend.json"), JsonSerializer.Serialize(new { builder.Id, builder.Cell, errors = 0 }, ClientGame.Json));
         File.WriteAllText(Path.Combine(folder, "backend.json"), JsonSerializer.Serialize(new { checks, errors = 0,

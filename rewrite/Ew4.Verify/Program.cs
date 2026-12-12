@@ -1,5 +1,12 @@
 using System.Text.Json;
 using Ew4.Core;
+if (args.ElementAtOrDefault(1) == "--enemy-installations-only")
+{
+    string project = Path.GetFullPath(args[0]);
+    Console.WriteLine(JsonSerializer.Serialize(new { enemyInstallations = EnemyInstallationChecks.Run(),
+        supportActions = SupportActionChecks.Run(project), seaInstallations = SeaInstallationChecks.Run(project),
+        mountainInstallations = MountainInstallationChecks.Run(project), errors = 0 })); return;
+}
 if (args.ElementAtOrDefault(1) == "--player-territory-priority-only")
 {
     Console.WriteLine(JsonSerializer.Serialize(new { priority = PlayerTerritoryPriorityChecks.Run(),
