@@ -37,19 +37,18 @@ const base=process.argv[2]||'http://127.0.0.1:5535',folder=path.resolve(process.
           results.push({player,owner,kind,first:first.flags,second:second.flags,animated:second.animated,changed,opaque});
           const unit={owner,remainingMovement:6,morale:0,constructionTurns:0,acted:false,canAttack:true};
           results.at(-1).unitAnimated=current.flagAnimated(unit,fixture);
-          fixture.units=[{...state.units[0],id:'stationed',owner,cell:27,remainingMovement:0,acted:true,canAttack:false,
-            canNavigateMove:false,burning:0,objective:false,objectiveMarker:0}];
-          scene.state={...fixture};
+          scene.state={...fixture,units:[{...state.units[0],id:'stationed',owner,cell:27,remainingMovement:0,acted:true,canAttack:false,
+            canNavigateMove:false,burning:0,objective:false,objectiveMarker:0}]};
           const occupied=paint(100);results.at(-1).occupiedFlags=occupied.flags;
         }
         return results;
       });
       for(const sample of samples){
         report.cases.push({mode,...sample});
-        const animated=sample.kind==='port'&&sample.owner===sample.player,label=mode+' '+sample.player+'/'+sample.owner+'/'+sample.kind;
+        const animated=false,label=mode+' '+sample.player+'/'+sample.owner+'/'+sample.kind;
         check(sample.opaque>50,label+' flag asset visible');
         check(sample.first.length===1&&sample.second.length===1,label+' one facility flag');
-        check((sample.changed>0)===animated,label+' actual pixels animate only the player port');
+        check((sample.changed>0)===animated,label+' empty facility flag stays still');
         check(sample.animated===animated,label+' idle scheduling agrees with painted animation');
         check(sample.unitAnimated===(sample.owner===sample.player),label+' unit flag ownership unchanged');
         check(sample.occupiedFlags.length===0,label+' garrison suppresses duplicate facility flag');

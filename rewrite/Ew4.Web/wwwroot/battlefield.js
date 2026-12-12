@@ -186,7 +186,6 @@
     return unit.owner===state.playerFaction&&((unit.remainingMovement>0&&unit.morale!==-3)||
       !(unit.constructionTurns>0)&&!unit.acted&&!!unit.canAttack);
   }
-  function facilityFlagAnimated(site,state){return site.buildingKind==='port'&&!!site.owner&&site.owner===state.playerFaction;}
   function healthColor(health,maximum){
     const hp=Math.max(0,Math.min(maximum,health));
     if(!(maximum>0))return '#ff0000';
@@ -472,7 +471,7 @@
         return this.api.effects?.data.elements?.[name]?[{name,p}]:[];
       });
       this.animated=arrowActive||!!this.selection||this.facilityAnimations.length>0||this.visibleUnits.some(u=>badgeAlpha(u,this.state,300)!==1||!this.badgeOnly&&(this.api.effects?.motion(this.api.effects.profile(u.profile,this.factions.get(u.owner)),'ready',1)?.loop===true||this.moraleTransitions.has(u.id)||this.unitMotions.get(u.id)?.playing||u.burning>0||u.category==='fort'&&u.health>0&&u.maxHealth-u.health>=80||flagAnimated(u,this.state)&&this.factions.get(u.owner)?.flag&&!this.factions.get(u.owner)?.flagImage))||
-        this.visibleCells.some(({site,cell})=>site.active&&(objectiveMarker(site,this.stationed.get(cell))||!this.badgeOnly&&facilityFlagAnimated(site,this.state)&&this.factions.get(site.owner)?.flag&&!this.factions.get(site.owner)?.flagImage&&!this.stationed.has(cell)));
+        this.visibleCells.some(({site,cell})=>site.active&&objectiveMarker(site,this.stationed.get(cell)));
       // Grid covers the ground/buildings, while units, flags and portraits stay above it.
       if(this.previewOnly){this.animated=false;this.staticGround();this.grid();this.labels();this.scheduleCityLabels();return;}
       this.staticGround();this.grid();this.facilityEffects();this.objectives();this.units();this.flags();this.unitMarkers();this.labels();this.highlights();this.playerOrders();this.tutorialArrow();this.scheduleCityLabels();this.scheduleUnitMarkers();
@@ -982,7 +981,7 @@
       if(this.badgeOnly)return;
       for(const {site,cell,p} of this.visibleCells){
         if(!site.active||!site.owner||!site.buildingKind||site.buildingKind==='farmland'||this.stationed.has(cell))continue;
-        const faction=this.factions.get(site.owner);this.flag(faction?.flag,p,facilityFlagAnimated(site,this.state),faction?.flagImage);
+        const faction=this.factions.get(site.owner);this.flag(faction?.flag,p,false,faction?.flagImage);
       }
     }
     units() {
@@ -1435,5 +1434,5 @@
     }
     visible(p,padding=120) {const r=this.visibleRect;return p.x>=r.left-padding&&p.x<=r.left+r.width+padding&&p.y>=r.top-padding&&p.y<=r.top+r.height+padding;}
   }
-  root.Ew4Battlefield=Object.freeze({point,unitPoint,attackFacing,interactionPoint,movementPoint,hitAirUnit,spritePixelRatio,spriteSample,neighbor,cameraBounds,hex,textPath,pathLettering,mapLabelBounds,advanceMotions,pose,badgeAlpha,badgeColor,selectionHostile,recruitSpeed,recruitDuration,recruitOffset,advanceTutorialArrow,flagFrame,flagAnimated,facilityFlagAnimated,healthColor,flagPosition,moraleSprite,objectiveMarker,terrainRows,animationBounds,SpatialIndex,Renderer});
+  root.Ew4Battlefield=Object.freeze({point,unitPoint,attackFacing,interactionPoint,movementPoint,hitAirUnit,spritePixelRatio,spriteSample,neighbor,cameraBounds,hex,textPath,pathLettering,mapLabelBounds,advanceMotions,pose,badgeAlpha,badgeColor,selectionHostile,recruitSpeed,recruitDuration,recruitOffset,advanceTutorialArrow,flagFrame,flagAnimated,healthColor,flagPosition,moraleSprite,objectiveMarker,terrainRows,animationBounds,SpatialIndex,Renderer});
 })(globalThis);
