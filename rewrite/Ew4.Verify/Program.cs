@@ -1,5 +1,12 @@
 using System.Text.Json;
 using Ew4.Core;
+if (args.ElementAtOrDefault(1) == "--immediate-morale-only")
+{
+    var immediateReport = ImmediateMoraleChecks.Run(Path.GetFullPath(args[0]), Path.GetFullPath(args[2]), args.Length > 3 ? Path.GetFullPath(args[3]) : null);
+    Console.WriteLine(JsonSerializer.Serialize(immediateReport));
+    if (immediateReport.Errors.Count > 0) Environment.ExitCode = 1;
+    return;
+}
 if (args.ElementAtOrDefault(1) == "--enemy-installations-only")
 {
     string project = Path.GetFullPath(args[0]);

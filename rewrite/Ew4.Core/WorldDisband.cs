@@ -48,6 +48,7 @@ public static class WorldDisband
             Factions = state.Factions.Select(f => f.Id == faction.Id ? f with { Resources = new(checked(f.Resources.Money + refund.Money),
                 checked(f.Resources.Industry + refund.Industry), checked(f.Resources.Food + refund.Food)) } : f).ToArray()
         }).Copy();
+        next = WorldDeaths.RefreshMoraleNear(next, unit.Cell);
         next.Validate();
         return new(next, new[] { new WorldNotice("unit.disbanded", unitId) });
     }

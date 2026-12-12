@@ -187,6 +187,7 @@ public static class WorldActions
             Units = state.Units.Select(u => u.Id == builderId ? u with { Acted = true, RemainingMovement = 0 } : u).Append(unit).ToArray(), Revision = checked(state.Revision + 1)
         }).Copy();
         if(extensions?.OrdersEnabled==true)next=CommandOrders.AfterRecruitment(next,cell,offer);
+        next = WorldDeaths.RefreshMoraleNear(next, cell);
         next.Validate();
         return new(next, new[] { new WorldNotice("unit.recruited", unitId) });
     }

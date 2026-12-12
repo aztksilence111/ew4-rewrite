@@ -47,6 +47,12 @@ internal static class WorldDeaths
         return new(next, notices, defeated);
     }
 
+    internal static WorldState RefreshMoraleNear(WorldState state, int changedCell)
+    {
+        var map = new HexMap(state.Width, state.Height);
+        return RefreshMorale(state, state.DiplomacyNeutralCamps, map.Within(changedCell, 1, true).ToHashSet());
+    }
+
     internal static WorldState RefreshMorale(WorldState state, IReadOnlyCollection<string> neutralCamps,
         HashSet<int>? affectedCells = null)
     {

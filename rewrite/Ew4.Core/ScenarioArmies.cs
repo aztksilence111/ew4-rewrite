@@ -174,7 +174,7 @@ public static class ScenarioArmies
             && WorldUnitLayers.Surface(next).All(u => u.Cell != unit.Cell))
             next = next with { Cells = next.Cells.Select((c, i) => i == unit.Cell ? c with { Owner = null } : c).ToArray() };
         notices.Add(new("unit.removed", unit.Id, unit.Cell));
-        return next;
+        return WorldDeaths.RefreshMoraleNear(next, unit.Cell);
     }
 
     private static WorldState Assign(WorldState world, ScenarioEffect effect, string owner, List<WorldNotice> notices)
@@ -242,6 +242,6 @@ public static class ScenarioArmies
                 f.Resources.Industry - cost.Industry, f.Resources.Food - cost.Food) } : f).ToArray() };
         }
         notices.Add(new("unit.spawned", unit.Id, cell));
-        return next;
+        return WorldDeaths.RefreshMoraleNear(next, cell);
     }
 }
