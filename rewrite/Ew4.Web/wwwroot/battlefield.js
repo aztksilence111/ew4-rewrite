@@ -42,6 +42,11 @@
     const p=position||point(unit.cell,state.width);
     return state.unitLayers&&unit.layer==='air'?{...p,x:p.x+18,y:p.y-24}:p;
   }
+  function attackFacing(state,unit,target){
+    // Match SplashCombat.FacesRight, including the vertical tie; visual layer offsets do not change combat geometry.
+    const from=point(unit.cell,state.width),to=point(target.cell,state.width);
+    return from.x<to.x||from.x===to.x&&from.y>=to.y?1:-1;
+  }
   function interactionPoint(state,unit,position){
     const p=unitPoint(state,unit,position);
     return state.unitLayers&&unit.layer==='air'?{...p,y:p.y-20}:p;
@@ -1430,5 +1435,5 @@
     }
     visible(p,padding=120) {const r=this.visibleRect;return p.x>=r.left-padding&&p.x<=r.left+r.width+padding&&p.y>=r.top-padding&&p.y<=r.top+r.height+padding;}
   }
-  root.Ew4Battlefield=Object.freeze({point,unitPoint,interactionPoint,movementPoint,hitAirUnit,spritePixelRatio,spriteSample,neighbor,cameraBounds,hex,textPath,pathLettering,mapLabelBounds,advanceMotions,pose,badgeAlpha,badgeColor,selectionHostile,recruitSpeed,recruitDuration,recruitOffset,advanceTutorialArrow,flagFrame,flagAnimated,facilityFlagAnimated,healthColor,flagPosition,moraleSprite,objectiveMarker,terrainRows,animationBounds,SpatialIndex,Renderer});
+  root.Ew4Battlefield=Object.freeze({point,unitPoint,attackFacing,interactionPoint,movementPoint,hitAirUnit,spritePixelRatio,spriteSample,neighbor,cameraBounds,hex,textPath,pathLettering,mapLabelBounds,advanceMotions,pose,badgeAlpha,badgeColor,selectionHostile,recruitSpeed,recruitDuration,recruitOffset,advanceTutorialArrow,flagFrame,flagAnimated,facilityFlagAnimated,healthColor,flagPosition,moraleSprite,objectiveMarker,terrainRows,animationBounds,SpatialIndex,Renderer});
 })(globalThis);

@@ -790,7 +790,7 @@ async function playCombat(combat,destroyed=new Set(),measurement=null){
     const base=visualProfile(unit),parts=effects.parts(base,state.cells[unit.cell].sea);
     const part=parts.find(p=>p.partLayer===layer)||parts.find(p=>p.partLayer==null);if(!part)continue;
     const profile=effects.attackProfile(part,layer),lib=libraries.get(profile?.library);if(!lib)continue;
-    const facing=unitPoint(target).x<unitPoint(unit).x?-1:1;
+    const facing=Ew4Battlefield.attackFacing(state,unit,target);
     const plan=effects.attackPlan(profile,lib,unit.category,facing,speed,target.category);if(!plan.duration)continue;
     plans.push({id,targetId,damage,critical,unit,target,profile,facing,...plan});
   }
