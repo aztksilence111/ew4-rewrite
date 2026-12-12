@@ -263,8 +263,8 @@
     firstEvent(name){const events=this.data.timelines[name];return events?.length?Math.min(...events.map(e=>Number(e.at)||0)):null;}
     lastEvent(name){const events=this.data.timelines[name];return events?.length?Math.max(...events.map(e=>Number(e.at)||0)):null;}
     attackPlan(profile,lib,category,facing,speed,targetCategory){
-      // Native 5b6a8: gun attacks use index 1 against naval/fort targets.
-      const index=profile.stats?.weapon==='gun'&&['naval','fort'].includes(targetCategory)?1:0;
+      // Native 5b480/5b6a8: weapon enum 1 (guns) throws against naval/fort targets.
+      const index=profile.stats?.weapon==='guns'&&['naval','fort'].includes(targetCategory)?1:0;
       const firing=this.motion(profile,'attack',facing,index),timeline=(firing?.effect||'')+(facing<0?' left':' right'),last=this.lastEvent(timeline),segments=[];
       let visualDuration=0,duration=0,attackBasis=0;
       for(const action of ['attack','reload','finish']){

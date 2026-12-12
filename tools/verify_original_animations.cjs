@@ -71,7 +71,7 @@ const report={checks:0,errors:[],missing:[],combats:[],resources:{}},check=(pass
           }
           for(const [key,definition] of Object.entries(fx.motions)){
             if(!definition.motions.some(m=>Number(m.index||0)===1&&m.type==='attack'))continue;
-            const base={kind:'Infantry',grade:0,stats:{weapon:'gun'}},profile=effects.visuals.fromDefinition(base,key),lib=libraries.get(profile.library);
+            const base={kind:'Infantry',grade:0,stats:{weapon:'guns'}},profile=effects.visuals.fromDefinition(base,key),lib=libraries.get(profile.library);
             for(const side of [-1,1])for(const category of ['infantry','naval','fort']){
               const expected=effects.motion(profile,'attack',side,category==='infantry'?0:1)?.name;
               const plan=effects.attackPlan(profile,lib,'infantry',side,1,category);
