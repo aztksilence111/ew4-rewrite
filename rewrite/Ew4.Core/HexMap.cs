@@ -7,6 +7,27 @@ namespace Ew4.Core;
 
 public sealed class HexMap
 {
+    private sealed class Topology
+    {
+        internal readonly int[] Neighbors, Q, R;
+        internal Topology(int width, int height)
+        {
+            int count = checked(width * height);
+            Neighbors = new int[checked(count * 6)]; Q = new int[count]; R = new int[count];
+            int At(int x, int y) => x >= 0 && x < width && y >= 0 && y < height ? x + y * width : -1;
+            for (int cell = 0; cell < count; cell++)
+            {
+                int x = cell % width, y = cell / width, odd = y % 2, start = cell * 6;
+                Q[cell] = x - (y - odd) / 2; R[cell] = y;
+                Neighbors[start] = At(x + 1, y); Neighbors[start + 1] = At(x + odd, y + 1);
+                Neighbors[start + 2] = At(x + odd - 1, y + 1); Neighbors[start + 3] = At(x - 1, y);
+                Neighbors[start + 4] = At(x + odd - 1, y - 1); Neighbors[start + 5] = At(x + odd, y - 1);
+            }
+        }
+    }
+    private static readonly object topologyGate = new();
+    private static readonly Dictionary<(int Width, int Height), Topology> topologies = new();
+    private readonly Topology? topology;
     public int Width { get; }
     public int Height { get; }
     public int Count { get; }
@@ -14,6 +35,18 @@ public sealed class HexMap
     {
         if (width <= 0 || height <= 0) throw new RuleViolation("map.dimensions", "Map dimensions must be positive");
         Width = width; Height = height; Count = checked(width * height);
+        // Geometry is independent of terrain, ownership and turn state. Bound
+        // the shared cache to four medium/large maps; unusual sizes keep the
+        // arithmetic path. No player state or mutable cells enter this cache.
+        if (Count is >= 512 and <= 131072)
+            lock (topologyGate)
+            {
+                if (!topologies.TryGetValue((width, height), out topology))
+                {
+                    if (topologies.Count >= 4) topologies.Remove(topologies.Keys.First());
+                    topologies.Add((width, height), topology = new(width, height));
+                }
+            }
     }
     public int Index(int column, int row) =>
         column >= 0 && column < Width && row >= 0 && row < Height ? column + row * Width : -1;
@@ -25,6 +58,7 @@ public sealed class HexMap
     {
         Check(cell);
         if (direction < 0 || direction >= 6) throw new ArgumentOutOfRangeException(nameof(direction));
+        if (topology != null) return topology.Neighbors[cell * 6 + direction];
         int x = cell % Width, y = cell / Width, odd = y % 2;
         return direction switch
         {
@@ -35,6 +69,11 @@ public sealed class HexMap
     public int Distance(int from, int to)
     {
         Check(from); Check(to);
+        if (topology != null)
+        {
+            int q = topology.Q[to] - topology.Q[from], r = topology.R[to] - topology.R[from];
+            return Math.Max(Math.Max(Math.Abs(q), Math.Abs(r)), Math.Abs(q + r));
+        }
         int r1 = from / Width, r2 = to / Width;
         int q1 = from % Width - (r1 - r1 % 2) / 2, q2 = to % Width - (r2 - r2 % 2) / 2;
         int dq = q2 - q1, dr = r2 - r1;
@@ -208,9 +247,9 @@ public static class Movement
     // every strictly closer landing has already been settled, including zero edges.
     internal static IReadOnlyDictionary<int, long> DistancesForAdvance(HexMap map, IReadOnlyList<MovementCell> cells,
         IReadOnlyCollection<int> destinations, MovementActor actor, MovementRules rules, int origin,
-        IReadOnlyCollection<int> landings)
+        IReadOnlyCollection<int> landings, long maximumCost = long.MaxValue)
     {
-        using var work = new AdvanceSearch(map, cells, destinations, actor, rules, origin, landings);
+        using var work = new AdvanceSearch(map, cells, destinations, actor, rules, origin, landings, maximumCost);
         while (!work.Advance()) { }
         return work.Result;
     }
@@ -222,20 +261,41 @@ public static class Movement
         private readonly MovementActor actor;
         private readonly MovementRules rules;
         private readonly int origin;
+        private long maximumCost;
+        private readonly int landingRadius;
+        private readonly Func<int, long>? potential;
+        private long LowerBound(int cell) => Math.Max(Math.Max(0, map.Distance(cell, origin) - landingRadius), potential?.Invoke(cell) ?? 0);
         private readonly HashSet<int> requested;
         private long[]? costs;
         private readonly DistanceQueue queue;
         private bool complete;
+        private bool budgetStopped;
+        internal int ExpandedCells { get; private set; }
         internal Dictionary<int, long> Result { get; } = new();
+        internal void Extend(long limit)
+        {
+            if (limit <= maximumCost) return;
+            maximumCost = limit;
+            if (budgetStopped) { complete = false; budgetStopped = false; }
+        }
         internal AdvanceSearch(HexMap map, IReadOnlyList<MovementCell> cells, IReadOnlyCollection<int> destinations,
-            MovementActor actor, MovementRules rules, int origin, IReadOnlyCollection<int> landings)
+            MovementActor actor, MovementRules rules, int origin, IReadOnlyCollection<int> landings,
+            long maximumCost = long.MaxValue, Func<int, long>? potential = null)
         {
             map.Check(origin);
             if (cells.Count != map.Count || actor.FullBudget < 1 || actor.Remaining < 0 || actor.Remaining > actor.FullBudget)
                 throw new RuleViolation("movement.state", "Map/actor movement state is inconsistent");
+            if (maximumCost < 0) throw new RuleViolation("movement.search_budget", "Search cost budget cannot be negative");
             this.map = map; this.cells = cells; this.actor = actor; this.rules = rules; this.origin = origin;
+            this.maximumCost = maximumCost;
+            this.potential = potential;
             requested = new HashSet<int>(landings) { origin };
             foreach (int cell in requested) map.Check(cell);
+            // Every edge costs at least one. Distance to the ball containing
+            // every requested landing is an admissible, consistent A* bound.
+            // It is zero at every requested cell, so settling the origin still
+            // settles every strictly closer landing first.
+            landingRadius = requested.Max(cell => map.Distance(cell, origin));
             // Validate all indices before acquiring pooled search storage.
             foreach (int cell in destinations) map.Check(cell);
             queue = new();
@@ -244,19 +304,26 @@ public static class Movement
             foreach (int cell in destinations)
             {
                 if (!cells[cell].CanTraverse() || costs[cell] == 0) continue;
+                long bound = LowerBound(cell);
+                if (bound == long.MaxValue) continue;
                 costs[cell] = 0;
-                queue.Add((0, cell));
+                queue.Add((bound, cell));
             }
         }
         internal bool Advance()
         {
+            RoundPlanningContext.CheckCancellation();
             if (costs == null) throw new ObjectDisposedException(nameof(AdvanceSearch));
             if (complete) return true;
             for (int visits = 0; visits < 128 && queue.Count > 0; visits++)
             {
                 var current = queue.RemoveMin();
-                if (costs[current.Cell] != current.Cost) continue;
-                if (requested.Remove(current.Cell)) Result.Add(current.Cell, current.Cost);
+                long currentCost = current.Cost - LowerBound(current.Cell);
+                if (costs[current.Cell] != currentCost) continue;
+                if (current.Cost > maximumCost)
+                { queue.Add(current); budgetStopped = true; complete = true; break; }
+                ExpandedCells++;
+                if (requested.Remove(current.Cell)) Result.Add(current.Cell, currentCost);
                 if (current.Cell == origin || requested.Count == 0) { complete = true; break; }
                 for (int direction = 0; direction < 6; direction++)
                 {
@@ -264,10 +331,12 @@ public static class Movement
                     if (previous < 0 || !cells[previous].CanTraverse()) continue;
                     int? cost = EntryCost(cells[previous], cells[current.Cell], direction, actor, rules);
                     if (!CanEnter(cost, actor.FullBudget, true, rules)) continue;
-                    long total = checked(current.Cost + cost!.Value);
+                    long total = checked(currentCost + cost!.Value);
                     if (costs[previous] >= 0 && costs[previous] <= total) continue;
+                    long bound = LowerBound(previous);
+                    if (bound == long.MaxValue) continue;
                     costs[previous] = total;
-                    queue.Add((total, previous));
+                    queue.Add((checked(total + bound), previous));
                 }
             }
             complete |= queue.Count == 0;

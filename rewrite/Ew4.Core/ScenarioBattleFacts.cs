@@ -26,7 +26,12 @@ public static class ScenarioBattleFacts
             facts[key + "round"] = after.Round;
             facts[key + "count"] = checked((facts.TryGetValue(key + "count", out long count) ? count : 0) + 1);
         }
-        return facts == null ? after : after with { ExtensionState = facts };
+        if (facts == null) return after;
+        var result = after;
+        foreach (var pair in facts)
+            if (!after.ExtensionState.TryGetValue(pair.Key, out long previous) || previous != pair.Value)
+                result = PlanningScope.WithExtensionValue(result, pair.Key, pair.Value);
+        return result;
     }
 
     internal static WorldState Destroyed(WorldState world, UnitState unit)

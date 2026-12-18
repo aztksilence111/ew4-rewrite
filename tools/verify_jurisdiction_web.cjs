@@ -31,7 +31,7 @@ const root=path.resolve(__dirname,'..'),folder=path.join(root,'rewrite/reports/j
     const local=(Math.floor(core.changedCell/mapWidth)-top)*width+core.changedCell%mapWidth-left;
     const expected=sampleBtl.readInt32LE(source.length+96+local*4);
     const saved=JSON.parse(await fs.readFile(path.join(root,'rewrite/local/jurisdiction-preview-profile/mods/web-juri',active.logicRevision,'saves/mode-2/slot-0.json'),'utf8'));
-    const session=JSON.parse(Buffer.from(saved.session,'base64').toString('utf8'));
+    const session=typeof saved.session==='string'?JSON.parse(Buffer.from(saved.session,'base64').toString('utf8')):saved.session;
     check(session.payload.world.payload.jurisdictions.cellCenters[core.changedCell]===expected,'web autosave has explicit center rather than automatic center');
     check(expected===core.manualCenter,'archive retains the authored test assignment');
     await page.evaluate(()=>rpc('load',{mode:2,slot:0}));check(true,'same extension content loads its actual autosave');

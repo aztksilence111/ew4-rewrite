@@ -37,7 +37,7 @@ public sealed record DemandRules
 }
 
 public sealed record FactionPairModifier(string Actor, string Target, int SurrenderBonus = 0, int LootBonus = 0);
-public sealed record FactionPairAdjustment(string Actor, string Target, int? SurrenderBonus = null, int? LootBonus = null);
+public sealed record FactionPairAdjustment(string Actor, string Target, int? SurrenderBonus = null, int? LootBonus = null, int? PurchaseCostPercent = null);
 
 public sealed record HomelandBuilding(int Cell, string Faction);
 public sealed record DemandProgress(string Actor, string Target, int[] Captured, int[] Consumed, int Attempts = 0);
@@ -107,6 +107,15 @@ public static class DemandDiplomacy
             .Where(p => p.Actor != actor || p.Target != target).Append(updated).ToArray() };
     }
 
+    public static WorldState SetPurchasePair(WorldState world, string actor, string target, int value)
+    {
+        if (actor == target || !world.Factions.Any(f => f.Id == actor) || !world.Factions.Any(f => f.Id == target)
+            || value < -100 || value > 1000) throw new RuleViolation("diplomacy.pair", "Invalid directional purchase modifier");
+        var prior = world.DiplomacyAdjustments?.SingleOrDefault(p => p.Actor == actor && p.Target == target) ?? new(actor, target);
+        return world with { DiplomacyAdjustments = (world.DiplomacyAdjustments ?? Array.Empty<FactionPairAdjustment>())
+            .Where(p => p.Actor != actor || p.Target != target).Append(prior with { PurchaseCostPercent = value }).ToArray() };
+    }
+
     public static WorldState SetHomeland(WorldState world, string faction, IReadOnlyList<int> cells)
     {
         if (!world.Factions.Any(f => f.Id == faction) || cells.Count > world.Cells.Count || cells.Distinct().Count() != cells.Count
@@ -124,7 +133,7 @@ public static class DemandDiplomacy
     {
         if (world.DiplomacyAdjustments is { } adjustments && (adjustments.Any(p => p == null || p.Actor == p.Target
             || !world.Factions.Any(f => f.Id == p.Actor) || !world.Factions.Any(f => f.Id == p.Target)
-            || p.SurrenderBonus < -100 || p.SurrenderBonus > 100 || p.LootBonus < -100 || p.LootBonus > 100)
+            || p.SurrenderBonus < -100 || p.SurrenderBonus > 100 || p.LootBonus < -100 || p.LootBonus > 100 || p.PurchaseCostPercent < -100 || p.PurchaseCostPercent > 1000)
             || adjustments.Select(p => (p.Actor, p.Target)).Distinct().Count() != adjustments.Count))
             throw new RuleViolation("diplomacy.pair", "Invalid event diplomacy modifiers");
         if (world.Demands is not { } state) return;

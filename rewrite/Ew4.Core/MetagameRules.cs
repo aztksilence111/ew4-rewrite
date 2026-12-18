@@ -26,6 +26,7 @@ public sealed record MetagameRules
     public EquipmentPolicy Equipment { get; init; } = new();
     public IReadOnlyList<MarketSlot>? ShopSlots { get; init; }
     public IReadOnlyList<MetagameObjective> Objectives { get; init; } = Array.Empty<MetagameObjective>();
+    public BattleRewardRules? BattleRewards { get; init; }
     public IReadOnlyDictionary<string, int> CommanderSectionCapacities { get; init; } = new Dictionary<string, int>();
     public IReadOnlyDictionary<string, string> CommanderOwnershipAliases { get; init; } = new Dictionary<string, string>();
     public string CommanderIdentity(string definitionId) => CommanderOwnershipAliases.GetValueOrDefault(definitionId, definitionId);
@@ -55,6 +56,7 @@ public sealed record MetagameRules
         foreach (var policy in Refresh.Values) policy.Validate();
         Equipment.Validate();
         MetagameObjectives.Validate(Objectives);
+        BattleRewards?.Validate();
     }
 }
 

@@ -26,15 +26,19 @@ public static partial class WorldAi
         private readonly UnitState unit;
         private readonly AiCandidateKind[] kinds;
         private readonly bool eligible;
-        private readonly List<AiCandidate<WorldAiCommand>> result = new();
+        internal AiCandidateKind[] RequestedKinds => kinds;
+        internal bool Eligible => eligible;
+        private readonly List<AiCandidate<WorldAiCommand>> result;
         private ulong finalRandom;
         private int index;
         private IEnumerator<AiCandidate<AiMoveCommand>?>? tactical;
         public void Dispose() { tactical?.Dispose(); tactical = null; }
         internal AiUnitPlan? Result { get; private set; }
-        internal UnitWork(WorldState state, string unitId, WorldAiRules rules)
+        internal UnitWork(WorldState state, string unitId, WorldAiRules rules, List<AiCandidate<WorldAiCommand>>? buffer = null,
+            AiCandidateKind? onlyKind = null, bool fallbackOnEmpty = true)
         {
             this.state = state; this.unitId = unitId; this.rules = rules;
+            result = buffer ?? new(); result.Clear();
             var faction = WorldActions.Ready(state, state.Revision);
             rules.Validate();
             unit = (PlanningScope.Queries(state) is { } queries ? queries.Units.GetValueOrDefault(unitId)
@@ -45,9 +49,11 @@ public static partial class WorldAi
             { kinds = []; return; }
             if (!rules.Behaviors.TryGetValue(unit.Behavior, out var behavior)) throw new RuleViolation("ai.behavior", "Unmapped unit AI behavior");
             var requests = AiPlanning.Requests(behavior, new(unit.RemainingMovement, unit.Morale.Effective, unit.Combatant.ConstructionTurns, unit.Acted));
-            kinds = requests.Kinds.ToArray(); eligible = requests.Eligible;
+            kinds = requests.Kinds.ToArray();
+            eligible = requests.Eligible && fallbackOnEmpty;
             if (eligible && rules.DefendOrders.ContainsKey(unitId))
                 kinds = kinds.Append(AiCandidateKind.Hold).Distinct().ToArray();
+            if (onlyKind.HasValue) kinds = kinds.Where(kind => kind == onlyKind.Value).ToArray();
         }
         internal bool Advance()
         {
@@ -56,6 +62,7 @@ public static partial class WorldAi
             if (tactical != null)
             {
                 using var conditions = rules.Movement.Extensions?.Scripts?.BeginScenarioConditionBatch();
+                using var phase = RuleMetrics.Measure("ai.candidate.tactical");
                 if (tactical.MoveNext())
                 {
                     if (tactical.Current is { } candidate) result.Add(new(candidate.Action, candidate.Score));
@@ -81,19 +88,26 @@ public static partial class WorldAi
                     case AiCandidateKind.TacticalMove:
                         if (PlanningScope.CanTrust(rules.Movement))
                         {
+                            using var phase = RuleMetrics.Measure("ai.candidate.tactical");
                             foreach (var candidate in TacticalMoveCandidates(state, unitId, rules)) result.Add(new(candidate.Action, candidate.Score));
                             break;
                         }
                         tactical = TacticalMoveSequence(state, unitId, rules).GetEnumerator();
                         return false;
                     case AiCandidateKind.StrategicAdvance:
+                    {
+                        using var phase = RuleMetrics.Measure("ai.candidate.strategic");
                         var strategic = StrategicCandidates(state, unitId, rules);
                         finalRandom = strategic.FinalRandomState;
                         foreach (var candidate in strategic.Candidates) result.Add(new(candidate.Action, candidate.Score));
                         break;
+                    }
                     case AiCandidateKind.Strike:
+                    {
+                        using var phase = RuleMetrics.Measure("ai.candidate.strike");
                         foreach (var candidate in StrikeCandidates(state, unitId, rules)) result.Add(new(candidate.Action, candidate.Score));
                         break;
+                    }
                 }
             }
             if (index < kinds.Length) return false;
@@ -134,27 +148,33 @@ public static partial class WorldAi
         var executionState = PlanningScope.WithAiRandomState(state, plan.FinalRandomState);
         switch (command)
         {
-            case AiStrikeCommand strike: change = ExecuteStrike(executionState, strike, battleRules); break;
-            case AiMoveCommand move: change = ExecuteMove(executionState, move, rules, battleRules); break;
+            case AiStrikeCommand strike:
+                using (RuleMetrics.Measure("ai.execute.strike")) change = ExecuteStrike(executionState, strike, battleRules);
+                break;
+            case AiMoveCommand move:
+                using (RuleMetrics.Measure("ai.execute.move")) change = ExecuteMove(executionState, move, rules, battleRules);
+                break;
             case AiStrategicCommand strategic:
+                using (RuleMetrics.Measure("ai.execute.strategic"))
                 change = ExecuteStrategic(state, new(plan.ExpectedRevision, plan.UnitId, plan.InitialRandomState, plan.FinalRandomState,
                     new[] { new AiCandidate<AiStrategicCommand>(strategic, plan.Candidates[index].Score) }), 0, rules);
                 break;
             case AiHoldCommand:
+                using (RuleMetrics.Measure("ai.execute.hold"))
+                {
                 var unit = state.Units.SingleOrDefault(u => u.Id == command.UnitId);
                 if (unit == null || unit.Owner != faction.Id) throw new RuleViolation("ai.unit", "Unknown active faction unit");
-                var next = (state with
-                {
-                    Revision = checked(state.Revision + 1),
-                    Units = state.Units.Select(u => u.Id == unit.Id
-                    ? u with { RemainingMovement = 0, Acted = true } : u).ToArray()
-                }).Copy();
+                bool retain = PlanningScope.CanRetainOwnedState(state, rules.Movement.Extensions);
+                var updated = PlanningScope.WithActionUsage(state, unit, true, 0);
+                var next = retain ? updated : updated.Copy();
+                RuleMetrics.Count(retain ? "ai.hold.ownedCopyAvoided" : "ai.hold.detachedCopies");
                 change = new(next, new[] { new WorldNotice("ai.unit_held", unit.Id, unit.Cell) });
+                }
                 break;
             default: throw new RuleViolation("ai.command", "Unsupported unit AI command");
         }
         var committed = command is AiStrikeCommand or AiMoveCommand ? change.State
-            : change.State with { AiRandomState = plan.FinalRandomState };
+            : PlanningScope.WithAiRandomState(change.State, plan.FinalRandomState);
         committed.Validate();
         return change with { State = committed };
     }

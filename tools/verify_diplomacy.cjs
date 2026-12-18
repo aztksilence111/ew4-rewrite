@@ -32,7 +32,7 @@ const base=process.argv[2]||'http://127.0.0.1:5592',folder=path.resolve(process.
     check(await page.locator('.diplomacy-row').count()===await page.evaluate(()=>state.factions.length-1),'every other faction in list');
     check(await page.locator('.diplomacy-row[data-relation="allied"] button').first().getAttribute('data-op')==='declare_war','ally offers war');
     check(await page.locator('.diplomacy-row[data-relation="neutral"] button').first().getAttribute('data-op')==='declare_war','neutral offers war');
-    check(await page.locator('.diplomacy-row[data-relation="hostile"] button').first().isDisabled(),'unoccupied enemy demand disabled');
+    check(await page.locator('.diplomacy-row[data-relation="hostile"] button[data-op="demand_surrender"]').first().isDisabled(),'unoccupied enemy demand disabled');
     check(await page.locator('.diplomacy-row:not([data-relation="allied"]) .diplomacy-resource').count()===0,'enemy and neutral resource values absent');
     check(await page.locator('.diplomacy-player .diplomacy-resource').count()===3&&await page.locator('.diplomacy-row[data-relation="allied"]').count()*3===await page.locator('.diplomacy-row[data-relation="allied"] .diplomacy-resource').count(),'own and allied resources visible');
     const buttonGeometry=await page.locator('.diplomacy-action').first().evaluate(el=>({hit:el.getBoundingClientRect().width,face:el.firstElementChild.getBoundingClientRect().width}));
@@ -55,13 +55,48 @@ const base=process.argv[2]||'http://127.0.0.1:5592',folder=path.resolve(process.
     });
     check(lootMessages.length===2&&lootMessages[0].includes('缴获金币200')&&lootMessages[0].includes('工业100')
       &&lootMessages[1].includes('首都失陷，损失金币200'),'capital capture and loss messages shown to player');
+    const aidButton=page.locator('button[data-op="send_aid"]:enabled').first(),aidTarget=await aidButton.getAttribute('data-target');
+    const balances=()=>page.evaluate(id=>({
+      player:state.factions.find(f=>f.id===state.playerFaction).resources,
+      ally:state.factions.find(f=>f.id===id).resources,
+      round:state.round,active:state.activeFaction,revision:state.revision
+    }),aidTarget);
+    const beforeAid=await balances(),aidSubmit=page.locator('.diplomacy-confirm-actions button').last();
+    const aidCancel=page.locator('.diplomacy-confirm-actions button').first(),aidInputs=page.locator('.diplomacy-aid-fields input');
+    check(await page.locator('.diplomacy-row:not([data-relation="allied"]) button[data-op="send_aid"]').count()===0,'only eligible allies offer resource aid');
+    await aidButton.click();
+    check(await aidInputs.count()===3&&await aidSubmit.isDisabled(),'aid opens blank fields with confirmation disabled');
+    await aidInputs.first().fill(String(beforeAid.player.money+1));
+    check(await aidSubmit.isDisabled()&&await aidInputs.first().getAttribute('aria-invalid')==='true','aid rejects over-budget input');
+    await aidInputs.first().fill('5');
+    await aidCancel.click();
+    check(JSON.stringify(await balances())===JSON.stringify(beforeAid),'cancelled aid leaves both balances unchanged');
+    await aidButton.click();
+    for(const [i,key] of ['money','industry','food'].entries())if(beforeAid.player[key]>0)await aidInputs.nth(i).fill('1');
+    await aidSubmit.click();await idle();await page.waitForFunction(()=>!diplomacyUi.submitting);
+    const afterAid=await balances();
+    for(const key of ['money','industry','food']){
+      const amount=Number(beforeAid.player[key]>0);
+      check(afterAid.player[key]===beforeAid.player[key]-amount&&afterAid.ally[key]===beforeAid.ally[key]+amount,'aid transfers '+key+' exactly');
+    }
+    check(afterAid.round===beforeAid.round&&afterAid.active===beforeAid.active&&(await resultText()).includes('已援助'),'aid confirms success without ending turn');
+    const repeated=await page.evaluate(async({id,revision})=>{
+      const r=await fetch('/api/action',{method:'POST',body:JSON.stringify({op:'send_aid',revision,target:id,aid:{money:'1'}})});
+      return r.json();
+    },{id:aidTarget,revision:beforeAid.revision});
+    check(!repeated.ok&&repeated.code==='client.stale','replayed aid is rejected');
+    await page.evaluate(()=>diplomacyUi.close(false));await page.evaluate(()=>load(0,2));await idle();
+    const reloadedAid=await balances();
+    check(JSON.stringify(reloadedAid.player)===JSON.stringify(afterAid.player)&&JSON.stringify(reloadedAid.ally)===JSON.stringify(afterAid.ally),'aid survives actual autosave reload');
+    await page.locator('#open-diplomacy').click();await page.waitForFunction(()=>diplomacyUi.snapshot);
     const before=await page.evaluate(()=>JSON.stringify({revision:state.revision,round:state.round,factions:state.factions}));
     const allyButton=page.locator('.diplomacy-row[data-relation="allied"] button').first(),ally=await allyButton.getAttribute('data-target');
     await allyButton.click();check(await page.locator('.diplomacy-confirm').isVisible(),'war requires confirmation');
     await page.locator('.diplomacy-confirm-actions button').first().click();
     check(before===await page.evaluate(()=>JSON.stringify({revision:state.revision,round:state.round,factions:state.factions})),'cancel has no state effects');
-    await page.locator('.diplomacy-row button[data-target="'+ally+'"]').click();await page.locator('.diplomacy-confirm-actions button').last().click();await idle();await page.waitForFunction(()=>!diplomacyUi.submitting);
+    await page.locator('.diplomacy-row button[data-op="declare_war"][data-target="'+ally+'"]').click();await page.locator('.diplomacy-confirm-actions button').last().click();await idle();await page.waitForFunction(()=>!diplomacyUi.submitting);
     check(await page.evaluate(id=>state.factions.find(f=>f.id===id).relation==='hostile',ally),'confirmed ally declaration changes relationship');
+    check(await page.locator('button[data-op="send_aid"][data-target="'+ally+'"]').count()===0,'former ally loses aid action after declaration');
     check(await page.locator('.diplomacy-result').isVisible(),'result visible');
     const neutralButton=page.locator('.diplomacy-row[data-relation="neutral"] button').first(),neutral=await neutralButton.getAttribute('data-target');
     await neutralButton.click();await page.locator('.diplomacy-confirm-actions button').last().click();await idle();await page.waitForFunction(()=>!diplomacyUi.submitting);
@@ -103,11 +138,11 @@ const base=process.argv[2]||'http://127.0.0.1:5592',folder=path.resolve(process.
     check((await page.locator('.diplomacy-confirm').evaluate(el=>el.textContent+[...el.querySelectorAll('[aria-label]')].map(n=>n.ariaLabel).join(''))).includes('重叠核心'),'confirmation exposes core and pair probability details');
     await page.locator('.diplomacy-confirm-actions button').last().click();await idle();await page.waitForFunction(()=>!diplomacyUi.submitting);
     check((await resultText()).includes('拒绝'),'failed demand result');
-    check(await page.locator('.diplomacy-action[data-target="'+target+'"]').isDisabled(),'failed demand locks action');
+    check(await page.locator('.diplomacy-action[data-op="demand_surrender"][data-target="'+target+'"]').isDisabled(),'failed demand locks action');
     await page.evaluate(()=>diplomacyUi.close(false));await page.evaluate(()=>load(0,2));await idle();await page.locator('#open-diplomacy').click();await page.waitForFunction(()=>diplomacyUi.snapshot);
-    check(await page.locator('.diplomacy-action[data-target="'+target+'"]').isDisabled(),'failure lock survives actual autosave reload');
+    check(await page.locator('.diplomacy-action[data-op="demand_surrender"][data-target="'+target+'"]').isDisabled(),'failure lock survives actual autosave reload');
     await page.evaluate(()=>diplomacyUi.close(false));await page.evaluate(()=>load(3,0));await idle();await page.locator('#open-diplomacy').click();await page.waitForFunction(()=>diplomacyUi.snapshot);
-    await page.locator('.diplomacy-action[data-target="'+target+'"]').click();await page.locator('.diplomacy-confirm-actions button').last().click();await idle();await page.waitForFunction(()=>!diplomacyUi.submitting);
+    await page.locator('.diplomacy-action[data-op="demand_surrender"][data-target="'+target+'"]').click();await page.locator('.diplomacy-confirm-actions button').last().click();await idle();await page.waitForFunction(()=>!diplomacyUi.submitting);
     check(await page.evaluate(id=>state.factions.find(f=>f.id===id).defeated,target),'successful demand defeats country');
     check((await resultText()).includes('接受'),'successful demand result');
     await page.evaluate(()=>diplomacyUi.close(false));await page.evaluate(()=>load(4,0));await idle();await page.locator('#open-diplomacy').click();await page.waitForFunction(()=>diplomacyUi.snapshot);
@@ -120,6 +155,9 @@ const base=process.argv[2]||'http://127.0.0.1:5592',folder=path.resolve(process.
     const touch=await touchContext.newPage();await touch.goto(base);await touch.waitForFunction(()=>startupReady,null,{timeout:90000});
     await touch.evaluate(()=>load(2,0));await touch.waitForFunction(()=>!busy&&!sessionTransition);
     await touch.locator('#open-diplomacy').tap();await touch.waitForFunction(()=>diplomacyUi.snapshot);
+    await touch.locator('button[data-op="send_aid"]:enabled').first().tap();
+    check(await touch.locator('.diplomacy-aid-fields input[inputmode="numeric"]').first().isVisible(),'touch opens aid with numeric input');
+    await touch.locator('.diplomacy-confirm-actions button').first().tap();
     await touch.locator('.diplomacy-action[data-op="demand_surrender"]:enabled').first().tap();
     check(await touch.locator('.diplomacy-confirm').isVisible(),'touch opens small demand button');
     await touch.locator('.diplomacy-confirm-actions button').first().tap();

@@ -9,7 +9,7 @@ const fs=require('node:fs/promises'),path=require('node:path');
   for(let i=0;i<240;i++){
     const status=await (await fetch(base+'/api/mods')).json();
     if(status.import?.status==='failed')throw Error(JSON.stringify(status.import));
-    const mod=status.import?.status==='complete'&&status.mods?.find(m=>m.key===status.import.key&&m.version==='0.1.16'&&m.id==='tuiyuan-ejiu-portrait-opening');
+    const mod=status.import?.status==='complete'&&status.mods?.find(m=>m.key===status.import.key&&m.version==='0.1.20'&&m.id==='tuiyuan-ejiu-portrait-opening');
     if(mod){
       response=await fetch(base+'/api/mods',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'activate',key:mod.key})});
       const activated=await response.json();if(activated.active!==mod.key)throw Error(JSON.stringify(activated));

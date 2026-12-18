@@ -24,7 +24,10 @@ public static class Ignition
         if (target.Environment < 0 || target.Burning < 0 || intensityProbabilities.Any(p => p < 0)
             || intensityProbabilities.Sum(p => (long)p) > 100)
             throw new RuleViolation("fire.configuration", "Invalid environment or fire probabilities");
-        int environment = target.Environment, burning = target.Burning;
+        // Land fire belongs to the cell environment. Only a ship or a transport
+        // occupying a sea cell carries an attached burning state.
+        int environment = target.Environment;
+        int burning = target.Sea && target.Occupied && (target.Naval || target.Transport) ? target.Burning : 0;
         bool eligible = incendiary && (target.Sea ? !target.Occupied || burning == 0 : environment == 0)
             && !(target.Occupied && target.Immune);
         if (!eligible) return new IgnitionResult(false, environment, burning, random.State);

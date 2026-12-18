@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 namespace Ew4.Core;
 
@@ -23,6 +24,21 @@ internal sealed class ScenarioEventCatalog : IReadOnlyList<ScriptedScenarioEvent
     private readonly ScenarioCondition?[] leadingRoundConditions;
     private readonly object roundGate = new();
     private readonly Dictionary<int, IReadOnlyList<ScriptedScenarioEvent>> roundCandidates = new();
+    private readonly ConditionalWeakTable<FrozenEventIds, Dictionary<int, IReadOnlyList<ScriptedScenarioEvent>>> pending = new();
+    internal IReadOnlyList<ScriptedScenarioEvent> EvaluationCandidates(WorldState world)
+    {
+        if (MutableDefinitions.Count != 0 || world.TriggeredScenarioEvents is not FrozenEventIds fired)
+            return EvaluationCandidates(world.Round);
+        lock (roundGate)
+        {
+            var rounds = pending.GetOrCreateValue(fired);
+            if (rounds.TryGetValue(world.Round, out var cached)) return cached;
+            var remaining = EvaluationCandidates(world.Round).Where(ev => ev.Repeat != null || !fired.Contains(ev.Id)).ToArray();
+            if (rounds.Count == 4) rounds.Clear();
+            RuleMetrics.Count("scenario.pendingCatalogPrepared", remaining.Length);
+            return rounds[world.Round] = remaining;
+        }
+    }
 
     // Only prune a condition that the original left-to-right evaluator would
     // reach before any other predicate or script. Dynamic conditions still run

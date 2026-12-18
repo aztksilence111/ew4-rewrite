@@ -13,9 +13,13 @@ parser = argparse.ArgumentParser(__doc__)
 parser.add_argument("build", type=Path)
 parser.add_argument("apk", type=Path)
 parser.add_argument("--sdk", type=Path, required=True)
-parser.add_argument("--previous-signature", type=Path, required=True)
+parser.add_argument("--previous-signature", type=Path)
+parser.add_argument("--expected-certificate-sha256")
+parser.add_argument("--source-root", type=Path)
 parser.add_argument("--android-abis", nargs="+", choices=("arm64-v8a", "x86_64"), default=["arm64-v8a", "x86_64"])
 args = parser.parse_args()
+if args.source_root:
+    root = args.source_root.resolve()
 build, apk = root / args.build, root / args.apk
 tools = sorted((args.sdk / "build-tools").iterdir())[-1]
 checks = 0
@@ -29,7 +33,11 @@ def check(condition, label):
 
 signature = subprocess.check_output([str(tools / "apksigner.bat"), "verify", "--verbose", "--print-certs", str(apk)], text=True)
 signer = next(line for line in signature.splitlines() if "certificate SHA-256 digest:" in line)
-check(signer in (root / args.previous_signature).read_text(encoding="utf-8"), "Signing certificate changed")
+if args.expected_certificate_sha256:
+    check(signer.split(":", 1)[1].strip() == args.expected_certificate_sha256, "Expected signing certificate")
+else:
+    assert args.previous_signature, "A previous signature or explicit expected certificate is required"
+    check(signer in (root / args.previous_signature).read_text(encoding="utf-8"), "Signing certificate changed")
 subprocess.run([str(tools / "zipalign.exe"), "-c", "-P", "16", "4", str(apk)], check=True)
 project = ET.parse(root / "rewrite/Ew4.Android/Ew4.Android.csproj").getroot()
 badging = subprocess.check_output([str(tools / "aapt2.exe"), "dump", "badging", str(apk)], text=True, encoding="utf-8")

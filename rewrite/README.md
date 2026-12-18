@@ -1,12 +1,8 @@
 # 现代核心重构
 
-R 1.0.4新增10类可配置战术预设及单槽组合、征服地图选国与可选国家名单、剧本招降条件和回合事件候选处理。完整说明见 [1.0.4](RELEASE_1.0.4_20261210.md)和[预设技能总册](mod-kit/docs/porting/PRESET_SKILL_CATALOG.md)。Android／Windows共用同一规则；此前1.0.3的音效、外交、AI及存档修复全部保留。
-
-R 1.0.1 补齐攻防战术与附属动画、原备用攻击及建筑烟雾。发行说明见 [1.0.1](RELEASE_1.0.1_20261205.md)，原版资源通知绑定与片段调用见 [动画接口](mod-kit/docs/porting/ANIMATION_CUES.md)。
+2026-12-07：[R 1.0.3正式双端下载](https://github.com/aztksilence111/ew4-rewrite/releases/tag/v1.0.3-20261207)。音效、招降、舰船调动和大档恢复修复及最新Markdown手册已入包，Android code76／MT双ABI16KiB，Windows x64独立Web。[发行记录](../reverse/R_RELEASE_1.0.3_20261207.md)。
 
 R 1.0.0 的预设技能维护在共用规则层，Android与Windows共用。[全部预设技能总册](mod-kit/docs/porting/PRESET_SKILL_CATALOG.md)集中提供技能清单、JSON参数和注册／绑定调用。
-
-2026-11-09：[自定义 BGM 与音效接口](../reverse/R_CUSTOM_AUDIO_20261109.md)已完成源码接入，支持新增/替换 BGM、按关卡及胜负配乐、连续播放列表与点击/战斗音效映射；[最小示例](mod-kit/examples/custom-audio/README.md)可直接打包。204 项检查通过；尚未加入正式发行，Android 编译因本机缺工作负载未完成。
 
 2026-11-09：[0.2.34双端正式下载](https://github.com/aztksilence111/ew4-rewrite/releases/tag/v0.2.34-20261109)，Android ARM64＋x64通用APK code37／规则API3。本机MuMu原生x64覆盖安装，两次冷进程17.14／5.09秒进菜单，解决0.2.33转译启动停顿；保留友方运输改造及固定存档导出。四附件远端摘要通过，见[发行说明](RELEASE_0.2.34_20261109.md)和[记录](RELEASE_PROGRESS_0.2.34_20261109.md)。未做ARM64手机实机验收。
 

@@ -298,6 +298,32 @@ public sealed partial class ClientContent
             CombatSeed = combatSeed ?? (choice.Mode == 4 ? 100 : (ulong)Random.Shared.NextInt64(1, long.MaxValue)),
             AiSeed = aiSeed ?? (ulong)Random.Shared.NextInt64(1, long.MaxValue)
         }, account);
+        if (Extensions.AiGroups.TryGetValue(id, out var configuredGroups))
+        {
+            var countryFactions = battle.Factions.Select((faction, index) =>
+                    (Country: Countries.Canonical(faction.CountryId), Faction: LegacyScenarioInitialization.FactionId(id, index, faction)))
+                .GroupBy(pair => pair.Country, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Select(pair => pair.Faction).ToArray(), StringComparer.Ordinal);
+            var factionGroups = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var pair in configuredGroups)
+            {
+                string countryId = Countries.Canonical(pair.Key);
+                if (!countryFactions.TryGetValue(countryId, out var members) || members.Length != 1)
+                    throw new RuleViolation("extension.ai_groups", "AI group country must resolve to exactly one faction: " + pair.Key);
+                factionGroups.Add(members[0], pair.Value);
+            }
+            string groupRevision = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(string.Concat(factionGroups.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => pair.Key.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + pair.Key
+                        + pair.Value.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + pair.Value)))));
+            var world = started.Session.World with { Factions = started.Session.World.Factions.Select(faction =>
+                factionGroups.TryGetValue(faction.Id, out string? group) ? faction with { AiGroupId = group } : faction).ToArray(),
+                ContentRevision = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(started.Session.World.ContentRevision + ":ai-groups:" + groupRevision))) };
+            var sessionRevision = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(started.Session.ContentRevision + ":ai-groups:" + groupRevision)));
+            started = started with { Session = started.Session with { World = world, ContentRevision = sessionRevision } };
+        }
         if (Extensions.DeploymentLimits.TryGetValue(id, out int? limit) || Extensions.DeploymentLimits.TryGetValue("*", out limit))
             started = started with { Session = started.Session with {
                 RosterDeployments = started.Session.RosterDeployments.Select(q => q with { Limit = limit }).ToArray() } };
@@ -331,7 +357,7 @@ public sealed partial class ClientContent
                 Tavern = rules.Tavern with { Assignment = rules.Tavern.Assignment with { Extensions = Extensions.Bus } },
                 Production = rules.Production.ToDictionary(p => p.Key, p => p.Value with {
                     Commanders = p.Value.Commanders == null ? null : p.Value.Commanders with { Extensions = Extensions.Bus } }),
-                Ai = rules.Ai with { Movement = movement,
+                Ai = rules.Ai with { Movement = movement, DisableHostileAiActiveSkills = Extensions.DisableHostileAiActiveSkills,
                     DefendOrders = Extensions.AiOrders.TryGetValue(id, out var orders) ? orders : new Dictionary<string, AiDefendOrder>() } } };
             if (started.Rules.Ai.DefendOrders.Values.Any(o => o.Center >= baseMap.Cells.Count))
                 throw new RuleViolation("extension.ai_orders", "AI defense center is outside the scenario map");

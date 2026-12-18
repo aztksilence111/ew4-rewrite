@@ -17,6 +17,18 @@ public sealed class RuleMetrics : IDisposable
 
     private RuleMetrics() { previous = current; current = this; }
     public static RuleMetrics Begin() => new();
+    public static bool Enabled => current != null;
+    // Called by the request thread with a worker-produced immutable delta.
+    // Each counter/phase is transferred once; maxima are never added.
+    public static void Merge(IReadOnlyDictionary<string, double> phases, IReadOnlyDictionary<string, long> values)
+    {
+        if (current is not { } owner) return;
+        foreach (var pair in phases)
+            owner.durations[pair.Key] = pair.Key.EndsWith(".max", StringComparison.Ordinal)
+                ? Math.Max(owner.durations.GetValueOrDefault(pair.Key), pair.Value)
+                : owner.durations.GetValueOrDefault(pair.Key) + pair.Value;
+        foreach (var pair in values) owner.counts[pair.Key] = owner.counts.GetValueOrDefault(pair.Key) + pair.Value;
+    }
     public static IDisposable? Measure(string name) => current == null ? null : new Phase(current, name);
     public static IDisposable? Attribute(string name) => current == null ? null : new Attribution(current, name);
     public static IDisposable? MeasureAttributed(string name) => current == null ? null

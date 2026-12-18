@@ -61,7 +61,7 @@
 #next-unit{bottom:calc(var(--corner-inset) + 24px * var(--battle-scale))}
 #undo-move,#skip-ai{left:var(--corner-inset);bottom:var(--corner-inset)}
 #undo-move,#skip-ai{transform:scale(calc(var(--battle-scale) * 20 / 27))}
-#actions{left:calc(var(--screen-width) / 2);bottom:var(--corner-inset);max-width:var(--screen-action-width);overscroll-behavior-x:contain;touch-action:pan-x}
+#actions{position:fixed;left:calc(var(--screen-width) / 2);bottom:calc(env(safe-area-inset-bottom,0px) + var(--corner-inset));max-width:var(--screen-action-width);overscroll-behavior-x:contain;touch-action:pan-x;z-index:3}
 .battle-resources,#terrain-info{left:0;transform:scale(var(--battle-hud-scale))}
 .battle-resources{top:0}
 #terrain-info{top:calc(31px * var(--battle-hud-scale))}

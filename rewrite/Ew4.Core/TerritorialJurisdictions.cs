@@ -322,6 +322,19 @@ public static class JurisdictionClaims
 
     public static IReadOnlyList<CellState> Filter(WorldState state, IReadOnlyList<CellState> proposed, string owner, bool requireFrontier = false)
     {
+        if (state.Cells is FrozenWorldCells source && proposed is FrozenWorldCells frozen
+            && frozen.TryChangesFrom(source, out var changed)
+            && changed.All(i => proposed[i] == (state.Cells[i] with { Owner = proposed[i].Owner })))
+        {
+            var result = new OwnershipBuffer(proposed);
+            var changedPolicy = state.Jurisdictions == null ? null : new Policy(state, owner);
+            foreach (int i in changed)
+                if (AlliedTerritory(state, i, owner) || !(proposed[i].Owner == null && proposed[i].Terrain.Sea
+                    && state.Cells[i].BuildingKind == null) && changedPolicy != null && !changedPolicy.CanClaim(i, requireFrontier: requireFrontier))
+                    result.SetOwner(i, state.Cells[i].Owner);
+            RuleMetrics.Count("territory.filter.changedCells", changed.Count);
+            return result.Seal();
+        }
         proposed = PreserveAllies(state, proposed, owner);
         if (state.Jurisdictions == null) return proposed;
         var policy = new Policy(state, owner);

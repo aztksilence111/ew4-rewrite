@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Ew4.Core;
 
-public sealed record PlayerUnitControl(string Owner, string Policy = "manual", int? Goal = null, int ActionRound = 0, int[]? Goals = null, int TaskId = 0);
+public sealed record PlayerUnitControl(string Owner, string Policy = "manual", int? Goal = null, int ActionRound = 0, IReadOnlyList<int>? Goals = null, int TaskId = 0);
 public sealed record PlayerAiDraft
 {
     public string? Policy { get; init; }
@@ -33,23 +33,28 @@ public sealed record PlayerAiControl
     public int ActiveTask { get; init; } = 1;
     public int NextTaskId { get; init; } = 2;
     public PlayerAiTask[]? Tasks { get; init; }
-    public PlayerAiControl Copy() => this with { Queue = Queue.ToArray(), Draft = Draft.Copy(), Tasks = Tasks?.Select(t => t.Copy()).ToArray() };
+    public PlayerAiControl Copy()
+    {
+        var copy = this with { Queue = Queue.ToArray(), Draft = Draft.Copy(), Tasks = Tasks?.Select(t => t.Copy()).ToArray() };
+        if (RoundPlanningContext.Current != null) CopiedConfigurationIdentity.Alias(Tasks, copy.Tasks);
+        return copy;
+    }
 }
 public sealed record PlayerAiStep(AiUnitPlan? Plan, string? Unit, bool Reached = false, AiProductionPlan? Production = null);
 
 public static partial class PlayerAi
 {
     public const int MaximumGoals = 32;
-    public static int[] Targets(PlayerUnitControl order) => order.Goals ?? (order.Goal.HasValue ? new[] { order.Goal.Value } : Array.Empty<int>());
+    public static IReadOnlyList<int> Targets(PlayerUnitControl order) => order.Goals ?? (order.Goal.HasValue ? new[] { order.Goal.Value } : Array.Empty<int>());
     public static int[] Targets(PlayerAiDraft draft) => draft.Goals ?? (draft.Goal.HasValue ? new[] { draft.Goal.Value } : Array.Empty<int>());
-    private static PlayerUnitControl WithTargets(PlayerUnitControl order, int[] goals) => order with { Goal = goals.Length == 0 ? null : goals[0], Goals = goals.ToArray() };
-    private static PlayerAiDraft WithTargets(PlayerAiDraft draft, int[] goals) => draft with { Goal = goals.Length == 0 ? null : goals[0], Goals = goals.ToArray() };
+    private static PlayerUnitControl WithTargets(PlayerUnitControl order, IReadOnlyList<int> goals) => order with { Goal = goals.Count == 0 ? null : goals[0], Goals = goals.ToArray() };
+    private static PlayerAiDraft WithTargets(PlayerAiDraft draft, IReadOnlyList<int> goals) => draft with { Goal = goals.Count == 0 ? null : goals[0], Goals = goals.ToArray() };
     private static bool AtGoal(WorldState world, UnitState unit, int goal) => unit.Cell == goal
         || world.Units.Any(u => u.Id != unit.Id && u.Owner == unit.Owner && u.Cell == goal)
             && new HexMap(world.Width, world.Height).Distance(unit.Cell, goal) == 1;
-    private static bool InvalidTargets(int[]? goals, int? first, WorldState world) => goals != null && (goals.Length > MaximumGoals
-        || goals.Distinct().Count() != goals.Length || goals.Any(g => g < 0 || g >= world.Cells.Count)
-        || (goals.Length == 0 ? first.HasValue : first != goals[0]));
+    private static bool InvalidTargets(IReadOnlyList<int>? goals, int? first, WorldState world) => goals != null && (goals.Count > MaximumGoals
+        || goals.Distinct().Count() != goals.Count || goals.Any(g => g < 0 || g >= world.Cells.Count)
+        || (goals.Count == 0 ? first.HasValue : first != goals[0]));
     public static WorldState Reconcile(WorldState world)
     {
         if (!world.Factions.Any(f => f.PlayerAi != null)) return world;
@@ -97,6 +102,19 @@ public static partial class PlayerAi
     public static bool Pending(WorldState world) => world.Factions.Any(f => f.Id == world.ActiveFaction && f.Human
         && f.PlayerAi is { EndingTurn: true } c && (c.Enabled || c.AutoBattle));
     public static bool Automatic(WorldState world) => world.Factions.Any(f => f.Id == world.ActiveFaction && f.Human && f.PlayerAi is { AutoBattle: true });
+
+    // A player's explicit orders retain their own task. Free units under full
+    // auto battle join the same logical controller as the other group members.
+    internal static bool GroupUnit(WorldState world, UnitState unit)
+    {
+        var faction = PlanningScope.Queries(world)?.Factions.GetValueOrDefault(unit.Owner)
+            ?? world.Factions.Single(f => f.Id == unit.Owner);
+        if (!faction.Human) return true;
+        if (faction.PlayerAi is not { AutoBattle: true } control) return false;
+        var order = Order(unit);
+        return order.ActionRound != world.Round && Targets(order).Count == 0 && order.Policy is "manual" or "free"
+            && control.Tasks?.Any(task => task.Enabled && task.Draft.Units.Contains(unit.Id)) != true;
+    }
 
     public static void Validate(WorldState world)
     {
@@ -251,8 +269,8 @@ public static partial class PlayerAi
         if (!faction.Human) throw new RuleViolation("player_ai.owner", "Not a human faction");
         var control = EnsureTasks(faction.PlayerAi ?? new());
         var remaining = world.Units.Where(u => u.Owner == factionId && control.Draft.Units.Contains(u.Id))
-            .Select(u => Targets(Order(u))).Where(g => g.Length > 0).OrderByDescending(g => g.Length).FirstOrDefault() ?? Array.Empty<int>();
-        var draft = control.Draft.Kind == "attack" ? WithTargets(control.Draft, remaining) with { GoalConfirmed = remaining.Length > 0 && control.Draft.GoalConfirmed } : control.Draft;
+            .Select(u => Targets(Order(u))).Where(g => g.Count > 0).OrderByDescending(g => g.Count).FirstOrDefault() ?? Array.Empty<int>();
+        var draft = control.Draft.Kind == "attack" ? WithTargets(control.Draft, remaining) with { GoalConfirmed = remaining.Count > 0 && control.Draft.GoalConfirmed } : control.Draft;
         var stopped = StoreTask(control, CurrentTask(control) with { Enabled = false, Draft = draft });
         var remainingQueue = stopped.Enabled ? control.Queue.Where(id => !control.Draft.Units.Contains(id)).ToArray() : Array.Empty<string>();
         stopped = stopped with { EndingTurn = stopped.Enabled && control.EndingTurn, Queue = remainingQueue,
@@ -335,6 +353,14 @@ public static partial class PlayerAi
         { yield return new(null, id); yield break; }
         var order = Order(unit); var targets = Targets(order); bool reached = order.Goal.HasValue && AtGoal(world, unit, order.Goal.Value);
         var task = control.Tasks?.SingleOrDefault(t => t.Enabled && t.Draft.Units.Contains(unit.Id));
+        if (GroupUnit(world, unit) && PlanningScope.Queries(world) != null)
+        {
+            using var owned = RoundPlanningContext.Current == null ? new GroupAiController() : null;
+            using var layer = new WorldAi.LayerWork(world, ai, RoundPlanningContext.Current?.Groups ?? owned!, new[] { id });
+            while (!layer.Advance()) yield return null;
+            yield return new(layer.Result, id, reached);
+            yield break;
+        }
         if (task != null && task.Draft.Kind != "attack")
         { foreach (var step in PlanTaskSequence(world, unit, task, ai)) yield return step; yield break; }
         int? target = reached ? targets.Skip(1).Select(g => (int?)g).FirstOrDefault() : order.Goal;
@@ -400,7 +426,7 @@ public static partial class PlayerAi
                 && (t.Draft.Kind is "defend" or "line_defend" || t.Draft.Kind == "line_attack" && t.Draft.DeployFirst && !t.Deployed)) == true) return u;
             var order = Order(u); var remaining = Targets(order);
             if (step.Reached) remaining = remaining.Skip(1).ToArray();
-            if (remaining.Length > 0 && AtGoal(next, u, remaining[0])) remaining = remaining.Skip(1).ToArray();
+            if (remaining.Count > 0 && AtGoal(next, u, remaining[0])) remaining = remaining.Skip(1).ToArray();
             return u with { PlayerControl = WithTargets(order, remaining) };
         }).ToArray(),
             Factions = next.Factions.Select(f => f.Id == world.ActiveFaction ? f with { PlayerAi = control with {

@@ -9,14 +9,20 @@ public sealed record ProductionSite(Resources Income, float? CommanderMultiplier
 public static class EconomyProduction
 {
     public static Resources Calculate(IEnumerable<ProductionSite> sites, float factionMultiplier, Resources bonus)
+        => CalculateIncome(sites.Select(site =>
+        {
+            site.Income.Validate();
+            return site.CommanderMultiplier.HasValue ? Scale(site.Income, site.CommanderMultiplier.Value) : site.Income;
+        }), factionMultiplier, bonus);
+
+    internal static Resources CalculateIncome(IEnumerable<Resources> incomes, float factionMultiplier, Resources bonus)
     {
         bonus.Validate();
         ValidateMultiplier(factionMultiplier);
         long money = 0, industry = 0, food = 0;
-        foreach (var site in sites)
+        foreach (var income in incomes)
         {
-            site.Income.Validate();
-            var income = site.CommanderMultiplier.HasValue ? Scale(site.Income, site.CommanderMultiplier.Value) : site.Income;
+            income.Validate();
             money = checked(money + income.Money);
             industry = checked(industry + income.Industry);
             food = checked(food + income.Food);
@@ -88,14 +94,46 @@ public sealed record SiteEndResult(IReadOnlyList<UnitEndResult> Units, int Build
 
 public static class TurnSettlement
 {
+    internal sealed class PreparedRules
+    {
+        internal SiteEndRules Value { get; }
+        internal PreparedRules(SiteEndRules configuration)
+        {
+            static HazardRules Freeze(HazardRules hazard) => hazard with {
+                Stages = hazard.Stages.ToDictionary(p => p.Key, p => p.Value with { Transitions = p.Value.Transitions.ToArray() }) };
+            Value = configuration with { Burning = Freeze(configuration.Burning), Environment = Freeze(configuration.Environment) };
+            ValidateRules(Value);
+            RuleMetrics.Count("turn.settlement.rulesPrepared");
+        }
+        internal bool Matches(SiteEndRules source)
+        {
+            static bool Same(HazardRules first, HazardRules second) => first.Nonlethal == second.Nonlethal
+                && first.Stages.Count == second.Stages.Count && first.Stages.All(pair =>
+                    second.Stages.TryGetValue(pair.Key, out var stage) && pair.Value.DamagePercent == stage.DamagePercent
+                    && pair.Value.Transitions.SequenceEqual(stage.Transitions));
+            return Value.VulnerableBuilding == source.VulnerableBuilding && Value.DegradedLevel == source.DegradedLevel
+                && Value.DegradationProbability == source.DegradationProbability
+                && Same(Value.Burning, source.Burning) && Same(Value.Environment, source.Environment);
+        }
+    }
+    internal static void ValidateRules(SiteEndRules rules)
+    {
+        rules.Burning.Validate(); rules.Environment.Validate();
+        if (string.IsNullOrWhiteSpace(rules.VulnerableBuilding) || rules.DegradedLevel < 0
+            || rules.DegradationProbability < 0 || rules.DegradationProbability > 100)
+            throw new RuleViolation("settlement.site", "Invalid end-turn site or rules");
+    }
     public static SiteEndResult EndSite(SiteEndInput input, Ew4Random random, SiteEndRules? configuration = null)
     {
         var rules = configuration ?? new();
-        rules.Burning.Validate(); rules.Environment.Validate();
+        ValidateRules(rules);
+        return EndSiteCore(input, random, rules);
+    }
+    internal static SiteEndResult EndSite(SiteEndInput input, Ew4Random random, PreparedRules rules) => EndSiteCore(input, random, rules.Value);
+    private static SiteEndResult EndSiteCore(SiteEndInput input, Ew4Random random, SiteEndRules rules)
+    {
         static bool Known(int intensity, HazardRules stages) => intensity >= 0 && (intensity == 0 || stages.Stages.ContainsKey(intensity));
-        if (input.BuildingLevel < 0 || input.BuildingHealing < 0 || !Known(input.Environment, rules.Environment)
-            || string.IsNullOrWhiteSpace(rules.VulnerableBuilding) || rules.DegradedLevel < 0
-            || rules.DegradationProbability < 0 || rules.DegradationProbability > 100)
+        if (input.BuildingLevel < 0 || input.BuildingHealing < 0 || !Known(input.Environment, rules.Environment))
             throw new RuleViolation("settlement.site", "Invalid end-turn site or rules");
         if (input.Units.Select(u => u.Id).Distinct(StringComparer.Ordinal).Count() != input.Units.Count
             || input.Units.Any(u => string.IsNullOrWhiteSpace(u.Id) || u.Health < 1 || u.Health > u.MaximumHealth
@@ -121,7 +159,7 @@ public static class TurnSettlement
                 Heal(unit.AdjacentHealing);
                 if (unit.HasCommander) Heal(unit.TitleHealing);
             }
-            var burn = Hazards.EndUnit(health, unit.MaximumHealth, unit.Burning, local, rules.Burning);
+            var burn = Hazards.EndUnitValidatedRules(health, unit.MaximumHealth, unit.Burning, local, rules.Burning);
             units.Add(new(unit.Id, burn.Health, burn.Intensity, force));
         }
         int level = input.BuildingLevel;
@@ -133,7 +171,7 @@ public static class TurnSettlement
                 if (!input.Units[i].IgnoreSiteEffects)
                     units[i] = units[i] with { Health = Hazards.Damage(units[i].Health, input.Units[i].MaximumHealth,
                         rules.Environment.Stages[input.Environment].DamagePercent, rules.Environment.Nonlethal) };
-        int environment = input.DecayEnvironment ? Hazards.Decay(input.Environment, local, rules.Environment) : input.Environment;
+        int environment = input.DecayEnvironment ? Hazards.DecayValidatedRules(input.Environment, local, rules.Environment) : input.Environment;
         random.Commit(local.State);
         return new(units, level, environment, local.State);
     }

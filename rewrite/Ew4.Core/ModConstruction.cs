@@ -84,9 +84,15 @@ public sealed record ModConstructionRules
             }
         }
     }
-    public ModConstructionRules Copy() => this with { Recruitment = Recruitment?.Select(r => r with { BuildingKinds = r.BuildingKinds?.ToArray(), Scenarios = r.Scenarios.ToArray(), Countries = r.Countries.ToArray(),UnlockAny=r.UnlockAny.ToArray() }).ToArray(), BuilderProfiles = BuilderProfiles.ToArray(), Buildings = Buildings.ToDictionary(p => p.Key,
+    public ModConstructionRules Copy()
+    {
+        var copy = this with { Recruitment = Recruitment?.Select(r => r with { BuildingKinds = r.BuildingKinds?.ToArray(), Scenarios = r.Scenarios.ToArray(), Countries = r.Countries.ToArray(),UnlockAny=r.UnlockAny.ToArray() }).ToArray(), BuilderProfiles = BuilderProfiles.ToArray(), Buildings = Buildings.ToDictionary(p => p.Key,
         p => p.Value with { Scenarios = p.Value.Scenarios.ToArray(), Levels = p.Value.Levels.Select(l => l with { }).ToArray(),
             Recruitment = p.Value.Recruitment.Select(r => r with { BuildingKinds = r.BuildingKinds?.ToArray(), Scenarios = r.Scenarios.ToArray(), Countries = r.Countries.ToArray(),UnlockAny=r.UnlockAny.ToArray() }).ToArray() }, StringComparer.Ordinal) };
+        if (RoundPlanningContext.Current is { } round)
+            round.ProductionFacts.ConstructionCopied(this, copy, round.Versions);
+        return copy;
+    }
 }
 
 public static class WorldConstruction

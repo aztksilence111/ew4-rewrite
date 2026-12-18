@@ -21,6 +21,7 @@ from shapely.ops import nearest_points, unary_union
 
 import build_eastasia as geo
 import eastasia_relief
+import eastasia_relief_coast
 import eastasia_settlements
 import eastasia_crossings
 import eastasia_additions
@@ -299,6 +300,12 @@ def map_resources(image,data,placements):
     translations=json.loads((REPORT/'city_names.json').read_text(encoding='utf-8'))
     city_names={str(c['cell']):dict(name=c['name'],zh=c['name'],en=translations['byCityId'].get(str(c['city_id']),translations['names'][c['name']])) for c in placements}
     manifest['maps']['eastasia']=dict(width=image.width,height=image.height,pixelRatio=1,tiles=tiles,overlays=overlays,labels=labels,cityNames=city_names)
+    def write_relief(name, payload):
+        target = OUT / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+    eastasia_relief_coast.apply(manifest, lambda name: (OUT / name).read_bytes() if (OUT / name).exists() else (BASE / name).read_bytes(),
+                               write_relief, Image.open(REPORT / 'land_mask.png'))
     manifest['strings']['text_conquest_age_7']='东亚地图检查'
     manifest['strategic']['conquest7']=dict(name='conquest 7',file='conquest7.btl',map='3',hide='0',centerx='284',centery='160',scale='1',age='',agex='0',agey='0')
     write_json(OUT/'client/manifest.json',manifest)

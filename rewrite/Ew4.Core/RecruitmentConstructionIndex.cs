@@ -19,6 +19,9 @@ internal sealed class RecruitmentConstructionIndex
             .GroupBy(p => p.Offer.Profile, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Select(p => (p.Kind, p.Offer.Id, p.Offer.MinimumLevel)).ToArray(), StringComparer.Ordinal);
     }
+    private RecruitmentConstructionIndex(ModConstructionRules copy, RecruitmentConstructionIndex origin)
+    { source = copy; profiles = origin.profiles; }
+    internal RecruitmentConstructionIndex ForCopy(ModConstructionRules copy) => new(copy, this);
     internal bool TryAllowed(ModConstructionRules rules, string profile, string offer, CellState site, out bool allowed)
     {
         allowed = false;

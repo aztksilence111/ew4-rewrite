@@ -47,9 +47,12 @@ for entry in runtime:
     output=target/"rewrite"/entry["path"]
     output.parent.mkdir(parents=True,exist_ok=True)
     # Restore exactly the input bytes, including their authenticated newline style.
-    text=source.read_text(encoding="utf-8-sig")
-    candidates=[text.encode(),text.replace("\n","\r\n").encode()]
-    candidates += [b"\xef\xbb\xbf"+value for value in candidates]
+    if source.suffix == ".dll":
+        candidates=[source.read_bytes()]
+    else:
+        text=source.read_text(encoding="utf-8-sig")
+        candidates=[text.encode(),text.replace("\n","\r\n").encode()]
+        candidates += [b"\xef\xbb\xbf"+value for value in candidates]
     data=next(value for value in candidates if hashlib.sha256(value).hexdigest()==entry["sha256"])
     output.write_bytes(data)
 for project in ("Ew4.Mods","Ew4.Web"):

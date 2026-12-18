@@ -1,4 +1,4 @@
-#map-view-controls{position:absolute;right:calc(var(--corner-inset) + 20px * var(--battle-scale) + 6px);top:var(--corner-inset);width:20px;height:20px;transform:scale(var(--battle-scale));transform-origin:right top;z-index:3}
+#map-view-controls{position:absolute;right:calc(var(--screen-safe-right,0px) + var(--corner-inset) + 20px * var(--battle-scale) + 6px);top:calc(var(--screen-safe-top,0px) + var(--corner-inset));width:20px;height:20px;transform:scale(var(--battle-scale));transform-origin:right top;z-index:3}
 #play .map-mode-button{position:relative;display:block;width:20px;height:20px;min-width:0;min-height:0;aspect-ratio:1;border:0;padding:0;background:none;cursor:pointer;touch-action:manipulation}
 .map-mode-button img{display:block;width:100%;height:100%;pointer-events:none}
 .map-mode-button:active img{filter:brightness(.8)}.map-mode-button:focus-visible{outline:1px solid #ddd;outline-offset:1px}

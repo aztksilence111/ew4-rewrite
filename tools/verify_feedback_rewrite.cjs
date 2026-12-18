@@ -92,7 +92,7 @@ async function main(){
     check(await page.evaluate(o=>!stageIntroOpen&&state.dialogue===o.dialogue&&state.revision===o.revision&&!document.getElementById('dialogue').hidden,opening),'closing briefing preserves dialogue and revision');
     await api('save',{slot:0,mode:1});
     const slot=JSON.parse(await fs.readFile(path.join(profile,'saves/mode-1/slot-0.json'),'utf8'));
-    const catalog=await api('catalog'),session=JSON.parse(Buffer.from(slot.session,'base64'));
+    const catalog=await api('catalog'),session=typeof slot.session==='string'?JSON.parse(Buffer.from(slot.session,'base64')):slot.session;
     const fixtureScores=Object.fromEntries(Object.keys(catalog.presentations).filter(id=>id!=='campaign1_01').map((id,i)=>[id,i%5+1]));
     session.payload.account.campaignStars=fixtureScores;session.payload.account.unlockedCampaigns=Object.keys(catalog.presentations);
     session.payload.account.revision++;session.payload.battleId='feedback-fix-win-'+Date.now();session.payload.battleResult=null;

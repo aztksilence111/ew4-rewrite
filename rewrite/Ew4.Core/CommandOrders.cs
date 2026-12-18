@@ -82,7 +82,7 @@ public sealed record CommandOrder
 public sealed record OrderGrant(string Skill, string Instance, string Source, string Owner, string? Commander,
     int Round, int Cell, string? Enemy = null, int EnemyCell = -1, int Uses = 0, string? RecipientCommander = null, long Epoch = 0,
     bool Pending = false, string? Auxiliary = null, int Stage = 0, int Branch = -1,
-    string[]? Participants = null, int[]? Positions = null, string? Plan = null, int Lifetime = 1, bool MarkerOnly = false);
+    IReadOnlyList<string>? Participants = null, IReadOnlyList<int>? Positions = null, string? Plan = null, int Lifetime = 1, bool MarkerOnly = false);
 
 public sealed record OrderCombatBonus(double Attack = 0, double Defense = 0, double CounterAttack = 0, double CounterDefense = 0,
     double GenericAttack = 0, double GenericDefense = 0, bool SuppressCounter = false, bool IgnoreEvasion = false,
@@ -95,7 +95,25 @@ public static partial class CommandOrders
 {
     public static readonly string[] Modes = { "grant", "heal", "morale", "swap", "reactivate", "assault", "guard", "plan", "summon", "income", "discount", "followup" };
     private static int Distance(WorldState w, int a, int b) => new HexMap(w.Width, w.Height).Distance(a, b);
-    private static UnitState? Unit(WorldState w, string? id) => w.Units.FirstOrDefault(u => u.Id == id);
+    private static UnitState? Unit(WorldState w, string? id) => FrozenWorldUnits.Find(w.Units, id);
+    private static IEnumerable<UnitState> NearbyUnits(WorldState w, int cell, int radius)
+    {
+        if (PlanningScope.ExistingQueries(w) is { HasNearbyIndexes: true } queries)
+        {
+            RuleMetrics.Count("orders.localUnitQueries");
+            return queries.Nearby(new HexMap(w.Width, w.Height), cell, radius, true);
+        }
+        return w.Units.Where(unit => Distance(w, unit.Cell, cell) <= radius);
+    }
+    internal static bool HasNearbyBuilding(WorldState w, UnitState unit, string kind, int radius)
+    {
+        foreach (int cell in new HexMap(w.Width, w.Height).Within(unit.Cell, radius, true))
+        {
+            RuleMetrics.Count("orders.localBuildingCells");
+            if (w.Cells[cell].Owner == unit.Owner && w.Cells[cell].BuildingKind == kind) return true;
+        }
+        return false;
+    }
     private static int EnemyCell(WorldState w, string? id) => id?.StartsWith("cell.", StringComparison.Ordinal) == true
         && int.TryParse(id.AsSpan(5), out int cell) ? cell : Unit(w, id)?.Cell ?? -1;
     public static string[] EnemyTargets(WorldState w, UnitState source, ExtensionSkill skill) => skill.Order?.Plan is "op_recruit" or "op_sabotage"
@@ -117,11 +135,18 @@ public static partial class CommandOrders
     private static long Epoch(WorldState w, string owner) => w.ExtensionState.GetValueOrDefault("orders/turn/" + owner);
     private static WorldState Set(WorldState w, UnitState u, string suffix, long value)
     {
-        var state = w.ExtensionState.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
-        state[Key(u, suffix)] = value;
-        return w with { ExtensionState = state };
+        return PlanningScope.WithExtensionValue(w, Key(u, suffix), value);
     }
-    private static WorldState Replace(WorldState w, UnitState u) => w with { Units = w.Units.Select(t => t.Id == u.Id ? u : t).ToArray() };
+    private static WorldState Replace(WorldState w, UnitState u)
+    {
+        if (w.Units is FrozenWorldUnits) u = FrozenWorldUnits.Own(u);
+        var old = w.Units is FrozenWorldUnits frozen && frozen.TryUnit(u.Id, out var known) ? known : null;
+        var next = w with { Units = FrozenWorldUnits.Replace(w.Units, u.Id, u) };
+        if (old != null)
+            RoundPlanningContext.Current?.Writes.Unit(w, next, old, u, UnitWrite.Action | UnitWrite.Combat | UnitWrite.Orders
+                | (old.Cell != u.Cell || old.Owner != u.Owner ? UnitWrite.Position : UnitWrite.None));
+        return next;
+    }
     private static double Health(UnitState u) => (double)u.Combatant.Health / u.Combatant.MaximumHealth;
     public static void Validate(ExtensionSkill s, int api)
     {
@@ -174,10 +199,10 @@ public static partial class CommandOrders
         "engineer" => u.Combatant.Profile.Traits.Contains("engineer"),
         "own" => OwnSite(w, u), "city" => w.Cells[u.Cell].BuildingKind == "city" && OwnSite(w, u),
         "settled" => OwnSite(w, u) && Get(w, u, "last_cell") == u.Cell + 1 && Get(w, u, "last_round") == w.Round - 1,
-        "city_near" => Enumerable.Range(0, w.Cells.Count).Any(i => w.Cells[i].Owner == u.Owner && w.Cells[i].BuildingKind == "city" && Distance(w, i, u.Cell) <= 1),
-        "city_two" => Enumerable.Range(0, w.Cells.Count).Any(i => w.Cells[i].Owner == u.Owner && w.Cells[i].BuildingKind == "city" && Distance(w, i, u.Cell) <= 2),
-        "port_two" => Enumerable.Range(0, w.Cells.Count).Any(i => w.Cells[i].Owner == u.Owner && w.Cells[i].BuildingKind == "port" && Distance(w, i, u.Cell) <= 2),
-        "port_near" => Enumerable.Range(0, w.Cells.Count).Any(i => w.Cells[i].Owner == u.Owner && w.Cells[i].BuildingKind == "port" && Distance(w, i, u.Cell) <= 1),
+        "city_near" => HasNearbyBuilding(w, u, "city", 1),
+        "city_two" => HasNearbyBuilding(w, u, "city", 2),
+        "port_two" => HasNearbyBuilding(w, u, "port", 2),
+        "port_near" => HasNearbyBuilding(w, u, "port", 1),
         "airport" => w.Cells[u.Cell].BuildingKind == "airfield" && OwnSite(w, u),
         "no_building" => w.Cells[u.Cell].BuildingKind == null,
         "damaged" => u.Combatant.Health < u.Combatant.MaximumHealth,
@@ -228,7 +253,7 @@ public static partial class CommandOrders
     };
 
     private static IEnumerable<UnitState> Select(WorldState w, UnitState source, OrderSelector s) =>
-        w.Units.Where(u => Distance(w, source.Cell, u.Cell) <= s.Radius && Matches(w, source, u, s))
+        NearbyUnits(w, source.Cell, s.Radius).Where(u => Matches(w, source, u, s))
             .OrderBy(u => s.Sort == "morale" ? u.Morale.Effective : s.Sort == "training" ? int.TryParse(u.Veterancy, out int v) ? v : 0
                 : s.Sort == "distance" ? Distance(w, source.Cell, u.Cell) : Health(u))
             .ThenBy(u => u.Combatant.Health).ThenBy(u => u.Id, StringComparer.Ordinal).Take(s.Count);
@@ -380,10 +405,27 @@ public static partial class CommandOrders
         && (g.Plan!="op_entrench" || g.Cell==u.Cell)
         && (g.Pending || g.Enemy == null || g.Plan == "city_direction" && EnemyCell(w, g.Enemy) == g.EnemyCell
             || Unit(w, g.Enemy) is { } enemy
-            && (g.Plan == "naval_block" ? Distance(w, g.Positions is {Length:>0}?g.Positions[0]:g.Cell, enemy.Cell) <= 3 : enemy.Cell == g.EnemyCell));
+            && (g.Plan == "naval_block" ? Distance(w, g.Positions is {Count:>0}?g.Positions[0]:g.Cell, enemy.Cell) <= 3 : enemy.Cell == g.EnemyCell));
 
-    public static WorldState Prune(WorldState w, RuleEventBus bus) => w with { Units = w.Units.Select(u =>
-        u.Orders.Count == 0 ? u : u with { Orders = u.Orders.Where(g => Live(w, u, g, bus)).ToArray() }).ToArray() };
+    public static WorldState Prune(WorldState w, RuleEventBus bus)
+    {
+        var changed = new List<UnitState>();
+        foreach (var unit in FrozenWorldUnits.Grants(w.Units, "orders"))
+        {
+            List<OrderGrant>? live = null;
+            for (int j = 0; j < unit.Orders.Count; j++)
+            {
+                var grant = unit.Orders[j];
+                if (Live(w, unit, grant, bus)) { live?.Add(grant); continue; }
+                if (live != null) continue;
+                live = new(unit.Orders.Count - 1);
+                for (int k = 0; k < j; k++) live.Add(unit.Orders[k]);
+            }
+            if (live == null) continue;
+            changed.Add(unit with { Orders = live.ToArray() });
+        }
+        return changed.Count == 0 ? w : w with { Units = FrozenWorldUnits.ReplaceMany(w.Units, changed) };
+    }
 
     private static bool CombatCondition(WorldState w, UnitState source, UnitState u, UnitState enemy, string c, bool main) => c switch
     {
@@ -411,13 +453,13 @@ public static partial class CommandOrders
         "enemy_low" => Health(enemy) < .5,
         "enemy_healthy" => Health(enemy) >= .5,
         "enemy_low_morale" => enemy.Morale.Effective < 0,
-        "enemy_isolated" => !w.Units.Any(t => t.Id != enemy.Id && t.Owner == enemy.Owner && TacticalSkills.Ground(w, t) && Distance(w, t.Cell, enemy.Cell) <= 1),
+        "enemy_isolated" => !NearbyUnits(w, enemy.Cell, 1).Any(t => t.Id != enemy.Id && t.Owner == enemy.Owner && TacticalSkills.Ground(w, t)),
         "enemy_mountain_forest" => w.Cells[enemy.Cell].DefenseTerrain is "mountain" or "forest",
         "enemy_forest_fort" => w.Cells[enemy.Cell].DefenseTerrain == "forest" || Category(w, enemy) == "fort",
-        "flanking" => w.Units.Any(t => t.Id != u.Id && t.Owner == u.Owner && TacticalSkills.Ground(w, t) && Distance(w, t.Cell, enemy.Cell) == 1),
-        "two_flanking" => w.Units.Count(t => t.Id != u.Id && t.Owner == u.Owner && TacticalSkills.Mobile(w, t) && Distance(w, t.Cell, enemy.Cell) == 1) >= 2,
-        "infantry_flanking" => w.Units.Any(t => t.Id != u.Id && t.Owner == u.Owner && Category(w, t) == "infantry" && Distance(w, t.Cell, enemy.Cell) == 1),
-        "other_type_flanking" => w.Units.Any(t => t.Id != u.Id && t.Owner == u.Owner && Category(w, t) != Category(w, u) && Category(w, t) is "infantry" or "artillery" && Distance(w, t.Cell, enemy.Cell) == 1),
+        "flanking" => NearbyUnits(w, enemy.Cell, 1).Any(t => t.Id != u.Id && t.Owner == u.Owner && TacticalSkills.Ground(w, t) && Distance(w, t.Cell, enemy.Cell) == 1),
+        "two_flanking" => NearbyUnits(w, enemy.Cell, 1).Count(t => t.Id != u.Id && t.Owner == u.Owner && TacticalSkills.Mobile(w, t) && Distance(w, t.Cell, enemy.Cell) == 1) >= 2,
+        "infantry_flanking" => NearbyUnits(w, enemy.Cell, 1).Any(t => t.Id != u.Id && t.Owner == u.Owner && Category(w, t) == "infantry" && Distance(w, t.Cell, enemy.Cell) == 1),
+        "other_type_flanking" => NearbyUnits(w, enemy.Cell, 1).Any(t => t.Id != u.Id && t.Owner == u.Owner && Category(w, t) != Category(w, u) && Category(w, t) is "infantry" or "artillery" && Distance(w, t.Cell, enemy.Cell) == 1),
         "first_against_target" => !w.ExtensionState.ContainsKey("orders/hit/" + u.Owner + "/" + enemy.Id + "/infantry/" + w.Round),
         "other_type_hit" => w.ExtensionState.ContainsKey("orders/hit/" + u.Owner + "/" + enemy.Id + "/" + (Category(w, u) == "artillery" ? "infantry" : "artillery") + "/" + w.Round),
         "infantry_hit" => w.ExtensionState.ContainsKey("orders/hit/" + u.Owner + "/" + enemy.Id + "/infantry/" + w.Round),
@@ -427,7 +469,10 @@ public static partial class CommandOrders
     public static OrderCombatBonus Resolve(WorldState w, UnitState u, UnitState enemy, bool main, RuleEventBus bus)
     {
         var bonuses = new List<(ExtensionSkill Skill, CommandOrder Rule)>();
-        foreach (var source in w.Units.Where(t => t.Owner == u.Owner || bus.PresetCrossFactionEnabled))
+        var sources = PlanningScope.ExistingQueries(w) is { HasNearbyIndexes: true } && (bus.Scripts == null || bus.Scripts.SupportsPlanningQueries)
+            ? NearbyUnits(w, u.Cell, bus.MaximumCombatOrderRadius).Where(source => bus.PresetCrossFactionEnabled || source.Owner == u.Owner)
+            : w.Units.Where(source => bus.PresetCrossFactionEnabled || source.Owner == u.Owner);
+        foreach (var source in sources)
             foreach (var (skill, _, r, _) in BoundRules(source, bus).Where(p => p.Rule.Event == "combat"))
             {
                 if (source.Owner != u.Owner && (!(skill.Preset != null || skill.Presets.Count > 0) || !r.Recipients.Allied)) continue;
@@ -468,11 +513,10 @@ public static partial class CommandOrders
     public static WorldState EndTurn(WorldState w, string owner, RuleEventBus bus)
     {
         if (!bus.OrdersEnabled) return w;
-        foreach (var u in w.Units.Where(t => t.Owner == owner))
+        foreach (var u in FrozenWorldUnits.OwnedBy(w.Units, owner))
         {
-            w = Set(w, u, "last_cell", u.Cell + 1); w = Set(w, u, "last_round", w.Round);
-            w = Set(w, u, "last_moved", u.MovedThisTurn ? 1 : 0);
-            w = Set(w, u, "last_end", w.Revision + 1);
+            w = PlanningScope.WithExtensionValues(w, (Key(u, "last_cell"), u.Cell + 1), (Key(u, "last_round"), w.Round),
+                (Key(u, "last_moved"), u.MovedThisTurn ? 1 : 0), (Key(u, "last_end"), w.Revision + 1));
             w = EndPlans(w, u, bus);
             var latest = Unit(w, u.Id)!;
             if (latest.OrderMorale.Any(m => m.EndEpoch <= Epoch(w, owner)))
@@ -480,20 +524,18 @@ public static partial class CommandOrders
         }
         return w;
     }
-    public static WorldState StartTurn(WorldState w, string owner, RuleEventBus bus)
+    public static WorldState StartTurn(WorldState w, string owner, RuleEventBus bus, bool pruneGlobal = true)
     {
         if (!bus.OrdersEnabled) return w;
         if (w.ExtensionState.GetValueOrDefault("orders/started/" + owner) == w.Round) return w;
-        var epochs = w.ExtensionState.ToDictionary(p => p.Key, p => p.Value);
-        epochs["orders/turn/" + owner] = Epoch(w, owner) + 1;
-        epochs["orders/started/" + owner] = w.Round;
-        w = w with { ExtensionState = epochs };
-        w = Prune(w, bus);
+        w = PlanningScope.WithExtensionValues(w, ("orders/turn/" + owner, Epoch(w, owner) + 1),
+            ("orders/started/" + owner, w.Round));
+        if (pruneGlobal) w = Prune(w, bus);
         var snapshot = w;
-        foreach (var old in snapshot.Units.Where(t => t.Owner == owner))
+        foreach (var old in FrozenWorldUnits.OwnedBy(snapshot.Units, owner))
         {
-            w = Set(w, old, "attacks", 0); w = Set(w, old, "defenses", 0);
-            w=Set(w,old,"air_defenses",0); w=Set(w,old,"kills",0);
+            w = PlanningScope.WithExtensionValues(w, (Key(old, "attacks"), 0), (Key(old, "defenses"), 0),
+                (Key(old, "air_defenses"), 0), (Key(old, "kills"), 0));
             w = StartPlans(w, old, bus);
             foreach (var (skill, slot, r, branch) in BoundRules(old, bus).Where(p => p.Rule.Event == "start"))
             {
@@ -509,33 +551,38 @@ public static partial class CommandOrders
             }
         }
         w=OperationStart(w,owner,bus);
-        return w with { Units = w.Units.Select(u => u.OrderMorale.Count == 0 ? u : RefreshOrderMorale(w, u)).ToArray() };
+        return w with { Units = FrozenWorldUnits.ReplaceMany(w.Units,
+            FrozenWorldUnits.Grants(w.Units, "morale").Select(u => RefreshOrderMorale(w, u))) };
     }
 
     public static WorldState AfterBattle(WorldState before, WorldState w, string attacker, string defender, RuleEventBus bus, bool counterattack = false)
     {
         var a = Unit(before, attacker)!; var d = Unit(before, defender)!;
-        var counters = w.ExtensionState.ToDictionary(p => p.Key, p => p.Value);
-        counters["orders/hit/" + a.Owner + "/" + d.Id + "/" + Category(before, a) + "/" + w.Round] = 1;
-        w = w with { ExtensionState = counters };
+        // No rule observes the bookkeeping keys until the grant loop below.
+        // Preserve their insertion order while committing shared pages once.
+        var counters = new List<(string Key, long Value)>(16)
+        { ("orders/hit/" + a.Owner + "/" + d.Id + "/" + Category(before, a) + "/" + w.Round, 1) };
+        void Counter(UnitState unit, string suffix, long value) => counters.Add((Key(unit, suffix), value));
         if (Unit(w, a.Id) is { } sa)
         {
-            w = Set(w, sa, "attacks", Get(before, a, "attacks") + 1);
-            if (Unit(w,d.Id)==null) w=Set(w,sa,"kills",Get(before,a,"kills")+1);
-            if (Category(before, d) == "air") w = Set(w, sa, "air_attack_round", w.Round);
-            if (Category(before, d) == "air" && Unit(w, d.Id) == null) { w = Set(w, sa, "air_kill_round", w.Round); w = Set(w, sa, "air_kill_cell", d.Cell + 1); }
-            if (Category(before, d) == "naval") w = Set(w, sa, "naval_attack_round", w.Round);
-            if (Unit(w, d.Id) != null && (Category(before, d) == "fort" || before.Cells[d.Cell].BuildingKind == "city")) w = Set(w, sa, "siege_round", w.Round);
-            if (Unit(w, d.Id) == null && before.Cells[d.Cell].BuildingKind == "city") w = Set(w, sa, "city_kill_round", w.Round);
+            Counter(sa, "attacks", Get(before, a, "attacks") + 1);
+            if (Unit(w,d.Id)==null) Counter(sa,"kills",Get(before,a,"kills")+1);
+            if (Category(before, d) == "air") Counter(sa, "air_attack_round", w.Round);
+            if (Category(before, d) == "air" && Unit(w, d.Id) == null) { Counter(sa, "air_kill_round", w.Round); Counter(sa, "air_kill_cell", d.Cell + 1); }
+            if (Category(before, d) == "naval") Counter(sa, "naval_attack_round", w.Round);
+            if (Unit(w, d.Id) != null && (Category(before, d) == "fort" || before.Cells[d.Cell].BuildingKind == "city")) Counter(sa, "siege_round", w.Round);
+            if (Unit(w, d.Id) == null && before.Cells[d.Cell].BuildingKind == "city") Counter(sa, "city_kill_round", w.Round);
         }
         if (Unit(w, d.Id) is { } sd)
         {
-            w = Set(w, sd, "defenses", Get(before, d, "defenses") + 1);
-            w = Set(w, sd, "received_round", w.Round);
-            w = Set(w, sd, "received_revision", w.Revision + 1);
-            if (WorldUnitLayers.Air(before, a)) w = Set(w, sd, "air_defenses", Get(before, d, "air_defenses") + 1);
-            if (TacticalSkills.Mobile(before, a)) w = Set(w, sd, "attacker." + a.Id, w.Revision + 1);
+            Counter(sd, "defenses", Get(before, d, "defenses") + 1);
+            Counter(sd, "received_round", w.Round);
+            Counter(sd, "received_revision", w.Revision + 1);
+            if (WorldUnitLayers.Air(before, a)) Counter(sd, "air_defenses", Get(before, d, "air_defenses") + 1);
+            if (TacticalSkills.Mobile(before, a)) Counter(sd, "attacker." + a.Id, w.Revision + 1);
         }
+        w = PlanningScope.WithExtensionValues(w, counters.ToArray());
+        RuleMetrics.Count("orders.afterBattle.bookkeepingCommits");
         foreach (var old in new[] { a, d })
         {
             if (Unit(w, old.Id) is not { } u) continue;

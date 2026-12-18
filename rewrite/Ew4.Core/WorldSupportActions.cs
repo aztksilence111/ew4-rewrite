@@ -81,13 +81,22 @@ public static class WorldSupportActions
         var funds = faction.Resources;
         if (funds.Money < cost.Money || funds.Industry < cost.Industry || funds.Food < cost.Food)
             throw new RuleViolation("purchase.resources", "Insufficient purchase resources");
-        var next = (state with
+        var old = FrozenWorldUnits.Find(state.Units, unit.Id)!;
+        var next = state with
         {
             Factions = state.Factions.Select(f => f.Id == faction.Id ? f with { Resources = new(funds.Money-cost.Money, funds.Industry-cost.Industry, funds.Food-cost.Food) } : f).ToArray(),
-            Units = state.Units.Select(u => u.Id == unit.Id ? unit : u).ToArray(),
-            Cells = updatedCell == null ? state.Cells : state.Cells.Select((c, i) => i == unit.Cell ? updatedCell : c).ToArray(),
+            Units = FrozenWorldUnits.Replace(state.Units, unit.Id, unit),
+            Cells = updatedCell == null ? state.Cells : FrozenWorldCells.SetSiteValue(state.Cells, unit.Cell, updatedCell),
             Revision = checked(state.Revision + 1)
-        }).Copy();
+        };
+        if (RoundPlanningContext.Current is { } round)
+        {
+            round.Writes.Unit(state, next, old, FrozenWorldUnits.Find(next.Units, unit.Id)!, UnitWrite.Action | UnitWrite.Combat
+                | (old.Transport != unit.Transport ? UnitWrite.Position : UnitWrite.None));
+            round.Writes.Faction(state, next, faction.Id);
+            if (updatedCell != null) round.Writes.Sites(state, next, unit.Cell);
+        }
+        if (!PlanningScope.CanRetainOwnedState(state, null)) next = next.Copy();
         next.Validate();
         return new(next, new[] { new WorldNotice(notice, unit.Id, unit.Cell) });
     }

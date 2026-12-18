@@ -64,15 +64,79 @@ public static class ScenarioFactions
         string? templateId = Template(world, effect);
         var template = templateId == null ? new FactionState() : world.Factions.SingleOrDefault(f => f.Id == templateId)
             ?? throw new RuleViolation("scenario.faction_missing", "Unknown faction template");
-        var created = template with { Id = effect.Faction, Name = effect.Name!, Camp = effect.Camp!, Human = false, Defeated = false,
+        var created = template with { Id = effect.Faction, Name = effect.Name!, Camp = effect.Camp!, Human = false, Defeated = false, AiGroupId = null, AiEarlyStartedRound = 0,
             HomelandBuildings = null,
             Capital = effect.Capital is int capital ? new(capital) : null,
             Appearance = Appearance(template.Appearance, effect),
             Resources = effect.InitialResources ?? new(0, 0, 0), Shortage = 0, Kills = new Dictionary<string, long>(), TurnUses = new Dictionary<string, int>(),
+            TurnSummary = null,
             IncomeBonus = effect.Income?.Apply(template.IncomeBonus) ?? template.IncomeBonus,
             Recruitment = (effect.Recruitment ?? template.Recruitment).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),
             Survival = template.Survival with { ExcludedBuildings = template.Survival.ExcludedBuildings.ToArray() } };
         return world with { Factions = world.Factions.Append(created).ToArray() };
+    }
+
+    internal static WorldState Merge(WorldState world, string source, string target)
+    {
+        var from = world.Factions.Single(f => f.Id == source);
+        var into = world.Factions.Single(f => f.Id == target);
+        if (source == target || into.Defeated || !WorldDiplomacy.Allied(world, source, target))
+            throw new RuleViolation("scenario.merge", "Faction merger requires distinct allied factions and a live recipient");
+        var cores = DemandDiplomacy.CoreCells(world, source).Union(DemandDiplomacy.CoreCells(world, target)).ToArray();
+        var uses = into.TurnUses.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        foreach (var p in from.TurnUses) uses[p.Key] = checked(uses.GetValueOrDefault(p.Key) + p.Value);
+        var kills = into.Kills.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        foreach (var p in from.Kills) kills[p.Key] = checked(kills.GetValueOrDefault(p.Key) + p.Value);
+        var recruitment = from.Recruitment.Concat(into.Recruitment).GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Last().Value);
+        var next = world with {
+            Cells = world.Cells.Select(c => c.Owner == source ? c with { Owner = target } : c).ToArray(),
+            Units = world.Units.Select(u => u.Owner == source ? u with { Owner = target } : u).ToArray(),
+            Commanders = world.Commanders.Select(c => c.Owner == source ? c with { Owner = target } : c).ToArray(),
+            Factions = world.Factions.Select(f => f.Id == source ? f with { Defeated = true, Human = false, Resources = new(0, 0, 0) }
+                : f.Id == target ? f with { Human = f.Human || from.Human, PlayerAi = from.Human ? from.PlayerAi : f.PlayerAi,
+                    TurnSummary = world.ActiveFaction == source ? from.TurnSummary : f.TurnSummary,
+                    Resources = new(checked(f.Resources.Money + from.Resources.Money), checked(f.Resources.Industry + from.Resources.Industry), checked(f.Resources.Food + from.Resources.Food)),
+                    TurnUses = uses, Kills = kills, Recruitment = recruitment } : f).ToArray(),
+            ScenarioPlayerFaction = world.ScenarioPlayerFaction == source ? target : world.ScenarioPlayerFaction,
+            ActiveFaction = world.ActiveFaction == source ? target : world.ActiveFaction
+        };
+        if (world.ActiveFaction == source)
+        {
+            var order = next.Factions.ToList();
+            var recipient = order.Single(f => f.Id == target);
+            order.Remove(recipient);
+            order.Insert(order.FindIndex(f => f.Id == source), recipient);
+            next = next with { Factions = order.ToArray() };
+        }
+        next = DemandDiplomacy.SetHomeland(next, target, cores);
+        return CommandOrders.SitesChanged(world, next);
+    }
+
+    internal static WorldState HandoverTerritory(WorldState world, string owner, ScenarioEffect effect)
+    {
+        var recipient = world.Factions.Single(f => f.Id == owner);
+        if (recipient.Defeated) throw new RuleViolation("scenario.handover", "Territorial recipient must be active");
+        var factions = world.Factions.ToDictionary(f => f.Id);
+        var occupied = WorldUnitLayers.Surface(world).GroupBy(u => u.Cell).ToDictionary(g => g.Key, g => g.ToArray());
+        var map = new HexMap(world.Width, world.Height);
+        var transferred = new HashSet<int>();
+        foreach (int cell in effect.Cells)
+        {
+            var site = world.Cells[cell];
+            if (site.Owner == null || site.Owner == owner || site.Terrain.Sea || !site.Terrain.CanTraverse()) continue;
+            bool allied = WorldDiplomacy.Allied(world, site.Owner, owner);
+            if (site.Owner != effect.ExpectedOwner && !allied || allied && factions[site.Owner].Human && !recipient.Human) continue;
+            if (occupied.TryGetValue(cell, out var guards) && guards.Any(u => !WorldDiplomacy.Allied(world, u.Owner, owner))) continue;
+            bool fortified = false;
+            for (int d = -1; d < 6; d++)
+            {
+                int n = d < 0 ? cell : map.Neighbor(cell, d);
+                if (n < 0 || world.Jurisdictions != null && world.Jurisdictions.CellCenters[n] != world.Jurisdictions.CellCenters[cell]) continue;
+                if (occupied.TryGetValue(n, out var nearby) && nearby.Any(u => u.Combatant.Profile.Category == "fort" && !WorldDiplomacy.Allied(world, u.Owner, owner))) { fortified = true; break; }
+            }
+            if (!fortified) transferred.Add(cell);
+        }
+        return CommandOrders.SitesChanged(world, world with { Cells = world.Cells.Select((c, i) => transferred.Contains(i) ? c with { Owner = owner } : c).ToArray() });
     }
 
     internal static WorldState Revive(WorldState world, string owner)

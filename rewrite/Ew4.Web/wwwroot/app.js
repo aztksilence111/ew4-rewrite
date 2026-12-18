@@ -33,7 +33,7 @@ const movementDiagnostics=window.Ew4PerformanceReport?new Ew4MovementDiagnostics
     elapsedMs:performance.now()-performanceLog.turn.started,status:'in-progress',at:new Date().toISOString()}]:[])],
   experience:()=>performanceLog.records,
   context:()=>({screen:$('play').hidden?'menu':!$('pause').hidden?'pause':diplomacyUi.opened?'diplomacy':'battle',
-    scenario:state?.scenario,round:state?.round,playerFaction:state?.playerFaction,activeFaction:state?.activeFaction,
+    scenario:state?.scenario,round:state?.round,playerFaction:state?.playerFaction,activeFaction:state?.activeFaction,processingFaction:state?.processingFaction,
     revision:state?.revision,fast:fastSkipping(),busy,aiRunning,zoom:view.zoom,
     playerAiEnabled:state?.playerAi?.enabled??false,autoBattle:state?.playerAi?.autoBattle??false,
     autoBattleTurnsRemaining:state?.playerAi?.autoBattleTurnsRemaining??null,endingTurn:state?.playerAi?.endingTurn??false,
@@ -80,7 +80,7 @@ function suspendRendering(){cancelAnimationFrame(renderRequest);renderRequest=0;
 window.ew4SetAppVisible=visible=>{appVisible=visible;music?.setVisible(visible);effects?.setVisible(visible&&!document.hidden);storyPlayer.setVisible(visible);if(visible){battlefieldNeedsFrame=true;requestRender();}else{movementDiagnostics?.stop('background');suspendRendering();}};
 document.addEventListener('visibilitychange',()=>{effects?.setVisible(appVisible&&!document.hidden);if(document.hidden)suspendRendering();else{battlefieldNeedsFrame=true;requestRender();}});
 new MutationObserver(()=>{if(mapInputBlocked())resetMapGesture();requestRender();}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
-for(const event of ['pointerdown','pointermove','pointerup','wheel','input','change','click'])document.addEventListener(event,requestRender,{passive:true});
+for(const event of ['pointerdown','pointerup','wheel','input','change','click'])document.addEventListener(event,requestRender,{passive:true});
 const mapViews=new Ew4MapViews.Controls($('map-view-controls'),requestRender);
 const skillTargeting=new Ew4SkillTargeting.SkillTargeting({host:$('play'),state:()=>state,render:requestRender,action:act,notice,
   blocked:()=>busy||aiRunning||sessionTransition||stageIntroOpen||turnUi.open||aiControl.mode||diplomacyUi.opened||state?.phase!=='Active'||
@@ -97,7 +97,7 @@ const autoBattle=new Ew4AutoBattle.Controls({state:()=>state,busy:()=>busy,trans
   suspend:async()=>{await stopAi();while(busy&&!sessionTransition)await new Promise(resolve=>setTimeout(resolve,25));},
   resume:()=>runAi().catch(e=>notice(e.message)),setup:()=>{aiControl.openPause();$('pause').classList.add('ai-sidebar-expanded');aiControl.fit();pauseObjectives.fit();},
   clearSelection:()=>{resetMapGesture();skillTargeting.close();mapViews.close();closeSingleAction();selectionRequest++;pendingSelection=null;selected=undefined;selection=undefined;resetSelectionActions();$('selection').hidden=true;}});
-const pauseObjectives=new Ew4PauseObjectives.Panel({rpc,state:()=>state,notice,
+const pauseObjectives=new Ew4PauseObjectives.Panel({rpc,state:()=>state,notice,presentation:()=>manifest?.campaignPresentation?.[state?.scenario],
   ready:snapshot=>aiControl.revealPause(snapshot),
   label:value=>manifest?.strings[value]||value,image:name=>uiImage(name,16,16),
   imagePath:name=>Ew4NativeUI.resource(manifest,name)?.file||'',
@@ -120,7 +120,7 @@ const conquestPicker=new Ew4ConquestPicker.Picker($('strategic-map'),{
   requestFrame:requestRender,loadImage,
   blocked:()=>busy||!$('map-faction-confirm').hidden||$('countries').hidden||$('menu').hidden,
   choose:id=>openMapFactionConfirm(id),
-  render:{image,sprite,animation,libraries,loadLibrary,requestFrame:requestRender,
+  render:{image,capturePendingGroundImages,sprite,animation,libraries,loadLibrary,requestFrame:requestRender,
     get manifest(){return manifest;},get imageRevision(){return imageRevision;},get visible(){return !$('countries').hidden;},
     get cityLanguage(){return settings.cityLanguage;},get geographicLanguage(){return settings.geographicLanguage;},
     cityLabelSize:name=>{const layout=originalTextRenderer.layout(name,'font_city_labels_hd');return {width:(layout.width+8)/2,height:(layout.height+10)/2};},
@@ -152,9 +152,18 @@ const menus = new Ew4Menus.Menus({rpc,button,uiImage,countryImage,labels:labelIm
   get portraits(){return window.ew4Portraits;},get manifest(){return manifest;},get catalog(){return catalog;},state:()=>state,refreshCatalog:async()=>{catalog=await rpc('catalog');},tutorialUi,popup:popupOpen,load:(slot,mode)=>load(slot,mode),deploy:(unit,commander)=>act('deploy',{unit,commander}),act,
   updateResources:resources=>{const player=state?.factions.find(f=>f.id===state.playerFaction);if(player){player.resources=resources;refreshResources();}},
   refresh:async()=>{if(state&&!$('play').hidden){await installState(await rpc('action',{op:'state',revision:state.revision}));}},get menuArt(){return menuArt;},closeDetail,acquisitionEffect,particleEffect});
-window.ew4Portraits=new Ew4PortraitGallery.Library({notice,changed:()=>{imageRevision++;requestRender();},panelChanged:()=>menus.refreshCommanderSkinPanel?.(),countryName:id=>catalog?.countries?.[id]?.name||manifest?.strings['name_'+id]||id,original:name=>{const atlas=['princesses_hd','commanders1_hd','commanders2_hd'].find(a=>manifest?.atlases[a]?.[name]);return '/content/ui/'+(atlas?atlas+'/'+name:'image_ui_hd/button_add_generals.png');},updated:()=>{if(menus.data&&!$('hq-screen').hidden)menus.drawRoster();}});
+window.ew4Portraits=new Ew4PortraitGallery.Library({notice,gallery:()=>manifest?.portraitGallery,changed:()=>{imageRevision++;requestRender();},panelChanged:()=>menus.refreshCommanderSkinPanel?.(),countryName:id=>catalog?.countries?.[id]?.name||manifest?.strings['name_'+id]||id,original:name=>{const atlas=['princesses_hd','commanders1_hd','commanders2_hd'].find(a=>manifest?.atlases[a]?.[name]);return '/content/ui/'+(atlas?atlas+'/'+name:'image_ui_hd/button_add_generals.png');},updated:()=>{if(menus.data&&!$('hq-screen').hidden)menus.drawRoster();}});
 window.ew4ItemTextures=new Ew4ItemGallery.Library({notice,original:name=>'/content/ui/image_item_hd/'+encodeURIComponent(name)});
 let chosenScenario, chosenCountry, countryChoices = [], conquestSelectionGeneration=0, showGrid = false, selectedAt = 0;
+let conquestPreviewCache;
+async function loadConquestPreview(scenario){
+  const cached=conquestPreviewCache;
+  if(cached?.scenario===scenario&&cached.manifest===manifest)return cached.value;
+  const content=manifest,value=await rpc('conquest-preview',{scenario});
+  // A preview is immutable for this content set. Keep just the most recent
+  // scenario; reopening selection does not import and transfer the map again.
+  if(manifest===content)conquestPreviewCache={scenario,manifest:content,value};return value;
+}
 const turnUi=new Ew4TurnUI.Turns({
   state:()=>state,get manifest(){return manifest;},rpc,button,detail:detailWindow,close:closeDetail,notice,
   text:(...args)=>originalTextRenderer.element(...args),uiImage,portrait:name=>menus.portrait(name),
@@ -328,7 +337,7 @@ async function rpc(route, args = {}, measurement = null) {
     measurement.steps=result.data?.steps;
     measurement.progressOnly=!!result.data?.progressOnly;
     const progress=result.data?.state??result.data;
-    if(progress&&typeof progress==='object')measurement.progressAfter={revision:progress.revision,activeFaction:progress.activeFaction,
+    if(progress&&typeof progress==='object')measurement.progressAfter={revision:progress.revision,activeFaction:progress.activeFaction,processingFaction:progress.processingFaction,
       playerFaction:progress.playerFaction,round:progress.round,planning:!!result.data?.planning};
     movementDiagnostics.finish(measurement,result.ok?'complete':'error');
   }
@@ -479,7 +488,8 @@ async function chooseScenario(scenario) {
   try {
     conquestPicker.close();$('countries').classList.remove('map-selection');
     closeMapFactionConfirm();
-    const countries = await rpc('countries', {scenario:scenario.id});
+    const [countries,previewState] = await Promise.all([rpc('countries', {scenario:scenario.id}),
+      mapSelection?loadConquestPreview(scenario.id):Promise.resolve(null)]);
     if(generation!==conquestSelectionGeneration)return;
     countryChoices = countries;
     await loadLibrary('strategicmap');
@@ -488,10 +498,9 @@ async function chooseScenario(scenario) {
     if(mapSelection){
       $('country-list').hidden=true;$('confirm-country').hidden=true;
       await menus.transitionPage(()=>{menus.camera=null;$('countries').hidden=false;$('countries').classList.add('map-selection');});
-      const preview=await rpc('conquest-preview',{scenario:scenario.id});
+      const preview=previewState;
       if(generation!==conquestSelectionGeneration)return;
-      await Ew4OriginalUI.prepareText(preview.factions.map(f=>f.name).join(''));
-      await prepareMapFonts(preview);
+      await Promise.all([Ew4OriginalUI.prepareText(preview.factions.map(f=>f.name).join('')),prepareMapFonts(preview)]);
       if(generation!==conquestSelectionGeneration)return;
       await conquestPicker.open(preview);
     }else{
@@ -554,6 +563,7 @@ async function installState(next, center = false, move = null, measurement = nul
   center=center||!!(state&&(state.map!==next.map||state.scenario!==next.scenario||state.width!==next.width||state.height!==next.height||state.playerFaction!==next.playerFaction));
   if(center){effects?.clear();damageNumbers?.clear();facings.clear();deaths.clear();combatMotions.clear();battlefield.releaseScene();sceneResources.begin();libraryLoads.clear();ctx?.resetScene?.();battlefield.resetMotions();battleDialogues.length=0;unitNavigation.reset();}
   const keepUnit=center?null:selected?.id,keepCell=center?null:selection?.cell;
+  if(center){delete $('actions').ew4ActionKey;delete $('actions').ew4ActionScroll;}
   const simpleMove=move&&!center&&next.phase==='Active'&&next.activeFaction===state.activeFaction
     &&!next.combat&&!next.dialogue&&!next.story&&!next.scenarioPopup&&!next.orderReaction
     &&!next.suppliedUnit&&!next.recruited?.length&&next.movements?.length===1&&next.movements[0].unit===move.unit
@@ -878,7 +888,7 @@ function flagSource(faction){
     :'/content/ui/image_flag_hd/'+faction.flag+'1.png';
 }
 function refreshAiProgress(){
-  const active=state.factions.find(f=>f.id===state.activeFaction);
+  const active=state.factions.find(f=>f.id===(state.processingFaction||state.activeFaction));
   $('ai-action').hidden=active.human||state.phase==='Finished'||!!state.dialogue;
   const flag=$('ai-flag'),source=flagSource(active);
   if(flag.getAttribute('src')!==source)flag.src=source;
@@ -1127,9 +1137,11 @@ async function runAiLoop() {
         const batch=await rpc('action',{op:'ai_batch',revision:state.revision,compact:true});
         if(batch.baseRevision!==state.revision)throw Error('回合状态不同步');
         if(batch.progressOnly){
-          const handoff=batch.activeFaction!==state.activeFaction;
-          state={...state,revision:batch.revision,activeFaction:batch.activeFaction};progressOnly=true;
-          if(handoff){refreshAiProgress();await presentAiProgress();}
+          const processingFaction=batch.processingFaction||batch.activeFaction;
+          const handoff=processingFaction!==(state.processingFaction||state.activeFaction);
+          state={...state,revision:batch.revision,activeFaction:batch.activeFaction,processingFaction};progressOnly=true;
+          if(handoff)refreshAiProgress();
+          if(batch.pollAfterMs)await new Promise(resolve=>setTimeout(resolve,batch.pollAfterMs));
           continue;
         }
         const next=batch.state;
@@ -1191,7 +1203,9 @@ async function latestSelection(args,request,measurement=null){
   try{return await flight;}finally{if(selectionFlight===flight)selectionFlight=null;}
 }
 function resetSelectionActions(){
-  const actions=$('actions');actions.removeAttribute('aria-busy');actions.replaceChildren();actions.hidden=true;
+  const actions=$('actions');
+  if(actions.childElementCount)actions.ew4ActionScroll=actions.scrollLeft;
+  actions.removeAttribute('aria-busy');actions.replaceChildren();actions.hidden=true;
 }
 function pendingSelectionActions(cell,source){
   resetSelectionActions();
@@ -1233,6 +1247,7 @@ async function selectCell(cell,restore=false,selectOnly=false,unitId=null,publis
     if (!unitId&&(!target||state.unitLayers) && selection.range.includes(cell)) return act('move', {cell},touchStarted).then(()=>tutorial?.notify({type:'area',cell}));
   }
   const source=state,request=++selectionRequest;
+  const previousActions={key:$('actions').ew4ActionKey,scroll:$('actions').childElementCount?$('actions').scrollLeft:$('actions').ew4ActionScroll||0};
   if(target&&!restore)effects?.sound('sfx_select.wav');
   const measurement=target&&touchStarted!==null?movementDiagnostics.begin('select',touchStarted,movementTestContext()):null;
   if(!restore){pendingSelection={cell,unit:target,state:source};requestRender();}
@@ -1279,6 +1294,12 @@ async function selectCell(cell,restore=false,selectOnly=false,unitId=null,publis
     b.append(Ew4SkillUI.icon(skill,23,uiImage,true));
   }
   $('actions').hidden=!$('actions').childElementCount;
+  const actions=$('actions'),actionKey=JSON.stringify([state.scenario,state.map,state.playerFaction,groundOnly?'ground':target?'unit':'cell',target?.id??cell,
+    [...actions.children].map(b=>[b.dataset.action,b.dataset.tutorialId,b.title])]);
+  // Preserve an unchanged selection after combat; a different unit or action
+  // list must not inherit its old horizontal scroll position.
+  actions.scrollLeft=restore&&actionKey===previousActions.key?previousActions.scroll:0;
+  actions.ew4ActionKey=actionKey;actions.ew4ActionScroll=actions.scrollLeft;
   refreshSelectionControls();
   if(measurement?.status==='pending')movementDiagnostics.selectionReady(measurement,selection);
   requestRender();
@@ -1719,7 +1740,7 @@ function render(time,forceBattlefield=false) {
   const touch=(navigator.maxTouchPoints||0)>0||matchMedia('(pointer: coarse)').matches;
   // Waiting for an AI plan does not animate the battlefield. Keep the existing
   // idle cadence until a delivered movement/combat or camera input needs frames.
-  const active=pointers.size||time<cameraInputUntil||motions.size||arrivals.size||deaths.size||combatMotions.size||effects?.instances.length||damageNumbers?.instances.length;
+  const active=pointers.size||time<cameraInputUntil||(conquestPicker.enabled&&conquestPicker.cameraActive)||motions.size||arrivals.size||deaths.size||combatMotions.size||effects?.instances.length||damageNumbers?.instances.length;
   const interval=touch&&!active?1000/30:0;
   if(!forceBattlefield&&!renderDirty&&time-lastRenderTime<interval-.75){renderRequest=requestAnimationFrame(render);return;}
   // Retain the fractional budget: resetting to each accepted RAF timestamp
@@ -1856,6 +1877,7 @@ canvas.addEventListener('pointermove',e=>{
   const dx=e.clientX-last.x,dy=e.clientY-last.y;pointers.set(e.pointerId,{...last,x:e.clientX,y:e.clientY});
   if(pointers.size===1){view.x-=dx/view.zoom;view.y-=dy/view.zoom;clampView();if(Math.hypot(e.clientX-last.startX,e.clientY-last.startY)>4)dragged=true;}
   else{const[a,b]=[...pointers.values()],distance=Math.hypot(a.x-b.x,a.y-b.y);if(lastDistance)zoom(distance/lastDistance,(a.x+b.x)/2,(a.y+b.y)/2);lastDistance=distance;}
+  requestRender();
 });
 canvas.addEventListener('pointerup',e=>{
   if(mapInputBlocked()){resetMapGesture();return;}

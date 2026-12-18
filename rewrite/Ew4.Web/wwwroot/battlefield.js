@@ -473,7 +473,7 @@
       this.animated=arrowActive||!!this.selection||this.facilityAnimations.length>0||this.visibleUnits.some(u=>badgeAlpha(u,this.state,300)!==1||!this.badgeOnly&&(this.api.effects?.motion(this.api.effects.profile(u.profile,this.factions.get(u.owner)),'ready',1)?.loop===true||this.moraleTransitions.has(u.id)||this.unitMotions.get(u.id)?.playing||u.burning>0||u.category==='fort'&&u.health>0&&u.maxHealth-u.health>=80||flagAnimated(u,this.state)&&this.factions.get(u.owner)?.flag&&!this.factions.get(u.owner)?.flagImage))||
         this.visibleCells.some(({site,cell})=>site.active&&objectiveMarker(site,this.stationed.get(cell)));
       // Grid covers the ground/buildings, while units, flags and portraits stay above it.
-      if(this.previewOnly){this.animated=false;this.staticGround();this.grid();this.labels();this.scheduleCityLabels();return;}
+      if(this.previewOnly){this.animated=false;this.staticGround();this.grid();if(scene.showCityLabels!==false){this.labels();this.scheduleCityLabels();}return;}
       this.staticGround();this.grid();this.facilityEffects();this.objectives();this.units();this.flags();this.unitMarkers();this.labels();this.highlights();this.playerOrders();this.tutorialArrow();this.scheduleCityLabels();this.scheduleUnitMarkers();
     }
     async prewarm(state,map,rect){
@@ -1053,7 +1053,8 @@
         draw.restore();
         this.unitBadge(unit,{x:p.x-13,y:p.y+15},profile,!!death);
         if(unit.transport&&unit.category!=='naval'&&unit.category!=='fort')this.api.sprite('buildings','ship_mark.png',p.x+19,p.y+17);
-        if(unit.burning>0){const fire=this.api.libraries.get('anim_fire'),item=fire?.byName.get(['1','3','2'][unit.burning-1]);if(item){draw.save();draw.globalAlpha=.5;draw.translate(p.x,p.y);this.api.animation(fire,item,time/1000*fire.fps);draw.restore();}}
+        const seaFire=state.cells[unit.cell]?.sea&&(unit.category==='naval'||unit.transport);
+        if(seaFire&&unit.burning>0){const fire=this.api.libraries.get('anim_fire'),item=fire?.byName.get(['1','3','2'][unit.burning-1]);if(item){draw.save();draw.globalAlpha=.5;draw.translate(p.x,p.y);this.api.animation(fire,item,time/1000*fire.fps);draw.restore();}}
         if(!death&&unit.category==='fort'&&unit.health>0){const damaged=Math.max(0,Math.min(3,Math.floor((unit.maxHealth-unit.health)/80)));if(damaged)this.api.effects?.element?.('damaged '+damaged,p.x,p.y,time,draw);}
         const rank=Number(unit.veterancy);if(rank>0)this.api.sprite('buildings','rank_'+rank+'.png',p.x+8,p.y-8);
         if(!death)this.visibleUnitMarkers.push({unit,p});
@@ -1353,6 +1354,12 @@
       }
       this.cityLayout={key,rows,index:new SpatialIndex(rows,row=>row.box),selection:this.selection?.cell,detailScale:this.detailScale};
       return this.cityLayout;
+    }
+    cityLabelLayer({draw,visibleRect,zoom,detailScale=1}) {
+      // A retained map can redraw city labels with the same layout, density
+      // and per-frame scale used in battle, without rebuilding its terrain.
+      Object.assign(this,{draw,visibleRect,zoom,detailScale,markerScale:detailScale/zoom});
+      this.labels();this.scheduleCityLabels();
     }
     labels() {
       const {draw,state}=this;

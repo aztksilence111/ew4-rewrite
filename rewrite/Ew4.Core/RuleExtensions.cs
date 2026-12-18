@@ -91,6 +91,22 @@ public sealed partial class RuleEventBus
     public IReadOnlyDictionary<string, ExtensionStatus> Statuses { get; }
     public bool TacticalEnabled { get; }
     public bool OrdersEnabled { get; }
+    internal int MaximumCombatOrderRadius
+    {
+        get
+        {
+            int radius = 0;
+            foreach (var skill in Skills.Values)
+                if (skill.Order is { } order)
+                {
+                    if (order.Event == "combat") radius = Math.Max(radius, order.Recipients.Radius);
+                    foreach (var additional in order.Additional)
+                        if (additional.Event == "combat") radius = Math.Max(radius, additional.Recipients.Radius);
+                }
+            return radius;
+        }
+    }
+    internal bool HasPassiveAiManeuvers { get; }
     public bool NativeCompositionEnabled { get; }
     public bool PresetsEnabled { get; }
     public bool PresetAurasEnabled { get; }
@@ -113,7 +129,8 @@ public sealed partial class RuleEventBus
             .Select(p => p.Bonus?.Range ?? 0).DefaultIfEmpty().Max());
         PresetAurasEnabled = skills.Values.SelectMany(SkillPresets.Components).Any(p => p.EquipmentEffects is { } e
             && (e.AdjacentAttack > 0 || e.AdjacentDefense > 0 || e.AdjacentHealing > 0));
-        OrdersEnabled = skills.Values.Any(s => s.Order != null); }
+        OrdersEnabled = skills.Values.Any(s => s.Order != null);
+        HasPassiveAiManeuvers = skills.Values.Any(s => s.Kind != "active" && s.Maneuver != null); }
 
     public static IReadOnlyList<SkillSlot> Slots(Combatant unit) => unit.Profile.SkillSlots.Concat(unit.SkillSlots.Count > 0
         ? unit.SkillSlots : unit.Skills.Select((id, i) => new SkillSlot(id, "legacy." + i))).ToArray();
@@ -124,7 +141,7 @@ public sealed partial class RuleEventBus
 
     // Unrelated scripts must not invalidate a pure movement query. A bound Lua
     // movement modifier stays on the full path, including every invocation.
-    internal bool HasScriptedMovementBudget(Combatant unit) => Bound(unit)
+    internal bool HasScriptedMovementBudget(Combatant unit) => (RoundPlanningContext.Current?.Bound(this, unit) ?? Bound(unit))
         .Any(p => p.Skill.Kind == "passive" && p.Skill.Effects.Any(e => e.Event == "movement.modify" && e.Script != null));
 
     private static string? ItemId(SkillSlot slot)
@@ -171,15 +188,15 @@ public sealed partial class RuleEventBus
 
     public WorldState DispatchFactionTurn(WorldState world, string faction, string ev)
     {
-        var ids = world.Units.Where(u => u.Owner == faction).Select(u => u.Id).ToArray();
-        var units = world.Units.ToDictionary(u => u.Id, StringComparer.Ordinal);
+        using var timing = RuleMetrics.Measure("extension.factionDispatch");
+        var ids = FrozenWorldUnits.OwnedBy(world.Units, faction).Select(u => u.Id).ToArray();
+        RuleMetrics.Count("execution.dispatch.ownerCandidates", ids.Length);
         foreach (string id in ids)
         {
-            if (!units.TryGetValue(id, out var unit) || !Bound(unit.Combatant)
+            var unit = world.Units is FrozenWorldUnits ? FrozenWorldUnits.Find(world.Units, id) : world.Units.SingleOrDefault(u => u.Id == id);
+            if (unit == null || !(PlanningScope.Queries(world) != null ? RoundPlanningContext.Current?.Bound(this, unit.Combatant) ?? Bound(unit.Combatant) : Bound(unit.Combatant))
                 .Any(p => p.Skill.Kind == "passive" && p.Skill.Effects.Any(e => e.Event == ev))) continue;
-            var previous = world.Units;
             world = Dispatch(world, ev, id, new Ew4Random(world.RandomState));
-            if (!ReferenceEquals(previous, world.Units)) units = world.Units.ToDictionary(u => u.Id, StringComparer.Ordinal);
         }
         return world;
     }
@@ -187,9 +204,11 @@ public sealed partial class RuleEventBus
     public WorldState Dispatch(WorldState world, string ev, string unitId, Ew4Random random, string? onlyInstance = null, string? targetId = null,
         UnitState? eventSource = null, int? targetCell = null, WorldMoveRules? movement = null, SkillSlot? grantedSlot = null)
     {
-        var source = world.Units.SingleOrDefault(u => u.Id == unitId) ?? eventSource;
+        using var timing = RuleMetrics.Measure("extension.dispatch");
+        UnitState? Find(string id) => world.Units is FrozenWorldUnits ? FrozenWorldUnits.Find(world.Units, id) : world.Units.SingleOrDefault(u => u.Id == id);
+        var source = Find(unitId) ?? eventSource;
         if (source == null) return world;
-        var target = targetId == null ? source : world.Units.Single(u => u.Id == targetId);
+        var target = targetId == null ? source : Find(targetId) ?? throw new InvalidOperationException("Sequence contains no matching element");
         var bindings = grantedSlot == null ? Bound(source.Combatant).Where(p => onlyInstance != null
             ? p.Slot.InstanceId == onlyInstance : p.Skill.Kind == "passive")
             : new[] { (Skill: Skills[grantedSlot.Id], Slot: grantedSlot) };
@@ -201,19 +220,23 @@ public sealed partial class RuleEventBus
                 var status = source.Combatant.Statuses.SingleOrDefault(s => "status." + s.Id == slot.InstanceId);
                 foreach (var affected in EffectTargets(world, source, target, targetCell, effect))
                 {
-                    var currentSource = world.Units.SingleOrDefault(u => u.Id == source.Id) ?? source;
+                    var currentSource = Find(source.Id) ?? source;
                     RuleUnitLocation Location(int cell) => new(cell, world.Cells[cell].DefenseTerrain,
                         world.Cells[cell].BuildingKind, world.Cells[cell].BuildingLevel, world.Cells[cell].InstallationKind);
                     Combatant Located(UnitState unit) => unit.Combatant with { RuleLocation = Location(unit.Cell) };
                     if (effect.When != null && !effect.When.Matches(Located(currentSource), affected == null ? null : Located(affected),
                         new HexMap(world.Width, world.Height).Distance(currentSource.Cell, affected?.Cell ?? targetCell ?? target.Cell),
                         affected == null ? Location(targetCell ?? target.Cell) : null)) continue;
-                    var counters = world.ExtensionState.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
                     string prefix = unitId + "/" + slot.InstanceId + "/";
-                    var local = counters.Where(p => p.Key.StartsWith(prefix, StringComparison.Ordinal))
+                    // Static effects never read a script-local table. Script inputs
+                    // remain detached, and a state container is copied only on write.
+                    var local = effect.Script == null ? null : world.ExtensionState
+                        .Where(p => p.Key.StartsWith(prefix, StringComparison.Ordinal))
                         .ToDictionary(p => p.Key[prefix.Length..], p => p.Value, StringComparer.Ordinal);
+                    if (local != null) RuleMetrics.Count("extension.dispatch.localStateReads", world.ExtensionState.Count);
+                    else RuleMetrics.Count("extension.dispatch.staticStateCopiesAvoided");
                     var result = effect.Script == null ? new RuleScriptResult(StackedValue(effect, status)) : Scripts!.Run(effect.Script, effect.Function!,
-                        new(ev, currentSource.Combatant, affected?.Combatant, slot.Level, world.Round, effect.Value, local, world,
+                        new(ev, currentSource.Combatant, affected?.Combatant, slot.Level, world.Round, effect.Value, local!, world,
                             SourceId: source.Id, TargetId: affected?.Id, TargetCell: targetCell ?? target.Cell,
                             Stacks: status?.Stacks ?? 1, RemainingTurns: status?.RemainingTurns ?? 0,
                             SkillId: skill.Id, InstanceId: slot.InstanceId, ItemId: ItemId(slot)), random);
@@ -221,7 +244,6 @@ public sealed partial class RuleEventBus
                     {
                         if (string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 64 || pair.Key.Contains('/'))
                             throw new RuleViolation("extension.state", "Invalid script state key");
-                        counters[prefix + pair.Key] = pair.Value;
                     }
                     if (double.IsNaN(result.Value) || double.IsInfinity(result.Value) || result.Value < (effect.Operation is "movement" or "morale" ? int.MinValue : 0) || result.Value > int.MaxValue)
                         throw new RuleViolation("extension.value", "Invalid event result: " + skill.Id);
@@ -230,7 +252,31 @@ public sealed partial class RuleEventBus
                     if (effect.Operation == "morale" && (result.Value != Math.Truncate(result.Value) || result.Value is < -3 or > 1))
                         throw new RuleViolation("skill.morale", "Morale must be an integer between -3 and 1");
                     int amount = checked((int)result.Value);
-                    world = world with { ExtensionState = counters, RandomState = random.State };
+                    if (result.State is { Count: > 0 })
+                    {
+                        var writes = result.State.Select(pair => (Key: prefix + pair.Key, Value: pair.Value)).ToArray();
+                        bool changed = writes.Any(pair => !world.ExtensionState.TryGetValue(pair.Key, out long old) || old != pair.Value);
+                        if (changed) RuleMetrics.Count("extension.dispatch.copiedStateEntries", world.ExtensionState.Count);
+                        if (effect.Script == null || Scripts?.SupportsPlanningQueries == true)
+                            world = PlanningScope.WithExtensionValues(world, writes);
+                        else
+                        {
+                            // Arbitrary adapters retain the old detached-state and
+                            // conservative provenance contract even for equal values.
+                            var counters = world.ExtensionState.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+                            foreach (var pair in writes) counters[pair.Key] = pair.Value;
+                            world = world with { ExtensionState = counters };
+                        }
+                    }
+                    else if (effect.Script != null && Scripts?.SupportsPlanningQueries != true)
+                        world = world with { ExtensionState = world.ExtensionState.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal) };
+                    if (world.RandomState != random.State)
+                    {
+                        var prior = world;
+                        world = world with { RandomState = random.State };
+                        if (effect.Script == null || Scripts?.SupportsPlanningQueries == true)
+                            RoundPlanningContext.Current?.Writes.Alias(prior, world);
+                    }
                     world = ApplyEffect(world, currentSource, affected, targetCell ?? target.Cell, effect, amount, slot.Level,
                         status, movement);
                     random.Commit(world.RandomState);

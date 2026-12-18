@@ -1,5 +1,29 @@
 # 固定局面性能诊断
 
+`analyze_action_chain.py SOURCE OUTPUT --runtime-root ROOT` 只读手机报告的 `requestGroups`，输出逐轮动作／交接／群输入／校验分段、每次均值及当前源码摘要，不执行游戏或报告内容。包含式计时不能相加；移动可能包含移动后攻击，当前源码快照也不等于旧手机包身份。2026-12-16 调查见 `reverse/R_ACTION_CHAIN_AUDIT_20261216.md`。
+
+内容准备与规划任务阶段使用 `planning_lifecycle.py` 冻结已恢复的权威运行源，`verify_planning_lifecycle.py` 验证受影响能力及双端编译，`measure_planning_lifecycle.py` 串行比较完整六轮、三类实际内容和事件规模增长，`entry_pair.py` 单独核对准备与读档成本。最后由 `finalize_planning_lifecycle.py` 保存精简凭据、生成受限清理清单及收尾。阶段说明见 [[R_CONTENT_PLANNING_LIFECYCLE]]。
+
+`platform_pair.py --auto-battle --unplanned-auto` 覆盖玩家与敌方自动规划；`--content-scale 2` 在完整 Mod 的全部原规则之外增加同量远期援军定义，仅扩大事件内容轴，不关闭现有功能。它不能替代地图、阵营和单位数量的其他增长回归。普通逐次回放验证每次提交；快进只比较同一完整轮转的终态与双随机数，实际分片数由时间预算决定。
+
+共享检出存在同期任务时，`platform_pair.py --change-manifest FILE`可强制两组运行差量精确匹配清单的`taskChanges`（path/before/after），混入其他改动即在构建前拒绝；把同期功能先纳入共同基线，不把它的收益计入本任务。`navigation_workspace.py`提供本轮共同基线、隔离功能夹具、差量拒错检查及冻结Web/Android编译入口，详见 [[R_NAVIGATION_WORKSPACE]]。
+
+运行源现含有界按需栈的MoonSharp依赖，位于Ew4.Legacy/vendor；其原始输入、补丁工具、边界与深调用校验见 tools/MoonSharpStackPatch。当前平台/持久化冻结入口、通用prepare及发行诊断冻结会复制并校验该DLL；前端构建身份也包含它，不能只冻结C#文件而重新取未修改的NuGet库。历史固定版本封包脚本仍仅用于其原批次。
+
+NavigationRegression可直接使用 --request-profile 采集逐请求阶段、分配和操作类型，配合 --allocation-profile 只做归因；这类运行不能作为正式计时。正式平台成对仍采用相同驱动、完整内容、串行交替及独立逐提交验证，48ms批次预算是软预算，不能写成全部请求不超过48ms。
+
+持久化减量使用`PersistenceRegression`与`persistence_pair.py`：先用`platform_pair.py WORKSPACE RUNTIME OUTPUT --prepare`冻结改动前来源，再用`persistence_pair.py WORKSPACE RUNTIME OUTPUT --apk APK --mod EW4MOD --samples 5`串行交替测试。覆盖原版、小战役和云南完整Mod，独立旧编码器精确字节、旧版本迁移、不同字段顺序/空白/转义、坏UTF8/摘要/重复字段、并行编码及原子备份；正式计时将每进程首次操作与后续操作分列，记录编码、解码、原子保存和完整客户端读档。读档终态及实读内容也要一致。
+
+`--load-only`在独立进程中直接测量完整读档，不先运行编解码/原子保存批次；与混合批次的读档数据分列，不能混成同一种操作历史。记录进程CPU时间及GC代次，CPU包含后台线程，不与墙钟相加。`--diagnose-load --cases mod-large --samples 1`独立采集加载分段，不作计时收益证据；`--candidate NAME`用于新的冻结候选。隔离账户/存档及编译全部位于`OUTPUT/qa`，不指向玩家目录。输出盘必须记录：E盘曾出现Flush显著波动，必要时将WORKSPACE/OUTPUT指定为有空间的已授权C盘检出，工具与只读APK/Mod仍可留在E盘。真实同步写入、Flush和备份替换不省略。报告累计分配与端到端结果，不将解码下降换算成整个加载或手机收益。
+
+当前Mod采样包可复用`mod_diagnostic_package.py`：先用`freeze_release_diagnostic.py`冻结正式基础资源与当前认证宿主，再传入独立build目录、原采样APK、同内容ew4mod、工具链、版本/code/新应用ID，依次`--prepare --build-apk`和`--verify`。脚本固定核对MT证书、同Mod内容、XML/JSON剧本副本禁招、真实双ABI及16KiB；不会安装或上传。MT独立测试包不能覆盖旧签名perf.9，交付说明要求导出后“迁入当前版本”。`DiagnosticSaveTransfer`用旧、新APK抽出的程序集分别构建运行export/import，实际核对旧包导出、新包预览迁入、原字节恢复备份、读档另存重载与关键战场/双RNG不变；仍是桌面CLR，不能称为Android执行。本轮实例见[perf.10](../../build/tyej-perf10-20261202/README.md)。
+
+当前平台验收以[统一方案](../../reverse/R_MAP_PLATFORM_ROADMAP.md)和[短锚点](../../reverse/R_PLATFORM_PERFORMANCE_STATUS.md)为准。以下历史入口按原范围保留；默认原版场景、关闭剧情的合成压测和小夹具不能代替真实Mod全功能及规模验收。共用成对驱动及首批真实场景已实现，完整组合规模曲线和发行自动性能门禁仍待推进。
+
+平台成对入口现为`platform_pair.py WORKSPACE RUNTIME OUTPUT --prepare`：改动运行算法前冻结五个共用项目的实际源码（含当前未提交修订），输出限工作区build内。改动后用`--run --apk APK --mod MOD_DIRECTORY --samples 5`串行、交替顺序比较原版、真实小战役与云南大局面；`--cases continuous --samples 1 --label continuous`测连续6轮，`--trace --samples 1 --label trace`独立核对普通提交序列。可用`--candidate after-v2`保存新候选，既有冻结/输出不覆盖；候选与当前运行源不一致会拒绝。每次运行仍核对内容读取、能力、起点、提交数、终档和双RNG，差异即失败；耗时退化必须审查比较结果，工具的`errors:0`仅证明所列等价核对通过，不表示性能或Android已通过。
+
+`--baseline`可指定经过认证的基线目录；共享检出存在并行功能时，先将该功能保留在两组，只隔离本任务变更，不能混用不同开局指纹。`RUNTIME`可指认证的冻结来源，`WORKSPACE`也可用同仓已授权检出，将两组测试档案统一放到可控磁盘；驱动路径始终相对本工具解析。真实保存与Flush保留，必须注明磁盘和平台。`--cases continuous --trace`是逐次世界/会话等价回放，额外编码会改变后续缓存状态，其时间不作为正式性能结论。源码新增、删除、内容变化都会被核对，源码集合不能只检查已有文件。
+
 2026-10-25 回退规划续接：`followup_regression.py . --prepare --run` 要求先用 `prepare.py` 冻结新的 before，本批固定证据目录 `build/turn-regression-followup-20261025`；已有输入不会覆盖。不加参数只核对结果。`followup_branches.py .` 对任务、实际 Lua 技能、东亚小夹具串行比较，探针仅入隔离构建；`followup_checks.py .` 保存客户端/专项退出码，`finalize_followup.py .` 核对结果、源码与实际包。具体结果及真机/大型东亚限制见 `reverse/TURN_REGRESSION_FOLLOWUP_20261025.md`，本轮未证实额外整轮提速。`verify_turn_followup.cjs URL OUTPUT [--ordinary-only]` 保存前端探针和像素检查，`verify_pause_objectives.cjs URL OUTPUT PROFILE` 可指定隔离账户目录。
 
 收尾补充：工作区并行地理功能已修改前端和宿主，`finalize_terrain.py`对全部源码差异单列，核验对象为构建清单和APK，不要求活工作区一致。`freeze_terrain_preview.py`只在目标不存在时从摘要验证后的APK提取独立前端，供5520冻结预览使用，保留输入，不覆盖工作区。下段“前端一致性”指初次核验，当前状态以verification.workspaceDrift为准。

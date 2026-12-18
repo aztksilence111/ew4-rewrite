@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Ew4.Client"><HintPath>$(Ew4Runtime)/Ew4.Client.dll</HintPath></Reference>
+    <Reference Include="Ew4.Core"><HintPath>$(Ew4Runtime)/Ew4.Core.dll</HintPath></Reference>
+    <Reference Include="Ew4.Legacy"><HintPath>$(Ew4Runtime)/Ew4.Legacy.dll</HintPath></Reference>
+    <Reference Include="Ew4.Mods"><HintPath>$(Ew4Runtime)/Ew4.Mods.dll</HintPath></Reference>
+    <Reference Include="Ew4.Persistence"><HintPath>$(Ew4Runtime)/Ew4.Persistence.dll</HintPath></Reference>
+    <Reference Include="MoonSharp.Interpreter"><HintPath>$(Ew4Runtime)/MoonSharp.Interpreter.dll</HintPath></Reference>
+    <Reference Include="StbImageSharp"><HintPath>$(Ew4Runtime)/StbImageSharp.dll</HintPath></Reference>
+    <Reference Include="StbImageWriteSharp"><HintPath>$(Ew4Runtime)/StbImageWriteSharp.dll</HintPath></Reference>
+    <Reference Include="AssetRipper.TextureDecoder"><HintPath>$(Ew4Runtime)/AssetRipper.TextureDecoder.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

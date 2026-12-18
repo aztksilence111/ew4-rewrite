@@ -51,12 +51,18 @@ public static class WorldImprovements
 
     private static Resources UpgradePrice(WorldState state, int cellId, BuildingUpgradeStep step, BuildingUpgradeRules rules)
     {
-        var source = WorldUnitLayers.Surface(state).FirstOrDefault(u => u.Cell == cellId && u.CommanderId != null && u.Combatant.Has(rules.DiscountSkill));
+        var queries = PlanningScope.Queries(state);
+        IEnumerable<UnitState> stationed = queries == null ? state.Units
+            : queries.Occupants.GetValueOrDefault(cellId) ?? Array.Empty<UnitState>();
+        var source = stationed.FirstOrDefault(u => u.Cell == cellId
+            && WorldUnitLayers.GroundAt(state, u.Combatant.Profile, cellId) && u.CommanderId != null && u.Combatant.Has(rules.DiscountSkill));
         bool discount = source != null;
         int percent = source == null ? rules.DiscountPercent : NativeSkillComposition.CostPercent(source.Combatant, rules.DiscountSkill, rules.DiscountPercent);
         long Discount(long value) => checked(value / 100 * percent + value % 100 * percent / 100);
         var cost = discount ? step.Cost with { Money = Discount(step.Cost.Money), Industry = Discount(step.Cost.Industry) } : step.Cost;
-        var target = WorldUnitLayers.Surface(state).FirstOrDefault(u => u.Cell == cellId && u.Owner == state.Cells[cellId].Owner);
+        var target = stationed.FirstOrDefault(u => u.Cell == cellId
+            && WorldUnitLayers.GroundAt(state, u.Combatant.Profile, cellId) && u.Owner == state.Cells[cellId].Owner);
+        if (queries != null) RuleMetrics.Count("production.upgrade.localPriceQueries");
         return target == null ? cost : CommandOrders.Discount(state, target, "building_upgrade", step.Cost, cost, rules.Extensions);
     }
 
@@ -152,10 +158,13 @@ public static class WorldImprovements
         var upgraded = cell with { BuildingLevel = step.ToLevel, BuildingUpgradesThisTurn = checked(cell.BuildingUpgradesThisTurn + 1), BuildingConstructionTurns = turns };
         var next = (state with
         {
-            Cells = state.Cells.Select((c, i) => i == cellId ? upgraded : c).ToArray(),
+            Cells = FrozenWorldCells.SetSiteValue(state.Cells, cellId, upgraded),
             Factions = state.Factions.Select(f => f.Id == faction.Id ? f with { Resources = Spend(f.Resources, cost) } : f).ToArray(),
             Revision = checked(state.Revision + 1)
-        }).Copy();
+        });
+        if (RoundPlanningContext.Current is { } round)
+        { round.Writes.Sites(state, next, cellId); round.Writes.Faction(state, next, faction.Id); }
+        if (!PlanningScope.CanRetainOwnedState(state, rules.Extensions)) next = next.Copy();
         next.Validate();
         return new(CommandOrders.SitesChanged(state, next), new[] { new WorldNotice("building.upgraded", cellId.ToString(), step.ToLevel) });
     }

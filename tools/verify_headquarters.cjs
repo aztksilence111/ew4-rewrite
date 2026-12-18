@@ -12,11 +12,29 @@ const folder = path.resolve(process.argv[3] || path.join(__dirname, '../rewrite/
   const check = (value, label) => { assert.ok(value, label); report.checks++; };
   const browser = await chromium.launch({ headless: true, executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, hasTouch: true });
+  if (process.argv.includes('--compat')) await page.route(base + '/', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/((?:src|href)=")(?!compat\/)([^"/]+\.(?:js|css)\?[^"\s]+")/g, '$1compat/$2');
+    await route.fulfill({ response, body });
+  });
   const selectFilter = async label => {
     await page.locator('#hq-filter-main').click();
     await page.getByRole('menuitemradio', { name: label, exact: true }).click();
     await page.waitForFunction(() => document.getElementById('hq-filter-shield').hidden);
   };
+  const rememberPortraits = () => page.locator('#hq-roster').evaluate(async roster => {
+    const cards = [...roster.querySelectorAll('[data-commander]')];
+    const portraits = cards.map(card => card.querySelector('img[data-commander-portrait]') || card.firstElementChild);
+    await Promise.all(portraits.map(portrait => portrait.decode()));
+    window.tagTestNodes = { cards, portraits, button: document.getElementById('hq-tags') };
+  });
+  const portraitsRetained = () => page.locator('#hq-roster').evaluate(roster => {
+    const { cards, portraits, button } = window.tagTestNodes;
+    return button === document.getElementById('hq-tags') && cards.every((card, index) => {
+      const portrait = portraits[index];
+      return card.parentElement === roster && portrait.parentElement === card && portrait.complete && portrait.naturalWidth > 0;
+    });
+  });
   page.on('pageerror', e => report.errors.push(e.message));
   page.on('response', r => { if (r.status() >= 400) report.missing.push(r.url()); });
   const shot = async name => {
@@ -27,7 +45,7 @@ const folder = path.resolve(process.argv[3] || path.join(__dirname, '../rewrite/
   try {
     await page.goto(base); await page.waitForFunction(() => startupReady);
     await page.locator('#headquarters').click();
-    await page.waitForFunction(() => menus.data?.roster);
+    await page.locator('#hq-filter-main').waitFor();
     await page.evaluate(async () => {
       const section = d => Math.max(0, Math.min(2, Math.floor((d.rating - 1) / 3)));
       for (let group = 0; group < 3; group++) {
@@ -54,14 +72,37 @@ const folder = path.resolve(process.argv[3] || path.join(__dirname, '../rewrite/
     });
     const initialOrder = await rosterOrder();
     check(await descendingSections(), 'unmarked roster sorts three, two, then one star');
+    await rememberPortraits();
+    let headquartersRequests = 0;
+    const countHeadquarters = request => {
+      if (new URL(request.url()).pathname === '/api/headquarters') headquartersRequests++;
+    };
+    page.on('request', countHeadquarters);
+    for (const [selector, panel] of [
+      ['#hq-tasks', '.hq-objectives[data-kind=task] .hq-objective-list'],
+      ['#hq-achievements', '.hq-objectives[data-kind=achievement] .hq-objective-list'],
+      ['#hq-princess', '[data-layout=form_princess]'],
+      ['#hq-roster .commander-open', '.commander-detail'],
+      ['#hq-roster .commander-info', '.commander-detail']
+    ]) {
+      await page.locator(selector).first().click();
+      await page.locator(panel).waitFor();
+      await page.locator('#close-detail').click();
+      check(await portraitsRetained(), selector + ' closes with the original loaded portraits');
+    }
+    page.off('request', countHeadquarters);
+    check(headquartersRequests === 0, 'closing read-only headquarters panels needs no account reload');
     const tagged = await page.evaluate(() => menus.data.roster[1]);
     const taggedCard = () => page.locator('#hq-roster [data-commander="' + tagged.id + '"]');
     const baseline = await page.evaluate(() => menus.data.revision);
+    await rememberPortraits();
     await page.locator('#hq-tags').click();
+    check(await portraitsRetained(), 'entering label mode retains loaded portraits and confirmation button');
     check(await page.locator('#hq-tags').getAttribute('aria-label') === '确认标签', 'same button becomes explicit confirmation');
     check(await page.locator('#hq-tags .original-text').getAttribute('aria-label') === '确认', 'confirmation has visible text');
     await taggedCard().locator('.commander-open').click();
     check(await taggedCard().locator('.commander-tag').count() === 1, 'click adds triangle');
+    check(await portraitsRetained(), 'toggling a tag retains loaded portraits');
     check(await page.locator('#detail-modal').isHidden(), 'tag click does not open detail');
     await taggedCard().locator('.commander-open').click();
     check(await taggedCard().locator('.commander-tag').count() === 0, 'second click removes triangle');
@@ -76,19 +117,22 @@ const folder = path.resolve(process.argv[3] || path.join(__dirname, '../rewrite/
     await selectFilter('全选');
     check(await taggedCard().locator('.commander-tag').count() === 1, 'draft survives filter changes');
     await shot('tag-mode-desktop');
+    await rememberPortraits();
     await page.route('**/api/commander?*', route => route.fulfill({ json: { ok: false, code: 'test.failure', message: '保存失败测试' } }));
     await page.locator('#hq-tags').click();
     await page.waitForFunction(() => !menus.tagSaving);
     check(await page.evaluate(() => !!menus.tagDraft) && await taggedCard().locator('.commander-tag').count() === 1, 'failed save retains selection and mode');
+    check(await portraitsRetained(), 'failed confirmation retains loaded portraits');
     await page.unroute('**/api/commander?*');
     await page.locator('#hq-tags').click();
     await page.waitForFunction(() => !menus.tagDraft && !menus.tagSaving);
+    check(await portraitsRetained(), 'confirmed reorder retains loaded portraits');
     check(await page.evaluate(() => menus.data.revision) === baseline + 1, 'confirmation saves once');
     check(await page.locator('#hq-roster .commander-card').first().getAttribute('data-commander') === tagged.id, 'tagged commander sorts first');
     check(await descendingSections(), 'saved roster keeps tag priority then descending stars');
     await page.reload(); await page.waitForFunction(() => startupReady);
     await page.locator('#headquarters').click();
-    await page.waitForFunction(() => menus.data?.roster);
+    await page.locator('#hq-filter-main').waitFor();
     check(await page.locator('#hq-roster .commander-card').first().getAttribute('data-commander') === tagged.id, 'pin remains first after reload');
     for (const [name, width, height] of [['desktop', 1280, 720], ['landscape', 844, 390], ['portrait', 390, 844]]) {
       await page.setViewportSize({ width, height });
@@ -165,8 +209,10 @@ const folder = path.resolve(process.argv[3] || path.join(__dirname, '../rewrite/
     await page.evaluate(async () => { menus.data = await rpc('headquarters'); menus.drawRoster(); });
     await selectFilter('全选');
     await page.locator('#hq-tags').click();
+    await rememberPortraits();
     await taggedCard().locator('.commander-open').click();
     await page.locator('#hq-back').click();
+    check(await portraitsRetained(), 'discarding the draft retains loaded portraits');
     check(await page.locator('#hq-screen').isVisible() && await taggedCard().locator('.commander-tag').count() === 1, 'back discards draft and keeps saved tag');
     await page.locator('#hq-tags').click();
     await taggedCard().locator('.commander-open').click();
@@ -174,6 +220,7 @@ const folder = path.resolve(process.argv[3] || path.join(__dirname, '../rewrite/
     await page.waitForFunction(() => !menus.tagDraft && !menus.tagSaving);
     check(await page.evaluate(() => menus.data.roster.every(c => !c.tag)), 'confirmation persists removing last tag');
     await page.locator('#hq-recruit').click();
+    await page.locator('#hq-filters [role=tab]').first().waitFor();
     check(await page.locator('#hq-filters [role=tab]').count() === 3, 'academy retains three original filters');
     await shot('academy');
     check(report.errors.length === 0, 'no browser errors');

@@ -11,6 +11,7 @@ public sealed record AiHoldCommand(long ExpectedRevision, string UnitId) : World
 public sealed record AiDefendOrder(int Center, int Radius);
 public sealed record WorldAiRules
 {
+    public bool DisableHostileAiActiveSkills { get; init; }
     public IReadOnlyDictionary<string, AiDefendOrder> DefendOrders { get; init; } = new Dictionary<string, AiDefendOrder>();
     public AiTacticalRules Tactics { get; init; } = new();
     public IReadOnlyDictionary<string, int> ExperienceLevels { get; init; } = new Dictionary<string, int>();
@@ -45,12 +46,20 @@ public sealed record WorldAiRules
 
 public static partial class WorldAi
 {
+    internal static bool PureMoveQueries(WorldState state, UnitState unit, WorldAiRules rules) =>
+        RoundPlanningContext.Current?.SharedNavigationReads.Dependencies.Enabled == true
+        && PlanningScope.CanQuery(rules.Movement) && PlanningScope.CanQueryWorld(state)
+        && PlanningScope.CanReuseMovementRange(rules.Movement, unit.Combatant) && ScenarioRules.NoDueCandidateEvents(state)
+        && (rules.Movement.Extensions == null || !(RoundPlanningContext.Current?.Bound(rules.Movement.Extensions, unit.Combatant)
+            ?? rules.Movement.Extensions.Bound(unit.Combatant).ToArray()).Any(binding => binding.Skill.Kind == "passive"
+                && binding.Skill.Effects.Any(effect => effect.Event is "unit.move_end" or "unit.captured")));
     private static AiUnitFacts Facts(WorldState state, UnitState value, WorldAiRules rules)
     {
-        var cache = PlanningScope.Queries(state)?.Ai(rules).Units;
-        if (cache != null && cache.TryGetValue(value, out var found)) return found;
+        var cache = PlanningScope.Queries(state)?.Ai(rules);
+        if (cache != null && cache.TryUnit(value, out var found))
+        { RuleMetrics.Count("ai.roundJob.sharedUnitFactsHits"); return found; }
         var facts = BuildFacts(state, value, rules);
-        cache?.Add(value, facts);
+        cache?.Remember(value, facts);
         return facts;
     }
     private static AiUnitFacts BuildFacts(WorldState state, UnitState value, WorldAiRules rules)
@@ -68,14 +77,23 @@ public static partial class WorldAi
 
     private static AiSiteFacts Site(WorldState state, int index, WorldAiRules rules)
     {
-        var cache = PlanningScope.Queries(state)?.Ai(rules).Sites;
-        if (cache != null && cache.TryGetValue(index, out var found)) return found;
+        var cache = PlanningScope.Queries(state)?.Ai(rules);
+        if (cache != null && cache.TrySite(index, out var found))
+        { RuleMetrics.Count("ai.roundJob.sharedSiteFactsHits"); return found; }
         var site = state.Cells[index];
         var facts = new AiSiteFacts(site.BuildingKind, site.BuildingLevel, site.InstallationKind,
             rules.SitePriorities.TryGetValue(index, out int priority) ? priority : site.Objective ? 1 : 0,
             site.Owner != null && state.Factions.Single(f => f.Id == site.Owner).Human);
-        cache?.Add(index, facts);
+        cache?.Remember(index, facts);
         return facts;
+    }
+    internal static void PrimeCandidateReadFacts(WorldState state, UnitState unit, WorldAiRules rules)
+    {
+        _ = Facts(state, unit, rules);
+        _ = Site(state, unit.Cell, rules);
+        var reachable = WorldActions.MovementRange(state, unit, rules.Movement);
+        foreach (int cell in reachable.Keys) _ = Site(state, cell, rules);
+        RuleMetrics.Count("ai.roundJob.candidateFactsPrimed", reachable.Count + 1);
     }
 
     private static long ThreatStrength(WorldState state, UnitState unit, WorldAiRules rules)
@@ -100,19 +118,39 @@ public static partial class WorldAi
     }
 
     public static IReadOnlyList<AiCandidate<AiStrikeCommand>> StrikeCandidates(WorldState state, string unitId, WorldAiRules rules)
+        => StrikeCandidates(state, unitId, rules, null);
+
+    private static IReadOnlyList<AiCandidate<AiStrikeCommand>> StrikeCandidates(WorldState state, string unitId, WorldAiRules rules,
+        IReadOnlyCollection<int>? taskCells)
     {
         var active = WorldActions.Ready(state, state.Revision);
         rules.Validate();
-        var unit = state.Units.SingleOrDefault(u => u.Id == unitId);
+        var unit = RoundPlanningContext.Current != null && PlanningScope.Queries(state) is { } queries
+            ? queries.Units.GetValueOrDefault(unitId) : state.Units.SingleOrDefault(u => u.Id == unitId);
         if (unit == null || unit.Owner != active.Id) throw new RuleViolation("ai.unit", "Unknown active faction unit");
         var map = new HexMap(state.Width, state.Height);
         var factions = PlanningScope.Queries(state)?.Factions ?? state.Factions.ToDictionary(f => f.Id, StringComparer.Ordinal);
         var result = new List<AiCandidate<AiStrikeCommand>>();
         var attacker = Facts(state, unit, rules);
         int maximumRange = CommandOrders.MaximumRange(state, unit, rules.Movement.Extensions);
+        // Rear-area movement projections often have no hostile unit in range.
+        // Keep source validation, attacker facts and scripted range queries,
+        // then avoid constructing a spatial/unit-order index for that ephemeral
+        // projection. Inspect the projected world so spawned units/diplomacy
+        // changes from movement events are included.
+        bool hostileInRange = RoundPlanningContext.Current != null && PlanningScope.Queries(state) is { } spatial
+            ? spatial.HasHostileInRange(map, unit.Cell, maximumRange, rules)
+            : state.Units.Any(target => map.Distance(unit.Cell, target.Cell) <= maximumRange
+                && WorldDiplomacy.Hostile(state, active.Id, target.Owner, rules.NeutralCamps));
+        if (!hostileInRange)
+        {
+            RuleMetrics.Count("ai.strike.rearQuickExit");
+            return result;
+        }
         var targets = PlanningScope.Queries(state)?.Nearby(map, unit.Cell, maximumRange, true) ?? state.Units;
         foreach (var target in targets)
         {
+            if (taskCells != null && !taskCells.Contains(target.Cell)) continue;
             var owner = factions[target.Owner];
             if (!WorldDiplomacy.Hostile(state, active.Id, owner.Id, rules.NeutralCamps) || !WorldUnitLayers.CanAttack(state, unit, target)) continue;
             if (AttackLegality.Check(true, true, unit.Combatant.ConstructionTurns, unit.Acted, unit.Morale.Effective,
@@ -136,16 +174,16 @@ public static partial class WorldAi
 
     // The caller opens query/interpreter scopes around each MoveNext. No lease
     // or ThreadStatic scope survives a yield or a request boundary.
-    internal static IEnumerable<AiCandidate<AiMoveCommand>?> TacticalMoveSequence(WorldState state, string unitId, WorldAiRules rules)
+    internal static IEnumerable<AiCandidate<AiMoveCommand>?> TacticalMoveSequence(WorldState state, string unitId, WorldAiRules rules,
+        IReadOnlyCollection<int>? taskCells = null)
     {
         var faction = WorldActions.Ready(state, state.Revision);
         rules.Validate();
         // Freeze the common candidate base once; each alternative subsequently
         // owns only changed pages. Detached-table adapters cannot observe CLR identity.
-        var snapshot = !PlanningScope.CanTrust(rules.Movement) && PlanningScope.FrozenSnapshots
-            && PlanningScope.CanQuery(rules.Movement) && PlanningScope.CanQueryWorld(state)
-            ? new WorldActions.MoveCandidateSnapshot(state, rules.Movement) : null;
-        if (snapshot != null) state = snapshot.State;
+        bool needsSnapshot = !PlanningScope.CanTrust(rules.Movement) && PlanningScope.FrozenSnapshots
+            && PlanningScope.CanQuery(rules.Movement) && PlanningScope.CanQueryWorld(state);
+        WorldActions.MoveCandidateSnapshot? snapshot = null;
         var unit = state.Units.SingleOrDefault(u => u.Id == unitId);
         if (unit == null || unit.Owner != faction.Id) throw new RuleViolation("ai.unit", "Unknown active faction unit");
         if (WorldDiplomacy.Dormant(state, faction.Id, rules.NeutralCamps)) yield break;
@@ -153,13 +191,93 @@ public static partial class WorldAi
         var originalFacts = Facts(state, unit, rules);
         long sourceValue = AiTactics.Location(Site(state, unit.Cell, rules), originalFacts, rules.Tactics);
         AiCandidate<AiMoveCommand>? move = null, combo = null;
-        var range = WorldActions.MovementRange(state, unit, rules.Movement);
-        var occupied = PlanningScope.Queries(state)?.Occupants;
+        IReadOnlyDictionary<int, ReachableCell> range;
+        using (RuleMetrics.Measure("ai.layers.tacticalRange")) range = WorldActions.MovementRange(state, unit, rules.Movement);
+        var queries = PlanningScope.Queries(state);
+        var occupied = queries?.Occupants;
         rules.DefendOrders.TryGetValue(unit.Id, out var defend);
         var map = new HexMap(state.Width, state.Height);
-        var fronts = state.Units.Where(u => WorldDiplomacy.Hostile(state, faction.Id, u.Owner, rules.NeutralCamps)
+        var taskUnits = queries != null && taskCells != null ? queries.AtCells(taskCells).ToArray() : null;
+        var targetUnits = (IEnumerable<UnitState>?)taskUnits ?? state.Units;
+        if (taskUnits != null) RuleMetrics.Count("ai.layers.tacticalUnitVisitsAvoided", state.Units.Count - taskUnits.Length);
+        var fronts = targetUnits.Where(u => (taskCells == null || taskUnits != null || taskCells.Contains(u.Cell))
+            && WorldDiplomacy.Hostile(state, faction.Id, u.Owner, rules.NeutralCamps)
             && WorldUnitLayers.CanAttack(state, unit, u)).Select(u => u.Cell).Distinct().ToArray();
-        int FrontDistance(int cell) => fronts.Length == 0 ? 0 : fronts.Min(front => map.Distance(cell, front));
+        // The pure movement score uses only pre-move facts. A private projection
+        // is needed solely for the optional move+strike candidate. Keep unknown
+        // adapters, due scenario events and movement effects on the full path.
+        bool omitRearProjection = PureMoveQueries(state, unit, rules);
+        int possibleRange = omitRearProjection ? checked(unit.Combatant.MaximumRange + (rules.Movement.Extensions?.PresetRangeCeiling ?? 0)) : 0;
+        // AI movement cannot provoke an allied faction (that reaction is a
+        // human-captor rule). Keep neutral troops because a later hostility
+        // change must not turn a previously excluded nearby unit into a target.
+        var potentialTargets = omitRearProjection ? targetUnits.Where(other => other.Id != unit.Id
+            && (taskCells == null || taskUnits != null || taskCells.Contains(other.Cell))
+            && (faction.Human || !WorldDiplomacy.Allied(state, faction.Id, other.Owner)) && WorldUnitLayers.CanAttack(state, unit, other)).ToArray() : [];
+        var rearTargets = potentialTargets.Select(other => other.Cell).Distinct().ToArray();
+        long localTargetArea = Math.Min(map.Count, 6L * possibleRange * (possibleRange + 1L) + 1L);
+        bool rearUsesSpatialIndex = rearTargets.Length > localTargetArea;
+        bool scoringUsesSpatialIndex = potentialTargets.Length > localTargetArea;
+        var rearTargetSet = rearUsesSpatialIndex ? rearTargets.ToHashSet() : null;
+        Dictionary<int, UnitState[]>? targetsByCell = scoringUsesSpatialIndex
+            ? potentialTargets.GroupBy(other => other.Cell).ToDictionary(group => group.Key, group => group.ToArray()) : null;
+        bool Rear(int cell)
+        {
+            if (!rearUsesSpatialIndex) return !rearTargets.Any(other => map.Distance(cell, other) <= possibleRange);
+            foreach (int nearby in map.Within(cell, possibleRange, true))
+                if (rearTargetSet!.Contains(nearby)) return false;
+            return true;
+        }
+        var attackBounds = new Dictionary<string, (long Attack, long Priority)>(StringComparer.Ordinal);
+        long healthUpper = Math.Max(0, Math.Max(rules.Tactics.HealthyAttackerBonus, Math.Max(rules.Tactics.OverHalfHealthBonus,
+            Math.Max(rules.Tactics.UnderHalfHealthBonus, rules.Tactics.FullHealthUnderHalfBonus))));
+        void ScoreTarget(UnitState target, AiMoveFacts moveFacts, ref long best)
+        {
+            if (!attackBounds.TryGetValue(target.Id, out var bounds))
+            {
+                var defender = Facts(state, target, rules); var site = Site(state, target.Cell, rules);
+                long bound = checked(((long)originalFacts.ExperienceLevel - defender.ExperienceLevel) * rules.Tactics.ExperienceDifferenceBonus
+                    + AiTactics.Location(site, defender, rules.Tactics));
+                bound = checked(bound + healthUpper);
+                foreach (var modifier in rules.Tactics.Modifiers)
+                    bound = checked(bound + Math.Max(0, checked(modifier.Bonus + modifier.PerBuildingLevel * site.BuildingLevel)));
+                attackBounds.Add(target.Id, bounds = (bound, SkillPresets.TargetScore(target.Combatant, 0, rules.Movement.Extensions)));
+            }
+            long candidate = checked(AiMovement.MoveAttackScore(moveFacts, bounds.Attack, unit.Combatant.Health, unit.Combatant.MaximumHealth, rules.MoveScoring)
+                + bounds.Priority);
+            best = Math.Max(best, candidate);
+        }
+        long UpperBound(int cell, AiMoveFacts moveFacts)
+        {
+            if (unit.Acted || unit.Combatant.ConstructionTurns > 0) return long.MinValue;
+            long best = long.MinValue;
+            if (scoringUsesSpatialIndex)
+            {
+                int visited = 0;
+                foreach (int nearby in map.Within(cell, possibleRange, true))
+                {
+                    visited++;
+                    if (targetsByCell!.TryGetValue(nearby, out var units))
+                        foreach (var target in units) ScoreTarget(target, moveFacts, ref best);
+                }
+                RuleMetrics.Count("ai.layers.targetSpatialCellsVisited", visited);
+            }
+            else foreach (var target in potentialTargets)
+            {
+                if (map.Distance(cell, target.Cell) <= possibleRange) ScoreTarget(target, moveFacts, ref best);
+            }
+            return best;
+        }
+        var frontDistances = new Dictionary<int, int>();
+        var taskGoals = taskCells is { Count: > 0 } ? taskCells.ToArray() : null;
+        var taskOriginDistances = taskGoals?.Select(goal => map.Distance(unit.Cell, goal)).ToArray();
+        int FrontDistance(int cell)
+        {
+            if (fronts.Length == 0) return 0;
+            if (!frontDistances.TryGetValue(cell, out int distance))
+                frontDistances.Add(cell, distance = fronts.Min(front => map.Distance(cell, front)));
+            return distance;
+        }
         bool BetterPosition(int cell, int previous)
         {
             int distance = FrontDistance(cell), oldDistance = FrontDistance(previous);
@@ -172,6 +290,19 @@ public static partial class WorldAi
         // ties use a stable unit-specific key, never ascending map identifiers.
         foreach (int cellId in range.Keys.OrderBy(i => i))
         {
+            // A collective task narrows local materialization before any
+            // projection or combat scoring is produced.
+            if (taskGoals != null)
+            {
+                bool taskRelevant = false;
+                for (int i = 0; i < taskGoals.Length; i++)
+                {
+                    int distance = map.Distance(cellId, taskGoals[i]);
+                    if (distance < taskOriginDistances![i] || distance <= unit.Combatant.MaximumRange)
+                    { taskRelevant = true; break; }
+                }
+                if (!taskRelevant) continue;
+            }
             if (defend != null && map!.Distance(cellId, defend.Center) > defend.Radius) continue;
             if (cellId == unit.Cell || (WorldUnitLayers.Enabled(state)
                 ? !WorldUnitLayers.HasSpace(state, unit.Combatant.Profile, unit.Owner, cellId, unit.Id)
@@ -182,16 +313,33 @@ public static partial class WorldAi
                 : owner == null || !WorldDiplomacy.Hostile(state, faction.Id, owner.Id, rules.NeutralCamps) ? AiTerritoryRelation.NonAllied : AiTerritoryRelation.Hostile;
             var facts = new AiMoveFacts(sourceValue, AiTactics.Location(Site(state, cellId, rules), null, rules.Tactics), relation,
                 site.Environment, site.BuildingKind == null ? 0 : site.BuildingLevel, unit.Combatant.Health < unit.Combatant.MaximumHealth, owner?.Human == true);
-            var projected = (snapshot == null ? WorldActions.ProjectMove(state, unit.Id, cellId, rules.Movement, range)
-                : snapshot.Project(unit.Id, cellId, rules.Movement, range)).State;
             long score = AiMovement.MoveScore(facts, rules.MoveScoring);
             // An empty sea endpoint is released when the ship leaves. Coloring
             // another patch of water is not a lasting capture or tactical gain.
             if (rules.Movement.Territory.ReleaseEmptySea && site.Terrain.Sea && site.BuildingKind == null && site.InstallationKind == null) score = 0;
             if (score > 0 && (move == null || score > move.Score || score == move.Score && BetterPosition(cellId, move.Action.Destination)))
                 move = new(new(state.Revision, unit.Id, cellId), score);
+            if (omitRearProjection && Rear(cellId))
+            { RuleMetrics.Count("ai.dependencies.rearProjectionOmitted"); yield return null; continue; }
+            if (omitRearProjection)
+            {
+                long upper;
+                try { upper = UpperBound(cellId, facts); }
+                catch (OverflowException) { upper = long.MaxValue; }
+                if (upper != long.MaxValue && (upper <= 0 || combo != null && (upper < combo.Score
+                    || upper == combo.Score && !BetterPosition(cellId, combo.Action.Destination))))
+                { RuleMetrics.Count("ai.candidates.boundProjectionOmitted"); yield return null; continue; }
+            }
+            WorldState projected;
+            using (RuleMetrics.Measure("ai.layers.moveProjection"))
+            {
+                if (needsSnapshot) snapshot ??= new WorldActions.MoveCandidateSnapshot(state, rules.Movement);
+                projected = (snapshot == null ? WorldActions.ProjectMove(state, unit.Id, cellId, rules.Movement, range)
+                    : snapshot.Project(unit.Id, cellId, rules.Movement, range)).State;
+            }
             if (projected.Phase == TurnPhase.Finished || projected.PendingDialogue != null) { yield return null; continue; }
-            foreach (var target in StrikeCandidates(projected, unit.Id, rules))
+            using (RuleMetrics.Measure("ai.layers.moveStrike"))
+            foreach (var target in StrikeCandidates(projected, unit.Id, rules, taskCells))
             {
                 var targetUnit = projected.Units.Single(u => u.Id == target.Action.TargetId);
                 var scoreState = rules.UseOriginForMoveAttackScore ? state : projected;
@@ -211,12 +359,14 @@ public static partial class WorldAi
 
     public static WorldChange ExecuteMove(WorldState state, AiMoveCommand command, WorldAiRules rules, WorldBattleRules battleRules)
     {
+        using var attribution = RuleMetrics.Attribute("move");
         rules.Validate();
         var moved = WorldActions.Move(state, command.ExpectedRevision, command.UnitId, command.Destination, rules.Movement);
         if (command.TargetId == null || moved.State.Phase == TurnPhase.Finished || moved.State.PendingDialogue != null) return moved;
         var attacked = WorldBattle.Attack(moved.State, moved.State.Revision, command.UnitId, command.TargetId, battleRules);
-        var next = attacked.State with { Revision = checked(state.Revision + 1) };
+        var next = PlanningScope.WithRevision(attacked.State, checked(state.Revision + 1));
         next.Validate();
-        return new(next, moved.Notices.Concat(attacked.Notices).ToArray()) { Movements = moved.Movements };
+        return new(next, moved.Notices.Concat(attacked.Notices).ToArray()) { Movements = moved.Movements,
+            ScenarioCheckedState = ReferenceEquals(attacked.ScenarioCheckedState, attacked.State) ? next : null };
     }
 }

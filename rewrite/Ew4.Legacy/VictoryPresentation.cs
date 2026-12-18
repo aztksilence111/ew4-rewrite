@@ -91,7 +91,7 @@ public sealed record VictoryPresentation
                 var resolved = new Dictionary<string, string>();
                 foreach (var (binding, target) in screen.Bindings)
                 {
-                    if (!new VictoryPresentation().Bindings.ContainsKey(binding)) Fail("Unknown binding: " + binding);
+                    if (binding != "awardBadges" && !new VictoryPresentation().Bindings.ContainsKey(binding)) Fail("Unknown binding: " + binding);
                     if (target == null) continue;
                     var matches = nodes.Where(p => p.Key == target || !target.Contains('/') && p.Key.EndsWith('/' + target, StringComparison.Ordinal)).ToArray();
                     if (matches.Length != 1) Fail("Missing or ambiguous binding: " + target);
@@ -108,7 +108,7 @@ public sealed record VictoryPresentation
                     Fail("Controls cannot have multiple bindings: " + scenario);
                 foreach (string container in new[] { "stars", "generals", "thresholds" })
                     if (resolved.TryGetValue(container, out var parent) && resolved.Any(p => p.Key != container && p.Value.StartsWith(parent + "/", StringComparison.Ordinal)
-                        && (container != "thresholds" || p.Key is "continue" or "restart" or "exit")))
+                        && (container != "thresholds" || p.Key is "continue" or "restart" or "exit" or "awardBadges")))
                         Fail("Binding would remove or hide another control: " + container);
             }
         }

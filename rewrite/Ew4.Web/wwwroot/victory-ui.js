@@ -64,7 +64,7 @@
           layout.get(value).style.top=el.style.top;
         }
       }
-      for(const key of ['round','awardMedals','collectedMedals','minimumRatingRound','highestRatingRound'])if(bindings[key]){
+      for(const key of ['round','awardMedals','awardBadges','collectedMedals','minimumRatingRound','highestRatingRound'])if(bindings[key]){
         const el=layout.get(bindings[key]),a=el.nativeAttributes,threshold=key==='minimumRatingRound'||key==='highestRatingRound';
         const parentWidth=parseFloat(el.parentElement.style.width)||layout.width;
         const width=Math.max(1,Math.min(parseFloat(el.style.width),parentWidth-parseFloat(el.style.left)-2));
@@ -72,9 +72,15 @@
         const font=(a.font||'font_char_2').replace(/^(font_(?:text|char)_\d)$/,(_,name)=>name+(name.startsWith('font_text')?'_cn_hd':'_hd'));
         const rgba=(a.color||a.textcolor||'64,64,64,255').split(',').map(Number);
         const color=threshold&&!a.color&&!a.textcolor?'#ffffff':`rgba(${rgba[0]},${rgba[1]},${rgba[2]},${rgba[3]/255})`;
-        el.replaceChildren(api.text(result[key],font,color,width,a.align||'left',{
+        el.replaceChildren(api.text(result[key+'Text']??result[key]??0,font,color,width,a.align||'left',{
           singleLine:true,maxHeight:parseFloat(el.style.height),numeric:true,inkCenter:!definition
         }));
+      }
+      if(!definition&&!bindings.awardBadges&&result.awardBadges>0){
+        const badges=document.createElement('span');
+        badges.className='result-badges';
+        badges.textContent='徽章 +'+(result.awardBadgesText??result.awardBadges);
+        layout.body.append(badges);
       }
       if(bindings.thresholds)layout.hide(bindings.thresholds,!won||result.stars===0);
       if(bindings.stars){

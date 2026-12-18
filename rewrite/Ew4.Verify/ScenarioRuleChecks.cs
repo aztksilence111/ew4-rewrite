@@ -193,7 +193,7 @@ internal static class ScenarioRuleChecks
         Check(exchange.GetProperty("resources").GetProperty("food").GetInt64() == foodBefore + 17, "resource exchange immediately triggers event in same transaction");
         Call("save", new { mode = 2, slot = 1 }); view = Call("load", new { mode = 2, slot = 1 });
         Check(view.GetProperty("factions").EnumerateArray().Single(f => f.GetProperty("id").GetString() == russian.PlayerFaction).GetProperty("resources").GetProperty("food").GetInt64() == foodBefore + 17, "dynamic event result is saved once");
-        var runtime = new ExtensionScriptRuntime(new Dictionary<string, string> { ["rewrite/test.lua"] = "function custom(c) return #c.unitIds == 2 and c:commander('general').rank == 0 and c:cell(8).kind == 'city' end" });
+        var runtime = new ExtensionScriptRuntime(new Dictionary<string, string> { ["rewrite/test.lua"] = "function custom(c) return c.phase == 'Active' and #c.unitIds == 2 and c:commander('general').rank == 0 and c:cell(8).kind == 'city' end" });
         Check(ScenarioRules.Match(basis, new() { Type = "script", Script = "rewrite/test.lua", Function = "custom" }, runtime), "custom Lua sees enumerated world and commander state");
         // Preserve a small real import fixture for browser acceptance.
         string fixture = Path.Combine(folder, "raw-fixture"); Directory.CreateDirectory(fixture);

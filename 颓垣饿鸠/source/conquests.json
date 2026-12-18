@@ -17,6 +17,486 @@
     ]
   },
   {
+    "id": "C16",
+    "scenario": "conquest16",
+    "date": "1916-06-06",
+    "name": "护国战争1916军团",
+    "defaultOwner": "l16by",
+    "legionMode": true,
+    "description": "袁世凯去世后的1916年6月局势，各地区军团分别统率本部。外蒙古、呼伦贝尔与唐努乌梁海各自独立，同属俄方阵营。",
+    "referenceLayout": "source/conquests/1916-legion/reference-layout.json",
+    "buildTool": "source/conquests/1916-legion/reference_build.py",
+    "regions": {
+      "河北及京津": "l16by",
+      "山东": "l16lu",
+      "河南": "l16yt",
+      "辽宁及辽东": "l16ft",
+      "吉林": "l16jl",
+      "黑龙江及北满": "l16hlj",
+      "热河": "l16xl",
+      "山西": "l16jin",
+      "察哈尔": "l16wl",
+      "绥远及内蒙古西部": "l16wl",
+      "陕西": "l16sx",
+      "甘肃": "l16ma",
+      "青海": "l16qm",
+      "宁夏": "l16mfz",
+      "青藏高原": "l16tb",
+      "西藏及喜马拉雅": "l16tb",
+      "新疆": "l16xj",
+      "四川": "l16lr",
+      "西康": "l16lr",
+      "云南": "l16yn",
+      "贵州": "l16gz",
+      "广西": "l16gx",
+      "广东": "l16gd",
+      "海南": "l16gd",
+      "湖南": "l16hn",
+      "湖北": "l16hb",
+      "江苏及上海": "l16js",
+      "浙江": "l16zj",
+      "江西": "l16hb",
+      "福建": "l16fj",
+      "安徽": "l16an"
+    },
+    "cities": {},
+    "factions": [
+      {
+        "id": "l16by",
+        "name": "直系·京畿军",
+        "camp": 11,
+        "headquarters": "北京",
+        "commanderDefinition": 1001,
+        "flag": "l16flag_zhili"
+      },
+      {
+        "id": "l16hlj",
+        "name": "黑龙江军·毕桂芳",
+        "camp": 1,
+        "headquarters": "齐齐哈尔",
+        "commanderDefinition": 57712,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16jl",
+        "name": "吉林军·孟恩远",
+        "camp": 1,
+        "headquarters": "长春",
+        "commanderDefinition": 57711,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16ft",
+        "name": "奉天军·张作霖",
+        "camp": 1,
+        "headquarters": "沈阳",
+        "commanderDefinition": 1013,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16xl",
+        "name": "察哈尔特别区",
+        "camp": 1,
+        "headquarters": "多伦",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16wl",
+        "name": "绥远特别区",
+        "camp": 1,
+        "headquarters": "归绥",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16jin",
+        "name": "晋军·阎锡山",
+        "camp": 10,
+        "headquarters": "太原",
+        "commanderDefinition": 1033,
+        "flag": "l16flag_jin"
+      },
+      {
+        "id": "l16sx",
+        "name": "陕军·陈树藩",
+        "camp": 2,
+        "headquarters": "西安",
+        "commanderDefinition": 50327,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16ma",
+        "name": "甘肃军·马安良",
+        "camp": 1,
+        "headquarters": "兰州",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16mfz",
+        "name": "宁夏军·马福祥",
+        "camp": 1,
+        "headquarters": "银川",
+        "commanderDefinition": 50305,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16qm",
+        "name": "青海蒙古",
+        "camp": 1,
+        "headquarters": "都兰",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16mq",
+        "name": "青海军·马麒",
+        "camp": 1,
+        "headquarters": "西宁",
+        "commanderDefinition": 1077,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16xj",
+        "name": "新疆军·杨增新",
+        "camp": 1,
+        "headquarters": "迪化",
+        "commanderDefinition": 1082,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16mfx",
+        "name": "喀什军·马福兴",
+        "camp": 1,
+        "headquarters": "喀什",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16ck",
+        "name": "阿尔泰军·程克",
+        "camp": 1,
+        "headquarters": "承化寺",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16hm",
+        "name": "哈密回王",
+        "camp": 1,
+        "headquarters": "哈密",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16tb",
+        "name": "西藏地方",
+        "camp": 5,
+        "headquarters": "拉萨",
+        "commanderDefinition": null,
+        "flag": "c15flag_tibet"
+      },
+      {
+        "id": "l16mn",
+        "name": "外蒙古",
+        "camp": 3,
+        "headquarters": "库伦",
+        "commanderDefinition": null,
+        "flag": "c15flag_mongolia"
+      },
+      {
+        "id": "l16hl",
+        "name": "呼伦贝尔",
+        "camp": 3,
+        "headquarters": "海拉尔",
+        "commanderDefinition": null,
+        "flag": "c15flag_hulun"
+      },
+      {
+        "id": "l16tv",
+        "name": "唐努乌梁海",
+        "camp": 3,
+        "headquarters": "克孜勒",
+        "commanderDefinition": null,
+        "flag": "c15flag_russia"
+      },
+      {
+        "id": "l16yt",
+        "name": "豫军·赵倜",
+        "camp": 1,
+        "headquarters": "开封",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16lu",
+        "name": "山东军",
+        "camp": 1,
+        "headquarters": "济南",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16ju",
+        "name": "中华革命军·居正",
+        "camp": 2,
+        "headquarters": "潍县",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16zx",
+        "name": "定武军·张勋",
+        "camp": 1,
+        "headquarters": "徐州",
+        "commanderDefinition": 1005,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16js",
+        "name": "苏军·冯国璋",
+        "camp": 11,
+        "headquarters": "南京",
+        "commanderDefinition": 1007,
+        "flag": "l16flag_zhili"
+      },
+      {
+        "id": "l16an",
+        "name": "皖军·倪嗣冲",
+        "camp": 12,
+        "headquarters": "安庆",
+        "commanderDefinition": 1003,
+        "flag": "l16flag_anhui"
+      },
+      {
+        "id": "l16zj",
+        "name": "浙军·吕公望",
+        "camp": 2,
+        "headquarters": "杭州",
+        "commanderDefinition": 50325,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16fj",
+        "name": "闽军",
+        "camp": 1,
+        "headquarters": "福州",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16lr",
+        "name": "川军·刘锐恒",
+        "camp": 2,
+        "headquarters": "康定",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16zt",
+        "name": "川军·钟体道",
+        "camp": 2,
+        "headquarters": "南充",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16cc",
+        "name": "川军·陈宦",
+        "camp": 1,
+        "headquarters": "成都",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16zjv",
+        "name": "川军·周骏",
+        "camp": 1,
+        "headquarters": "重庆",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16hb",
+        "name": "直系·鄂赣军",
+        "camp": 11,
+        "headquarters": "武汉",
+        "commanderDefinition": null,
+        "flag": "l16flag_zhili"
+      },
+      {
+        "id": "l16hn",
+        "name": "湘军·汤芗铭",
+        "camp": 1,
+        "headquarters": "长沙",
+        "commanderDefinition": 1073,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16ty",
+        "name": "湘西军·田应诏",
+        "camp": 2,
+        "headquarters": "沅陵",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16yn",
+        "name": "滇军·唐继尧",
+        "camp": 2,
+        "headquarters": "昆明",
+        "commanderDefinition": 1038,
+        "flag": "c15flag_yunnan"
+      },
+      {
+        "id": "l16gz",
+        "name": "黔军·刘显世",
+        "camp": 2,
+        "headquarters": "贵阳",
+        "commanderDefinition": 1068,
+        "flag": "c15flag_guizhou"
+      },
+      {
+        "id": "l16gx",
+        "name": "桂军·陆荣廷",
+        "camp": 2,
+        "headquarters": "南宁",
+        "commanderDefinition": 1043,
+        "flag": "c15flag_guangxi"
+      },
+      {
+        "id": "l16gd",
+        "name": "粤军·龙济光",
+        "camp": 1,
+        "headquarters": "广州",
+        "commanderDefinition": 57117,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16cj",
+        "name": "讨逆共和军·陈炯明",
+        "camp": 2,
+        "headquarters": "惠州",
+        "commanderDefinition": 1050,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16tw",
+        "name": "日军·台湾",
+        "camp": 6,
+        "headquarters": "台北",
+        "commanderDefinition": null,
+        "flag": "c15flag_japan"
+      },
+      {
+        "id": "l16jp",
+        "name": "日军·驻华",
+        "camp": 6,
+        "headquarters": "大连",
+        "commanderDefinition": null,
+        "flag": "c15flag_japan"
+      },
+      {
+        "id": "l16hk",
+        "name": "英军·香港",
+        "camp": 7,
+        "headquarters": "香港",
+        "commanderDefinition": null,
+        "flag": "c15flag_hongkong"
+      },
+      {
+        "id": "l16pt",
+        "name": "葡军·澳门",
+        "camp": 8,
+        "headquarters": "澳门",
+        "commanderDefinition": null,
+        "flag": "c15flag_portugal"
+      },
+      {
+        "id": "l16fg",
+        "name": "法军·广州湾",
+        "camp": 9,
+        "headquarters": "广州湾",
+        "commanderDefinition": null,
+        "flag": "c15flag_france"
+      },
+      {
+        "id": "l16cq",
+        "name": "湖南护国军·程潜",
+        "camp": 2,
+        "headquarters": "芷江",
+        "commanderDefinition": 57202,
+        "flag": "c15flag_hunan"
+      },
+      {
+        "id": "l16cyt",
+        "name": "湘南军·望云亭",
+        "camp": 2,
+        "headquarters": "衡阳",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16cs",
+        "name": "平江护国军·彭思贻",
+        "camp": 2,
+        "headquarters": "平江",
+        "commanderDefinition": null,
+        "flag": "c15flag_hunan"
+      },
+      {
+        "id": "l16lyh",
+        "name": "肇军·李耀汉",
+        "camp": 2,
+        "headquarters": "肇庆",
+        "commanderDefinition": 57700,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16mo",
+        "name": "广东护国军·莫擎宇",
+        "camp": 2,
+        "headquarters": "汕头",
+        "commanderDefinition": null,
+        "flag": "c15flag_guangdong"
+      },
+      {
+        "id": "l16nav",
+        "name": "中华革命军·朱执信",
+        "camp": 2,
+        "headquarters": "江门",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      },
+      {
+        "id": "l16ce",
+        "name": "滇军·蔡锷",
+        "camp": 2,
+        "headquarters": "昭通",
+        "commanderDefinition": 1037,
+        "flag": "c15flag_yunnan"
+      },
+      {
+        "id": "l16llj",
+        "name": "滇军·李烈钧",
+        "camp": 2,
+        "headquarters": "蒙自",
+        "commanderDefinition": 50223,
+        "flag": "c15flag_yunnan"
+      },
+      {
+        "id": "l16lhl",
+        "name": "粤军·李贺龙",
+        "camp": 2,
+        "headquarters": "雷州",
+        "commanderDefinition": null,
+        "flag": "c15flag_five"
+      }
+    ],
+    "regionalLayout": "source/conquests/1916-legion/regional-layout.json"
+  },
+  {
     "id":"C24","scenario":"conquest8","date":"1924-09-15","name":"1924·直奉决裂","defaultOwner":"zhili",
     "description":"第二次直奉战争与江浙战争。冯部仍与直系同营，未提前套用北京政变版图。英方接直系沿江体系、法方接滇系，是本版的势力范围同盟。",
     "regions":{"辽宁及辽东":"fengtian","吉林":"fengtian","黑龙江及北满":"fengtian","热河":"fengtian","山西":"shanxi","绥远及内蒙古西部":"shanxi","安徽":"anhui","浙江":"zhejiang","广东":"guangdong","海南":"guangdong","广西":"guangxi","云南":"yunnan","四川":"sichuan","西康":"sichuan","贵州":"guizhou","湖南":"hunan","青海":"ma","宁夏":"ma","甘肃":"ma"},

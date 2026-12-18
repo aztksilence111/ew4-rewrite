@@ -68,6 +68,7 @@ public static class WorldBattle
 {
     public static WorldChange Attack(WorldState state, long expectedRevision, string attackerId, string defenderId, WorldBattleRules rules)
     {
+        using var attribution = RuleMetrics.Attribute("attack");
         if (state.PendingOrderAction != null) throw new RuleViolation("orders.reaction", "Resolve the pending reaction first");
         if (!state.OrderProbe && state.OrderChoices.Count == 0 && rules.Combat.Extensions is { } bus && CommandOrders.NeedsReactionProbe(bus, state))
         {
@@ -84,6 +85,7 @@ public static class WorldBattle
 
     public static BattlePreview Preview(WorldState state, long expectedRevision, string attackerId, string defenderId, WorldBattleRules rules)
     {
+        using var timing = RuleMetrics.Measure("action.battle.preview");
         state.Validate(); rules.Validate();
         if (state.Revision != expectedRevision) throw new RuleViolation("action.stale", "Attack uses a stale state revision");
         if (state.Phase != TurnPhase.Active) throw new RuleViolation("action.phase", "Faction turn is not active");
@@ -148,18 +150,57 @@ public static class WorldBattle
         private WorldState state;
         private readonly WorldState before;
         private readonly WorldBattleRules rules;
+        private readonly bool cacheUnits;
         private readonly List<WorldNotice> notices = new();
         internal Transaction(WorldState source, WorldBattleRules configuration)
         {
-            before = source; state = source.Copy(); rules = configuration;
+            using var copyTiming = RuleMetrics.Measure("action.battle.copy");
+            before = source; rules = configuration;
+            cacheUnits = configuration.Combat.Extensions?.Scripts == null || configuration.Combat.Extensions.Scripts.SupportsPlanningQueries;
+            bool retain = PlanningScope.CanRetainOwnedState(source, configuration.Combat.Extensions)
+                && (configuration.Victory.Scripts == null || configuration.Victory.Scripts.SupportsPlanningQueries
+                    && configuration.Victory.Scripts.SupportsImmutableWorldCells);
+            state = retain ? source : source.Copy();
+            if (retain) RuleMetrics.Count("action.battle.ownedCopyAvoided");
         }
-        private UnitState? Unit(string id) => state.Units.SingleOrDefault(u => u.Id == id);
-        private void SetUnit(UnitState unit) => state = state with { Units = state.Units.Select(u => u.Id == unit.Id ? unit : u).ToArray() };
+        private IReadOnlyList<UnitState>? indexedUnits;
+        private Dictionary<string, UnitState>? unitIndex;
+        private UnitState? Unit(string id)
+        {
+            if (state.Units is FrozenWorldUnits frozen) return frozen.TryUnit(id, out var unit) ? unit : null;
+            if (!cacheUnits) return state.Units.SingleOrDefault(u => u.Id == id);
+            if (!ReferenceEquals(indexedUnits, state.Units))
+            {
+                indexedUnits = state.Units; unitIndex = state.Units.ToDictionary(u => u.Id, StringComparer.Ordinal);
+                RuleMetrics.Count("action.battle.unitIndexBuilds");
+            }
+            return unitIndex!.GetValueOrDefault(id);
+        }
+        private void SetUnit(UnitState unit)
+        {
+            var old = Unit(unit.Id)!;
+            if (ReferenceEquals(old, unit))
+            { RuleMetrics.Count("action.battle.unchangedUnitWrites"); return; }
+            if (state.Units is FrozenWorldUnits) unit = FrozenWorldUnits.Own(unit);
+            var beforeWrite = state;
+            var previous = state.Units;
+            state = state with { Units = FrozenWorldUnits.Replace(previous, unit.Id, unit) };
+            RoundPlanningContext.Current?.Writes.Unit(beforeWrite, state, old, unit,
+                UnitWrite.Combat | UnitWrite.Action | UnitWrite.Orders);
+            if (ReferenceEquals(indexedUnits, previous)) { indexedUnits = state.Units; unitIndex![unit.Id] = unit; }
+        }
+        private void RandomState(ulong value)
+        {
+            if (value == state.RandomState) return;
+            var previous = state;
+            state = state with { RandomState = value };
+            RoundPlanningContext.Current?.Writes.Alias(previous, state);
+        }
         private int Roll()
         {
             var random = new Ew4Random(state.RandomState);
             int roll = random.Next(100);
-            state = state with { RandomState = random.State };
+            RandomState(random.State);
             return roll;
         }
         private int Worth(UnitState victim) => checked(victim.Combatant.Profile.KillExperience * (victim.CommanderId != null ? 2 : 1));
@@ -175,20 +216,23 @@ public static class WorldBattle
             }
             bool leader = unit.Combatant.Has(Ew4Combat.Skill(3));
             var morale = additive ? unit.Morale.Add(value, leader) : MoraleState.Set(value, leader);
-            SetUnit(unit with { Morale = morale, Combatant = unit.Combatant with { Morale = morale.Effective } });
+            if (morale != unit.Morale || unit.Combatant.Morale != morale.Effective)
+                SetUnit(unit with { Morale = morale, Combatant = unit.Combatant with { Morale = morale.Effective } });
             notices.Add(new(additive ? "battle.morale_added" : "battle.morale_set", id, value));
         }
 
         internal WorldChange Resolve(ResolvedBattle battle)
         {
-            state = state with { RandomState = battle.RandomState };
+            using var timing = RuleMetrics.Measure("action.battle.resolve");
+            RandomState(battle.RandomState);
             if (rules.Combat.Extensions is { OrdersEnabled: true } orders)
                 state = CommandOrders.BeforeBattle(state, battle.Attacker, battle.Defender, orders);
             if (rules.Combat.Extensions?.TacticalEnabled == true)
                 state = TacticalSkills.ConsumeAttack(state, battle.Attacker, rules.Combat.Extensions);
             var initiator = Unit(battle.Attacker)!;
-            SetUnit(initiator with { AttackedThisTurn = true,
-                RemainingMovement = initiator.Maneuvers.Count > 0 ? 0 : initiator.RemainingMovement });
+            int remaining = initiator.Maneuvers.Count > 0 ? 0 : initiator.RemainingMovement;
+            if (!initiator.AttackedThisTurn || initiator.RemainingMovement != remaining)
+                SetUnit(initiator with { AttackedThisTurn = true, RemainingMovement = remaining });
             var attacker = Unit(battle.Attacker)!;
             var defender = Unit(battle.Defender)!;
             var splash = battle.SplashTarget == null ? null : Unit(battle.SplashTarget);
@@ -222,7 +266,8 @@ public static class WorldBattle
             else AwardUnit(defender.Id, battle.Taken);
             bool cavalryRetained = defenderDead && UnitTypes.Any(attacker.Combatant.Profile, rules.RetainActionOnKill);
             if (Unit(attacker.Id) is UnitState survivor && !(defenderDead && UnitTypes.Any(attacker.Combatant.Profile, rules.RetainActionOnKill)))
-                SetUnit(survivor with { RemainingMovement = 0, Acted = true });
+                if (survivor.RemainingMovement != 0 || !survivor.Acted)
+                    SetUnit(survivor with { RemainingMovement = 0, Acted = true });
             if (defenderDead)
             {
                 if (!WorldUnitLayers.Air(state, defender)) ClearInstallation(defender.Cell);
@@ -272,9 +317,10 @@ public static class WorldBattle
                     notices.Add(new("battle.finished", state.Outcome.ToString()));
                 }
             }
-            state = state with { Revision = checked(before.Revision + 1) };
+            bool scenarioChecked = scenarioEvents.Notices.Count == 0 && ReferenceEquals(state, scenarioEvents.State);
+            state = PlanningScope.WithRevision(state, checked(before.Revision + 1));
             state.Validate();
-            return new(state, notices);
+            return new(state, notices) { ScenarioCheckedState = scenarioChecked ? state : null };
         }
 
         private void CollectMedals(UnitState attacker, UnitState defender, int dealt, int taken)
@@ -287,7 +333,7 @@ public static class WorldBattle
                 if (state.Factions.Single(f => f.Id == unit.Owner).Human
                     && BattleMedals.Drops(damage, site.BuildingKind, site.BuildingLevel, (int)random.Next(100)))
                     notices.Add(new("battle.medal_dropped", unit.Owner, 1) { Target = unit.Id });
-            state = state with { AiRandomState = random.State };
+            state = PlanningScope.WithAiRandomState(state, random.State);
         }
 
         private void ConsumeWeapon(string id)
@@ -317,7 +363,10 @@ public static class WorldBattle
                 Transport = unit?.Transport ?? false, Immune = unit?.Combatant.FireImmune == true || unit?.Combatant.Has(Ew4Combat.Skill(2)) == true,
                 Environment = cell.Environment, Burning = unit?.Burning ?? 0
             }, true, scaled, random);
-            state = state with { RandomState = fire.RandomState, Cells = state.Cells.Select((c, i) => i == originalTarget.Cell ? c with { Environment = fire.Environment } : c).ToArray() };
+            var previous = state;
+            state = state with { RandomState = fire.RandomState,
+                Cells = FrozenWorldCells.SetSiteValue(state.Cells, originalTarget.Cell, cell with { Environment = fire.Environment }) };
+            RoundPlanningContext.Current?.Writes.Sites(previous, state, originalTarget.Cell);
             if (unit != null) SetUnit(unit with { Burning = fire.Burning });
         }
 
@@ -331,7 +380,8 @@ public static class WorldBattle
                 state = CommanderRecords.Observe(state, killer, amount, health == 0);
             if (health > 0)
             {
-                SetUnit(unit with { Combatant = unit.Combatant with { Health = health } });
+                if (unit.Combatant.Health != health)
+                    SetUnit(unit with { Combatant = unit.Combatant with { Health = health } });
                 return false;
             }
             var death = WorldDeaths.Remove(state, id, killer.Owner, rules.CheckFactionSurvival);
@@ -370,8 +420,11 @@ public static class WorldBattle
                 } : l).ToArray() };
             int level = track.Levels.ToList().FindIndex(l => l.Id == unit.Veterancy);
             var result = Progression.Award(new(level, unit.Experience), amount, track);
-            SetUnit(unit with { Experience = result.State.Experience, Veterancy = track.Levels[result.State.Level].Id,
-                Combatant = unit.Combatant with { Health = (int)Math.Min(unit.Combatant.MaximumHealth, (long)unit.Combatant.Health + result.Healing) } });
+            int health = (int)Math.Min(unit.Combatant.MaximumHealth, (long)unit.Combatant.Health + result.Healing);
+            string veterancy = track.Levels[result.State.Level].Id;
+            if (unit.Experience != result.State.Experience || unit.Veterancy != veterancy || unit.Combatant.Health != health)
+                SetUnit(unit with { Experience = result.State.Experience, Veterancy = veterancy,
+                    Combatant = unit.Combatant with { Health = health } });
         }
 
         private void AwardCommander(string id, long amount, bool title)
@@ -381,12 +434,14 @@ public static class WorldBattle
             if (unit?.CommanderId == null) return;
             var commander = state.Commanders.Single(c => c.Id == unit.CommanderId);
             if (!commander.ProgressionEnabled) return;
+            var oldCommander = commander;
             var track = title ? rules.TitleProgression : rules.RankProgression;
             var prior = title ? commander.Title : commander.Rank;
             long adjusted = Ew4Experience.CommanderGain(amount, title, unit.Combatant.Skills,
                 title ? commander.TitleExperiencePercent : commander.RankExperiencePercent, skillParameters: rules.Combat.LegacySkills, source: unit.Combatant);
             var progression = Progression.Award(prior, adjusted, track);
-            commander = title ? commander with { Title = progression.State } : commander with { Rank = progression.State };
+            if (progression.State != prior)
+                commander = title ? commander with { Title = progression.State } : commander with { Rank = progression.State };
             if (progression.LevelsGained > 0)
             {
                 string level = track.Levels[progression.State.Level].Id;
@@ -404,20 +459,24 @@ public static class WorldBattle
                 notices.Add(new(title ? "commander.title_advanced" : "commander.rank_advanced", commander.Id, progression.LevelsGained));
             }
             SetUnit(unit);
-            state = state with { Commanders = state.Commanders.Select(c => c.Id == commander.Id ? commander : c).ToArray() };
+            if (!ReferenceEquals(commander, oldCommander))
+                state = state with { Commanders = state.Commanders.Select(c => c.Id == commander.Id ? commander : c).ToArray() };
         }
 
         private void ClearInstallation(int cell)
         {
             if (Roll() >= rules.InstallationDestructionProbability) return;
-            state = state with { Cells = state.Cells.Select((c, i) => i == cell ? c with { InstallationKind = null } : c).ToArray() };
+            var previous = state;
+            state = state with { Cells = FrozenWorldCells.SetSiteValue(state.Cells, cell, state.Cells[cell] with { InstallationKind = null }) };
+            RoundPlanningContext.Current?.Writes.Sites(previous, state, cell);
             notices.Add(new("installation.cleared", cell.ToString()));
         }
 
         private void RefreshLocalMorale()
         {
             if (!rules.RecalculateLocalMorale) return;
-            state = WorldDeaths.RefreshMorale(state, rules.NeutralCamps);
+            state = RoundPlanningContext.Current is { } context ? context.Morale.Refresh(state, rules.NeutralCamps)
+                : WorldDeaths.RefreshMorale(state, rules.NeutralCamps);
         }
     }
 }

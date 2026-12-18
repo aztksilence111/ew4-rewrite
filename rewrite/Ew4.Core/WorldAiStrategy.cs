@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace Ew4.Core;
 
@@ -28,10 +29,48 @@ public sealed record WorldStrategyRules
 }
 public sealed record AiStrategicCommand(long ExpectedRevision, string UnitId, int Destination, int GoalCell, bool BuyTransport) : WorldAiCommand(ExpectedRevision, UnitId);
 public sealed record AiStrategyPlan(long ExpectedRevision, string UnitId, ulong InitialRandomState, ulong FinalRandomState,
-    IReadOnlyList<AiCandidate<AiStrategicCommand>> Candidates);
+    IReadOnlyList<AiCandidate<AiStrategicCommand>> Candidates)
+{
+    public IReadOnlyList<int> ReadCells { get; init; } = Array.Empty<int>();
+    public IReadOnlyList<string> ReadUnits { get; init; } = Array.Empty<string>();
+}
 
 public static partial class WorldAi
 {
+    // Retain every near objective and every tie at the sixth-nearest distance
+    // in each target class. Distant goals stay available as a later fallback.
+    private static HashSet<(string Opponent, int Cell)> StrategicGoalShortlist(HexMap map, int origin,
+        IReadOnlyList<(string Opponent, int Cell, bool HasUnit)> goals)
+    {
+        var keep = new HashSet<(string Opponent, int Cell)>();
+        Span<int> nearestOccupied = stackalloc int[6];
+        Span<int> nearestEmpty = stackalloc int[6];
+        nearestOccupied.Fill(int.MaxValue);
+        nearestEmpty.Fill(int.MaxValue);
+        foreach (var goal in goals)
+        {
+            int distance = map.Distance(origin, goal.Cell);
+            Span<int> nearest = goal.HasUnit ? nearestOccupied : nearestEmpty;
+            for (int i = 0; i < nearest.Length; i++)
+            {
+                if (distance >= nearest[i]) continue;
+                for (int j = nearest.Length - 1; j > i; j--) nearest[j] = nearest[j - 1];
+                nearest[i] = distance;
+                break;
+            }
+        }
+        int occupiedThreshold = nearestOccupied[^1], emptyThreshold = nearestEmpty[^1];
+        foreach (var goal in goals)
+        {
+            int distance = map.Distance(origin, goal.Cell);
+            int threshold = goal.HasUnit ? occupiedThreshold : emptyThreshold;
+            if (distance <= 8 || distance <= threshold) keep.Add((goal.Opponent, goal.Cell));
+        }
+        RuleMetrics.Count("ai.strategy.shortlistedGoals", keep.Count);
+        RuleMetrics.Count("ai.strategy.deferredGoals", goals.Count - keep.Count);
+        return keep;
+    }
+
     private static ulong PositionTieKey(HexMap map, UnitState unit, int cell)
     {
         // Deterministic without consuming either gameplay RNG or preferring a
@@ -45,7 +84,11 @@ public static partial class WorldAi
         return key ^ (key >> 31);
     }
 
-    public static AiStrategyPlan StrategicCandidates(WorldState state, string unitId, WorldAiRules rules)
+    public static AiStrategyPlan StrategicCandidates(WorldState state, string unitId, WorldAiRules rules) =>
+        StrategicCandidates(state, unitId, rules, shortlistTargets: true, fullSearchFallback: false);
+
+    private static AiStrategyPlan StrategicCandidates(WorldState state, string unitId, WorldAiRules rules,
+        bool shortlistTargets, bool fullSearchFallback)
     {
         using var planning = PlanningScope.Begin(rules);
         var faction = WorldActions.Ready(state, state.Revision);
@@ -66,10 +109,13 @@ public static partial class WorldAi
         var factions = queries?.Factions ?? state.Factions.ToDictionary(f => f.Id, StringComparer.Ordinal);
         var allOccupants = queries?.Occupants ?? state.Units.GroupBy(u => u.Cell).ToDictionary(g => g.Key, g => g.ToArray());
         var occupants = layered
-            ? state.Units.Where(u => WorldUnitLayers.Same(state, unit, u)).GroupBy(u => u.Cell).ToDictionary(g => g.Key, g => g.ToArray())
+            ? queries?.LayeredOccupants(unit.Combatant.Profile)
+                ?? state.Units.Where(u => WorldUnitLayers.Same(state, unit, u)).GroupBy(u => u.Cell).ToDictionary(g => g.Key, g => g.ToArray())
             : allOccupants;
-        var targetCells = queries?.Targets;
-        if (targetCells == null)
+        var terrainTargets = shortlistTargets && queries != null && RoundPlanningContext.Current?.SharedNavigationReads.IndexedTargets == true
+            && state.Cells is FrozenWorldCells frozen ? frozen.StrategicTargets(state.Width, state.Height) : null;
+        var targetCells = terrainTargets == null ? queries?.Targets : null;
+        if (terrainTargets == null && targetCells == null)
         {
             var targets = state.Factions.ToDictionary(f => f.Id, _ => new HashSet<int>(), StringComparer.Ordinal);
             for (int i = 0; i < state.Cells.Count; i++)
@@ -77,8 +123,35 @@ public static partial class WorldAi
             foreach (var soldier in state.Units) targets[soldier.Owner].Add(soldier.Cell);
             targetCells = targets.ToDictionary(p => p.Key, p => (IReadOnlyList<int>)p.Value.OrderBy(i => i).ToArray(), StringComparer.Ordinal);
         }
-        var goalFacts = !layered ? queries?.Ai(rules).Goals ?? new Dictionary<int, AiStrategyGoal>() : new Dictionary<int, AiStrategyGoal>();
+        var summaryFacts = queries?.Ai(rules) ?? new PlanningQueries.AiQueries();
+        bool sourceAtSea = layered && WorldUnitLayers.Composite(state, unit.Combatant.Profile) && state.Cells[unit.Cell].Terrain.Sea;
         bool Hostile(string owner) => WorldDiplomacy.Hostile(state, faction.Id, owner, rules.NeutralCamps) && !factions[owner].Defeated;
+        var opponents = state.Factions.Where(f => Hostile(f.Id)).OrderBy(f => f.Id, StringComparer.Ordinal).ToArray();
+        var hostileIds = opponents.Select(opponent => opponent.Id).ToHashSet(StringComparer.Ordinal);
+        var indexed = terrainTargets?.Query(state, unit, queries!, hostileIds);
+        var strategicGoals = new List<(string Opponent, int Cell, bool HasUnit)>();
+        if (indexed != null) strategicGoals.AddRange(indexed.Goals);
+        else
+        foreach (var opponent in opponents)
+            foreach (int i in targetCells![opponent.Id])
+            {
+                var cell = state.Cells[i];
+                var stationed = layered ? (allOccupants.GetValueOrDefault(i) ?? []).Where(u => WorldUnitLayers.CanAttack(state, unit, u)).ToArray()
+                    : occupants.TryGetValue(i, out var group) ? group : Array.Empty<UnitState>();
+                if (!(air ? cell.Terrain.Active : cell.Terrain.CanTraverse()) || cell.Owner != opponent.Id && !stationed.Any(u => u.Owner == opponent.Id)
+                    || air && !stationed.Any(u => Hostile(u.Owner)) || stationed.Length > 0 && stationed.All(u => !Hostile(u.Owner))) continue;
+                strategicGoals.Add((opponent.Id, i, stationed.Length > 0));
+            }
+        var globalShortlist = shortlistTargets && indexed == null ? StrategicGoalShortlist(map, unit.Cell, strategicGoals)
+            : strategicGoals.Select(goal => (goal.Opponent, goal.Cell)).ToHashSet();
+        int deferredGoals = (indexed?.TotalGoals ?? strategicGoals.Count) - globalShortlist.Count;
+        var indexedCells = indexed?.Goals.GroupBy(goal => goal.Opponent).ToDictionary(group => group.Key,
+            group => (IReadOnlyList<int>)group.Select(goal => goal.Cell).OrderBy(cell => cell).ToArray(), StringComparer.Ordinal);
+        if (indexed != null)
+        {
+            RuleMetrics.Count("ai.strategy.shortlistedGoals", globalShortlist.Count);
+            RuleMetrics.Count("ai.strategy.deferredGoals", deferredGoals);
+        }
         var facts = Facts(state, unit, rules);
         long threat = ThreatStrength(state, unit, rules);
         long strength = AiTactics.Strength(facts, rules.Tactics);
@@ -90,9 +163,9 @@ public static partial class WorldAi
             var context = WorldActions.MovementContext(state, mover, rules.Movement);
             int[]? components = null;
             var distanceFields = new Dictionary<string, IReadOnlyDictionary<int, long>>(StringComparer.Ordinal);
-            var forwardFields = new Dictionary<int, IReadOnlyDictionary<int, long>>();
-            int reverseSearches = 0;
-            var reachable = Movement.Reachable(map, context.Cells, unit.Cell, context.Actor, rules.Movement.Search);
+            var reachable = RoundPlanningContext.Current is { } round
+                ? round.Navigation.Reachable(map, context.Cells, unit.Cell, context.Actor, rules.Movement.Search)
+                : Movement.Reachable(map, context.Cells, unit.Cell, context.Actor, rules.Movement.Search);
             if (reachable.Count <= 1) continue;
             var orderedLandings = reachable.Keys.OrderBy(i => i).ToArray();
             // On the extension path, a layered cell can admit another unit even when occupied.
@@ -105,35 +178,44 @@ public static partial class WorldAi
                 && rules.Strategy.Landing.AlliedBuildingChance.ContainsKey(building));
             var strategyUnit = new AiStrategyUnit(unit.Combatant.Health, unit.Combatant.MaximumHealth, unit.RemainingMovement,
                 facts.Category == rules.Tactics.NavalCategory, mover.Transport, unit.CommanderId != null, facts.AtSea, strength, threat);
-            // Stable identifiers keep independent faction candidates unaffected by collection ordering.
-            foreach (var opponent in state.Factions.Where(f => Hostile(f.Id)).OrderBy(f => f.Id, StringComparer.Ordinal))
+            int previousResults = result.Count;
+            for (int targetPass = 0; targetPass < 1; targetPass++)
             {
-                var goals = new List<AiStrategyGoalOption>();
-                foreach (int i in targetCells[opponent.Id])
+                // Stable identifiers keep independent faction candidates unaffected by collection ordering.
+                foreach (var opponent in opponents)
                 {
-                    var cell = state.Cells[i];
-                    var stationed = layered ? (allOccupants.GetValueOrDefault(i) ?? []).Where(u => WorldUnitLayers.CanAttack(state, unit, u)).ToArray()
-                        : occupants.TryGetValue(i, out var group) ? group : Array.Empty<UnitState>();
-                    if (!(air ? cell.Terrain.Active : cell.Terrain.CanTraverse()) || cell.Owner != opponent.Id && !stationed.Any(u => u.Owner == opponent.Id)
-                        || air && !stationed.Any(u => Hostile(u.Owner))) continue;
-                    if (stationed.Length > 0 && stationed.All(u => !Hostile(u.Owner))) continue;
-                    if (!goalFacts.TryGetValue(i, out var goal))
+                    var goals = new List<AiStrategyGoalOption>();
+                    foreach (int i in indexedCells != null ? indexedCells.GetValueOrDefault(opponent.Id) ?? Array.Empty<int>() : targetCells![opponent.Id])
                     {
-                        long army = 0;
-                        foreach (var soldier in stationed) army = checked(army + AiTactics.Strength(Facts(state, soldier, rules), rules.Tactics));
-                        bool navalReachable = Enumerable.Range(0, 6).Select(d => map.Neighbor(i, d)).Any(n => n >= 0 && state.Cells[n].Terrain.CanTraverse() && state.Cells[n].Terrain.Sea);
-                        goal = new AiStrategyGoal(AiTactics.Location(Site(state, i, rules), stationed.Length == 0 ? null : Facts(state, stationed[0], rules), rules.Tactics),
-                            army, stationed.Length > 0, stationed.Any(u => u.Combatant.Profile.Category == rules.Tactics.NavalCategory), cell.Terrain.Sea, navalReachable);
-                        goalFacts.Add(i, goal);
+                        bool selected = globalShortlist.Contains((opponent.Id, i));
+                        if (shortlistTargets && selected != (targetPass == 0)) continue;
+                        var cell = state.Cells[i];
+                        var stationed = layered ? (allOccupants.GetValueOrDefault(i) ?? []).Where(u => WorldUnitLayers.CanAttack(state, unit, u)).ToArray()
+                            : occupants.TryGetValue(i, out var group) ? group : Array.Empty<UnitState>();
+                        if (!(air ? cell.Terrain.Active : cell.Terrain.CanTraverse()) || cell.Owner != opponent.Id && !stationed.Any(u => u.Owner == opponent.Id)
+                            || air && !stationed.Any(u => Hostile(u.Owner))) continue;
+                        if (stationed.Length > 0 && stationed.All(u => !Hostile(u.Owner))) continue;
+                        var layerGoalKey = (unit.Combatant.Profile.Id, sourceAtSea, i);
+                        AiStrategyGoal? goal = null;
+                        bool foundGoal = summaryFacts.TryGoal(i, layered ? layerGoalKey : null, out goal!);
+                        if (!foundGoal)
+                        {
+                            long army = 0;
+                            foreach (var soldier in stationed) army = checked(army + AiTactics.Strength(Facts(state, soldier, rules), rules.Tactics));
+                            bool navalReachable = Enumerable.Range(0, 6).Select(d => map.Neighbor(i, d)).Any(n => n >= 0 && state.Cells[n].Terrain.CanTraverse() && state.Cells[n].Terrain.Sea);
+                            goal = new AiStrategyGoal(AiTactics.Location(Site(state, i, rules), stationed.Length == 0 ? null : Facts(state, stationed[0], rules), rules.Tactics),
+                                army, stationed.Length > 0, stationed.Any(u => u.Combatant.Profile.Category == rules.Tactics.NavalCategory), cell.Terrain.Sea, navalReachable);
+                            summaryFacts.RememberGoal(i, layered ? layerGoalKey : null, goal);
+                        }
+                        if (goal != null && AiStrategy.Eligible(strategyUnit, goal, rules.Strategy.Scoring)) goals.Add(new(i, goal));
                     }
-                    if (AiStrategy.Eligible(strategyUnit, goal, rules.Strategy.Scoring)) goals.Add(new(i, goal));
-                }
-                // Rank travel-adjusted value before committing to one objective
-                // per opponent; raw value + cell order favors distant corners.
-                foreach (var goal in goals.OrderByDescending(g => AiStrategy.Weight(strategyUnit, g.Facts,
-                    map.Distance(unit.Cell, g.Cell), rules.Strategy.Scoring))
-                    .ThenBy(g => map.Distance(unit.Cell, g.Cell)).ThenBy(g => PositionTieKey(map, unit, g.Cell)))
-                {
+                    // Rank only this pass: distant goals do not start expensive
+                    // path searches until the shared near-target pass fails.
+                    foreach (var goal in goals.OrderByDescending(g => AiStrategy.Weight(strategyUnit, g.Facts,
+                        map.Distance(unit.Cell, g.Cell), rules.Strategy.Scoring))
+                        .ThenBy(g => map.Distance(unit.Cell, g.Cell)).ThenBy(g => PositionTieKey(map, unit, g.Cell)))
+                    {
+                    RoundPlanningContext.CheckCancellation();
                     // SelectDestination can consume draws at allied buildings. Only skip
                     // nonpositive goals when no reachable landing can consume one.
                     if (!landingMayDraw)
@@ -162,35 +244,29 @@ public static partial class WorldAi
                             endpoints.Add(i);
                     }
                     if (endpoints.Count == 0) continue;
-                    components ??= Movement.Components(map, context.Cells, context.Actor, rules.Movement.Search);
+                    if (components == null)
+                    {
+                        var roundContext = RoundPlanningContext.Current;
+                        if (roundContext?.SharedNavigationReads.TryComponents(map, context.Cells, context.Actor, rules.Movement.Search, out var sharedComponents) == true)
+                        { components = sharedComponents; RuleMetrics.Count("ai.roundJob.candidateSharedComponents"); }
+                        else components = roundContext?.Navigation.Components(map, context.Cells, context.Actor, rules.Movement.Search)
+                            ?? Movement.Components(map, context.Cells, context.Actor, rules.Movement.Search);
+                    }
                     if (!endpoints.Any(cell => components[cell] == components[unit.Cell])) continue;
                     string fieldKey = string.Join(",", endpoints);
                     if (!distanceFields.TryGetValue(fieldKey, out var distances))
                     {
                         if (distanceFields.Count >= 8) distanceFields.Clear();
-                        // Many goals on a large map can reuse the transposed distance
-                        // queries. Bound retained arrays to eight million cells per decision.
-                        if (queries != null && reverseSearches >= 8 && map.Count >= 512
-                            && (long)orderedLandings.Length * map.Count <= 8_000_000)
-                        {
-                            var combined = new Dictionary<int, long>();
-                            foreach (int origin in orderedLandings)
-                            {
-                                if (!forwardFields.TryGetValue(origin, out var field))
-                                    forwardFields[origin] = field = Movement.DistancesFrom(map, context.Cells, origin, context.Actor, rules.Movement.Search);
-                                long nearest = long.MaxValue;
-                                foreach (int endpoint in endpoints)
-                                    if (field.TryGetValue(endpoint, out long value)) nearest = Math.Min(nearest, value);
-                                if (nearest != long.MaxValue) combined.Add(origin, nearest);
-                            }
-                            distances = combined;
-                        }
-                        else
-                        {
-                            reverseSearches++;
-                            distances = Movement.DistancesForAdvance(map, context.Cells, endpoints,
-                                context.Actor, rules.Movement.Search, unit.Cell, orderedLandings);
-                        }
+                        // Keep all work in the bounded goal search. The explicit
+                        // no-progress fallback is the only unbounded entry.
+                        long searchLimit = !fullSearchFallback && map.Count >= 512
+                            ? Math.Max(64L, 3L * context.Actor.FullBudget) : long.MaxValue;
+                        distances = RoundPlanningContext.Current?.Navigation.DistancesForAdvance(map, context.Cells, endpoints,
+                            context.Actor, rules.Movement.Search, unit.Cell, orderedLandings, searchLimit)
+                            ?? Movement.DistancesForAdvance(map, context.Cells, endpoints,
+                                context.Actor, rules.Movement.Search, unit.Cell, orderedLandings, searchLimit);
+                        RuleMetrics.Count(searchLimit == long.MaxValue
+                            ? "ai.strategy.unboundedGoalSearches" : "ai.strategy.boundedGoalSearches");
                         distanceFields[fieldKey] = distances;
                     }
                     if (!distances.TryGetValue(unit.Cell, out long sourceDistance)) continue;
@@ -221,10 +297,32 @@ public static partial class WorldAi
                         if (!purchase) regularDestinations.Add((goal.Cell, destination));
                         break;
                     }
+                    }
                 }
+                if (result.Count > previousResults) break;
             }
         }
-        return new(state.Revision, unitId, state.AiRandomState, random.State, result.ToArray());
+        if (shortlistTargets && deferredGoals > 0 && result.Count == 0)
+        {
+            RuleMetrics.Count("ai.strategy.globalFallback");
+            return StrategicCandidates(state, unitId, rules, shortlistTargets: false, fullSearchFallback: false);
+        }
+        if (!fullSearchFallback && result.Count == 0)
+        {
+            RuleMetrics.Count("ai.strategy.fullSearchRetries");
+            return StrategicCandidates(state, unitId, rules, shortlistTargets: false, fullSearchFallback: true);
+        }
+        // The shortlist threshold depends on the complete opposing ownership
+        // target lists; retain those read dependencies so distant territory
+        // changes cannot leave a speculative shortlist stale.
+        var readCells = RoundPlanningContext.Current != null ? Array.Empty<int>() : opponents.SelectMany(opponent => targetCells![opponent.Id])
+            .Concat(strategicGoals.Select(goal => goal.Cell)).Distinct().OrderBy(cell => cell).ToArray();
+        var readCellSet = readCells.ToHashSet();
+        var readUnits = RoundPlanningContext.Current != null ? Array.Empty<string>() : state.Units.Where(soldier => !WorldDiplomacy.Allied(state, unit.Owner, soldier.Owner)
+                || readCellSet.Contains(soldier.Cell))
+            .Select(soldier => soldier.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        return new AiStrategyPlan(state.Revision, unitId, state.AiRandomState, random.State, result.ToArray())
+            { ReadCells = readCells, ReadUnits = readUnits };
     }
 
     private static AiStrategyPlan DefendCandidates(WorldState state, UnitState unit, AiDefendOrder order, WorldAiRules rules)
@@ -251,7 +349,9 @@ public static partial class WorldAi
                 .ThenBy(i => PositionTieKey(map, unit, i)).DefaultIfEmpty(-1).First();
             if (destination >= 0) result.Add(new(new(state.Revision, unit.Id, destination, order.Center, false), 1_000_000));
         }
-        return new(state.Revision, unit.Id, state.AiRandomState, state.AiRandomState, result);
+        return new AiStrategyPlan(state.Revision, unit.Id, state.AiRandomState, state.AiRandomState, result)
+        { ReadCells = goals.Append(order.Center).Distinct().OrderBy(cell => cell).ToArray(),
+            ReadUnits = state.Units.Where(soldier => goals.Contains(soldier.Cell)).Select(soldier => soldier.Id).ToArray() };
     }
 
     public static WorldChange ExecuteStrategic(WorldState state, AiStrategyPlan plan, int selected, WorldAiRules rules)
@@ -275,7 +375,7 @@ public static partial class WorldAi
         var moved = WorldActions.Move(current, current.Revision, command.UnitId, command.Destination, rules.Movement);
         notices.AddRange(moved.Notices);
         notices.Add(new("ai.strategy_goal", command.UnitId, command.GoalCell));
-        var next = moved.State with { Revision = checked(state.Revision + 1), AiRandomState = plan.FinalRandomState };
+        var next = PlanningScope.WithRevision(PlanningScope.WithAiRandomState(moved.State, plan.FinalRandomState), checked(state.Revision + 1));
         next.Validate();
         return new(next, notices) { Movements = moved.Movements };
     }

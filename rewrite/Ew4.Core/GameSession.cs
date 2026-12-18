@@ -37,7 +37,7 @@ public sealed record GameSession
     private void ValidateCore()
     {
         World.Validate(); Account.Validate();
-        if (CollectedMedals < 0 || BattleResult != null && (BattleResult.Id != BattleId
+        if (CollectedMedals < 0 || BattleResult != null && (BattleResult.Id != BattleId || BattleResult.AwardBadges < 0
             || BattleResult.Scenario != World.ScenarioId || World.Phase != TurnPhase.Finished
             || BattleResult.Outcome != World.Outcome.ToString() || BattleResult.Round != World.Round))
             throw new RuleViolation("session.result", "Invalid battle result binding");
@@ -204,6 +204,17 @@ public static class SessionActions
             || change.State.ContentRevision != state.World.ContentRevision)
             throw new RuleViolation("session.world_revision", "World transaction must advance this scenario once");
         var next = BattleMedals.Collect(SyncPlayer(state with { Revision = checked(state.Revision + 1), World = change.State }), change.Notices).Copy(); next.Validate();
+        return new(next, change.Notices.ToArray());
+    }
+    internal static SessionChange CommitWorldBatch(GameSession state, long expectedRevision, WorldChange change, int worldActions)
+    {
+        Revision(state, expectedRevision);
+        if (worldActions < 1 || change.State.Revision != checked(state.World.Revision + worldActions)
+            || change.State.ScenarioId != state.World.ScenarioId || change.State.ContentRevision != state.World.ContentRevision)
+            throw new RuleViolation("session.world_revision", "World batch must preserve every sequential action revision");
+        var next = BattleMedals.Collect(SyncPlayer(state with {
+            Revision = checked(state.Revision + worldActions), World = change.State }), change.Notices).Copy();
+        next.Validate();
         return new(next, change.Notices.ToArray());
     }
 }

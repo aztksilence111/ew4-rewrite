@@ -51,7 +51,8 @@ public sealed partial class ClientGame
             && !session.Account.BattleResults.ContainsKey(session.BattleId)
             ? CommanderRecordScenarioDefinitions(session.World.ScenarioId, source) : null;
         session = BattleSettlement.Settle(session, mode, presentation?.Id ?? session.World.ScenarioId, source.Header[12], source.Header[13],
-            mode == 2 ? FactionCountries(session.World).GetValueOrDefault(session.PlayerFaction) : null, victoryStars, definitions);
+            mode == 2 ? FactionCountries(session.World).GetValueOrDefault(session.PlayerFaction) : null, victoryStars,
+            content.Extensions.Metagame.BattleRewards, definitions);
         if (content.Extensions.Metagame.Objectives.Count == 0) return session;
         var account = MetagameObjectives.Observe(session.Account, content.Extensions.Metagame.Objectives, ObjectiveContext(session, previous));
         return ReferenceEquals(account, session.Account) ? session : session with { Account = account };

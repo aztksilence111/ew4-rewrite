@@ -84,3 +84,10 @@ html,body{touch-action:pan-x pan-y;overscroll-behavior:none}
 #scenario-event-content:focus-visible,#scenario-event-choices:focus-visible{outline:2px solid #536b59;outline-offset:-2px}
 @media(orientation:portrait){#scenario-event .scenario-event-dialog{height:min(400px,var(--event-available-height))}#scenario-event-image{height:152px}#scenario-event-choices{grid-template-columns:minmax(0,1fr);max-height:118px}}
 .food-economy-enabled{cursor:pointer;pointer-events:auto}.food-economy-enabled:focus-visible{outline:1px solid white;outline-offset:2px}.food-economy-table{width:100%;border-collapse:collapse;font-size:15px;color:#343b37}.food-economy-table td{padding:8px 12px;border-bottom:1px solid #92968c}.food-economy-table td:last-child{text-align:right;font-variant-numeric:tabular-nums}.food-economy-table tr:last-child{font-weight:bold}
+
+/* Campaign brief uses an approved transparent role standee; the named commander remains in the historical text. */
+#campaign-intro{top:198px;height:122px}
+#campaign-commander{left:-4px;top:-54px;width:98px;height:175px;z-index:1;pointer-events:none}
+#campaign-commander>img{width:98px;height:153px;object-fit:contain;object-position:center bottom;filter:drop-shadow(0 2px 3px #2228)}
+#campaign-commander>span{position:absolute;left:4px;bottom:0;width:90px;height:18px;font-size:10px}
+#campaign-description{left:94px;width:245px;height:116px;font-size:9px;line-height:1.4}

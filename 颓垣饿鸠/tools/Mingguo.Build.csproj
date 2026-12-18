@@ -4,12 +4,17 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Ew4RuntimeRoot Condition="'$(Ew4RuntimeRoot)' == '' and Exists('../build/rc01-hukou/runtime/Ew4.Legacy.dll')">../build/rc01-hukou/runtime</Ew4RuntimeRoot>
+    <Ew4RuntimeRoot Condition="'$(Ew4RuntimeRoot)' == ''">../build/tool-libs</Ew4RuntimeRoot>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Ew4.Core"><HintPath>../build/tool-libs/Ew4.Core.dll</HintPath></Reference>
-    <Reference Include="Ew4.Legacy"><HintPath>../build/tool-libs/Ew4.Legacy.dll</HintPath></Reference>
-    <Reference Include="Ew4.Client"><HintPath>../build/tool-libs/Ew4.Client.dll</HintPath></Reference>
-    <Reference Include="Ew4.Mods"><HintPath>../build/tool-libs/Ew4.Mods.dll</HintPath></Reference>
-    <Reference Include="Ew4.Persistence"><HintPath>../build/tool-libs/Ew4.Persistence.dll</HintPath></Reference>
+    <Compile Include="Program.cs" />
+    <Compile Include="UnitBalance.cs" />
+    <Reference Include="Ew4.Core"><HintPath>$(Ew4RuntimeRoot)/Ew4.Core.dll</HintPath></Reference>
+    <Reference Include="Ew4.Legacy"><HintPath>$(Ew4RuntimeRoot)/Ew4.Legacy.dll</HintPath></Reference>
+    <Reference Include="Ew4.Client"><HintPath>$(Ew4RuntimeRoot)/Ew4.Client.dll</HintPath></Reference>
+    <Reference Include="Ew4.Mods"><HintPath>$(Ew4RuntimeRoot)/Ew4.Mods.dll</HintPath></Reference>
+    <Reference Include="Ew4.Persistence"><HintPath>$(Ew4RuntimeRoot)/Ew4.Persistence.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

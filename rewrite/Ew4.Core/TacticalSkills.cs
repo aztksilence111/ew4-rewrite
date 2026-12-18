@@ -108,27 +108,44 @@ public static class TacticalSkills
     {
         if (recipient.Owner != grant.Owner || recipient.CommanderId != grant.RecipientCommander
             || !bus.Skills.TryGetValue(grant.Skill, out var skill) || skill.Maneuver == null) return null;
-        return w.Units.FirstOrDefault(s => s.Id == grant.Source && s.Owner == grant.Owner && s.CommanderId == grant.SourceCommander
-            && RuleEventBus.Slots(s.Combatant).Any(slot => slot.Id == grant.Skill && slot.InstanceId == grant.Instance));
+        var s = FrozenWorldUnits.Find(w.Units, grant.Source);
+        return s != null && s.Owner == grant.Owner && s.CommanderId == grant.SourceCommander
+            && RuleEventBus.Slots(s.Combatant).Any(slot => slot.Id == grant.Skill && slot.InstanceId == grant.Instance) ? s : null;
     }
     public static WorldState Prune(WorldState w, RuleEventBus? bus)
     {
-        if (bus == null || !w.Units.Any(u => u.Maneuvers.Count > 0)) return w;
-        return w with { Units = w.Units.Select(u => u with { Maneuvers = u.Maneuvers.Where(g => Source(w, u, g, bus) != null).ToArray() }).ToArray() };
+        if (bus == null) return w;
+        var changed = new List<UnitState>();
+        foreach (var unit in FrozenWorldUnits.Grants(w.Units, "maneuvers"))
+        {
+            List<ManeuverGrant>? live = null;
+            for (int j = 0; j < unit.Maneuvers.Count; j++)
+            {
+                var grant = unit.Maneuvers[j];
+                if (Source(w, unit, grant, bus) != null) { live?.Add(grant); continue; }
+                if (live != null) continue;
+                live = new(unit.Maneuvers.Count - 1);
+                for (int k = 0; k < j; k++) live.Add(unit.Maneuvers[k]);
+            }
+            if (live == null) continue;
+            changed.Add(unit with { Maneuvers = live.ToArray() });
+        }
+        return changed.Count == 0 ? w : w with { Units = FrozenWorldUnits.ReplaceMany(w.Units, changed) };
     }
     public static WorldState EndTurn(WorldState w, string owner, RuleEventBus bus)
     {
         if (!bus.TacticalEnabled) return w;
         w = Prune(w, bus);
-        return w with { Units = w.Units.Select(u => u.Owner != owner ? u : u with { Maneuvers = u.Maneuvers.Select(g =>
-            g.StartRound == w.Round ? g with { EndCell = u.Cell } : g).ToArray() }).ToArray() };
+        return w with { Units = FrozenWorldUnits.ReplaceMany(w.Units, FrozenWorldUnits.Grants(w.Units, "maneuvers")
+            .Where(u => u.Owner == owner).Select(u => u with { Maneuvers = u.Maneuvers.Select(g =>
+            g.StartRound == w.Round ? g with { EndCell = u.Cell } : g).ToArray() })) };
     }
-    public static WorldState StartTurn(WorldState w, string owner, RuleEventBus bus)
+    public static WorldState StartTurn(WorldState w, string owner, RuleEventBus bus, bool pruneGlobal = true)
     {
         if (!bus.TacticalEnabled) return w;
-        w = Prune(w, bus);
+        if (pruneGlobal) w = Prune(w, bus);
         var map = new HexMap(w.Width, w.Height);
-        w = w with { Units = w.Units.Select(u => u.Owner != owner ? u : u with {
+        w = w with { Units = FrozenWorldUnits.ReplaceMany(w.Units, FrozenWorldUnits.Grants(w.Units, "maneuvers").Where(u => u.Owner == owner).Select(u => u with {
             Maneuvers = u.Maneuvers.Where(g => w.Round < g.StartRound + 2).Select(g =>
             {
                 var skill = bus.Skills[g.Skill]; var source = Source(w, u, g, bus)!;
@@ -136,7 +153,7 @@ public static class TacticalSkills
                     && map.Distance(g.StartCell, g.EndCell.Value) >= skill.Maneuver!.NetDistance
                     && map.Distance(source.Cell, u.Cell) <= skill.Range;
                 return g with { CounterReady = ready };
-            }).ToArray() }).ToArray() };
+            }).ToArray() })) };
         return Heal(w, owner, bus);
     }
     private static bool InRange(WorldState w, UnitState recipient, ManeuverGrant grant, RuleEventBus bus) =>
@@ -144,9 +161,24 @@ public static class TacticalSkills
         && (recipient.Id == source.Id ? Mobile(w, recipient) : UnitTypes.Any(recipient.Combatant.Profile, bus.Skills[grant.Skill].Maneuver!.RecipientCategories))
         && (recipient.Id == source.Id || !bus.Skills[grant.Skill].Maneuver!.ExcludedAbilities.Contains(recipient.Combatant.Profile.CommanderAbility))
         && new HexMap(w.Width, w.Height).Distance(source.Cell, recipient.Cell) <= bus.Skills[grant.Skill].Range;
-    public static WorldState ConsumeAttack(WorldState w, string unitId, RuleEventBus bus) => w with {
-        Units = w.Units.Select(u => u.Id != unitId ? u : u with { Maneuvers = u.Maneuvers.Select(g =>
-            g.CounterReady && !g.Used && InRange(w, u, g, bus) ? g with { Used = true } : g).ToArray() }).ToArray() };
+    public static WorldState ConsumeAttack(WorldState w, string unitId, RuleEventBus bus)
+    {
+        var unit = FrozenWorldUnits.Find(w.Units, unitId);
+        if (unit == null || unit.Maneuvers.Count == 0) return w;
+        ManeuverGrant[]? changed = null;
+        for (int index = 0; index < unit.Maneuvers.Count; index++)
+        {
+            var grant = unit.Maneuvers[index];
+            if (!grant.CounterReady || grant.Used || !InRange(w, unit, grant, bus)) continue;
+            changed ??= unit.Maneuvers.ToArray();
+            changed[index] = grant with { Used = true };
+        }
+        if (changed == null) return w;
+        var updated = unit with { Maneuvers = changed };
+        var next = w with { Units = FrozenWorldUnits.Replace(w.Units, unitId, updated) };
+        RoundPlanningContext.Current?.Writes.Unit(w, next, unit, FrozenWorldUnits.Find(next.Units, unitId)!, UnitWrite.Combat);
+        return next;
+    }
     public static TacticalCombatBonus? Resolve(WorldState w, UnitState unit, RuleEventBus bus)
     {
         if (!bus.TacticalEnabled || !Ground(w, unit)) return null;

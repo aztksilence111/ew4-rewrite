@@ -187,19 +187,28 @@ public sealed partial class RuleEventBus
 
     public WorldState ExpireStatuses(WorldState world, string faction)
     {
-        var units = world.Units.ToArray();
-        for (int i = 0; i < units.Length; i++)
+        using var timing = RuleMetrics.Measure("extension.expireStatuses");
+        var changes = new List<(UnitState Before, UnitState After)>();
+        foreach (var unit in FrozenWorldUnits.OwnedBy(world.Units, faction))
         {
-            var unit = units[i];
-            if (unit.Owner != faction) continue;
             foreach (var status in unit.Combatant.Statuses.Where(s => s.RemainingTurns == 1))
                 world = world with { ExtensionState = ClearStatusState(world, unit.Id, status.Id) };
-            var combatant = RefreshAttributes(unit.Combatant with { Statuses = unit.Combatant.Statuses.Where(s => s.RemainingTurns > 1)
-                    .Select(s => s with { RemainingTurns = s.RemainingTurns - 1 }).ToArray() });
+            var prepared = unit.Combatant.Statuses.Count == 0 ? unit.Combatant
+                : unit.Combatant with { Statuses = unit.Combatant.Statuses.Where(s => s.RemainingTurns > 1)
+                    .Select(s => s with { RemainingTurns = s.RemainingTurns - 1 }).ToArray() };
+            var combatant = RefreshAttributes(prepared);
             int limit = MovementBudget(combatant);
-            units[i] = unit with { Combatant = combatant, ExtensionMovementLimit = limit, RemainingMovement = Math.Min(unit.RemainingMovement, limit) };
+            int movement = Math.Min(unit.RemainingMovement, limit);
+            if (ReferenceEquals(combatant, unit.Combatant) && unit.ExtensionMovementLimit == limit && unit.RemainingMovement == movement)
+            { RuleMetrics.Count("extension.expireStatuses.unchangedUnits"); continue; }
+            changes.Add((unit, unit with { Combatant = combatant, ExtensionMovementLimit = limit, RemainingMovement = movement }));
         }
-        return world with { Units = units };
+        if (changes.Count == 0) return world;
+        var next = world with { Units = FrozenWorldUnits.ReplaceMany(world.Units, changes.Select(p => p.After)) };
+        foreach (var pair in changes) RoundPlanningContext.Current?.Writes.Unit(world, next, pair.Before, pair.After,
+            UnitWrite.Combat | UnitWrite.Action);
+        RuleMetrics.Count("extension.expireStatuses.changedUnits", changes.Count);
+        return next;
     }
 
     public int MovementBudget(Combatant unit)
@@ -225,23 +234,32 @@ public sealed partial class RuleEventBus
     public static IReadOnlyList<WorldNotice> ChangeNotices(WorldState before, WorldState after)
     {
         var notices = new List<WorldNotice>();
-        var nextUnits = after.Units.ToDictionary(u => u.Id, StringComparer.Ordinal);
-        var previousIds = before.Units.Select(u => u.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var unit in before.Units)
+        var facts = WorldExecutionContext.Compare(before, after);
+        void UnitNotices(UnitState unit, UnitState? next)
         {
-            var next = nextUnits.GetValueOrDefault(unit.Id);
             int damage = unit.Combatant.Health - (next?.Combatant.Health ?? 0);
             if (damage > 0) notices.Add(new("battle.damage", unit.Id, damage));
             else if (damage < 0) notices.Add(new("unit.healed", unit.Id, -(long)damage));
             if (next == null) notices.Add(new("unit.destroyed", unit.Id));
             else if (next.Cell != unit.Cell) notices.Add(new("unit.moved", unit.Id, next.Cell));
         }
-        foreach (var unit in after.Units.Where(u => !previousIds.Contains(u.Id))) notices.Add(new("unit.recruited", unit.Id));
+        if (facts.SameMembershipChanges is { } changes)
+        {
+            RuleMetrics.Count("execution.notices.unitCandidates", changes.Count);
+            foreach (var pair in changes) UnitNotices(pair.Before, pair.After);
+        }
+        else
+        {
+            RuleMetrics.Count("execution.notices.unitCandidates", before.Units.Count);
+            foreach (var unit in before.Units) UnitNotices(unit, facts.NewUnits.GetValueOrDefault(unit.Id));
+        }
+        foreach (var id in facts.AddedUnits) notices.Add(new("unit.recruited", id));
         foreach (var commander in after.Commanders.Where(c => c.Withdrawn && before.Commanders.Any(old => old.Id == c.Id && !old.Withdrawn)))
             notices.Add(new("commander.withdrawn", commander.Id));
         foreach (var faction in after.Factions.Where(f => f.Defeated && before.Factions.Any(old => old.Id == f.Id && !old.Defeated)))
             notices.Add(new("faction.defeated", faction.Id));
-        for (int i = 0; i < before.Cells.Count; i++) if (before.Cells[i].Owner != after.Cells[i].Owner) notices.Add(new("cell.owner_changed", i.ToString()));
+        RuleMetrics.Count("execution.notices.cellCandidates", facts.Cells.Count);
+        foreach (int i in facts.Cells.OrderBy(i => i)) if (before.Cells[i].Owner != after.Cells[i].Owner) notices.Add(new("cell.owner_changed", i.ToString()));
         return notices;
     }
 }

@@ -37,6 +37,8 @@ public sealed partial class ExtensionLoader
     public UnitRecruitmentConfiguration? UnitRecruitment { get; private init; }
     public IReadOnlyDictionary<string, BuildingIncomePatch[]> Economy { get; private init; } = new Dictionary<string, BuildingIncomePatch[]>();
     public IReadOnlyDictionary<string, Dictionary<string, AiDefendOrder>> AiOrders { get; private init; } = new Dictionary<string, Dictionary<string, AiDefendOrder>>();
+    public IReadOnlyDictionary<string, Dictionary<string, string>> AiGroups { get; private init; } = new Dictionary<string, Dictionary<string, string>>();
+    public bool DisableHostileAiActiveSkills { get; private init; }
     public CommanderAbilityConfiguration? CommanderAbilities { get; private init; }
     public UnitTypeConfiguration? UnitTypes { get; private init; }
     public LegacySkillParameters? LegacySkills { get; private init; }
@@ -62,9 +64,11 @@ public sealed partial class ExtensionLoader
         string? StageIntroPresentation = null, string? FormationCounts = null, string? CampaignVisibility = null,
         string? Geography = null, string? PauseObjectivesPresentation = null, string? MapColors = null, string? AiControl = null,
         string? StoryPresentation = null, string? HeadquartersPresentation = null, string? UnitLayers = null, string? Construction = null,
-        string? Economy = null, string? CommanderAbilities = null, string? UnitRecruitment = null, string? AiOrders = null,
-        string? UnitTypes = null, bool EmptyTemplates = false, string? EquipmentSettings = null, string? SkillSettings = null);
+        string? Economy = null, string? CommanderAbilities = null, string? UnitRecruitment = null, string? AiOrders = null, string? AiGroups = null,
+        string? UnitTypes = null, bool EmptyTemplates = false, string? EquipmentSettings = null, string? SkillSettings = null,
+        bool DisableHostileAiActiveSkills = false);
     private sealed record AiOrdersFile(int Schema, Dictionary<string, Dictionary<string, AiDefendOrder>> Scenarios);
+    private sealed record AiGroupsFile(int Schema, Dictionary<string, Dictionary<string, string>> Scenarios);
     private sealed record EconomyFile(int Schema, Dictionary<string, BuildingIncomePatch[]> Scenarios);
     private sealed record CampaignVisibilityFile(int Schema, Dictionary<string, string>? Visibility);
     private sealed record LegacySkillFile(int Schema, Dictionary<string, Dictionary<string, double>> Skills);
@@ -156,6 +160,19 @@ public sealed partial class ExtensionLoader
                 throw new RuleViolation("extension.ai_orders", "Invalid AI orders configuration");
             foreach (var orders in configured.Scenarios.Values) new WorldAiRules { DefendOrders = orders }.Validate();
             aiOrders = configured.Scenarios;
+        }
+        var aiGroups = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        if (m.AiGroups != null)
+        {
+            if (m.ApiVersion < 3) throw new RuleViolation("extension.version", "AI group configuration requires API 3");
+            var configured = Read<AiGroupsFile>(m.AiGroups);
+            if (configured.Schema != 1 || configured.Scenarios == null
+                || configured.Scenarios.Any(s => string.IsNullOrWhiteSpace(s.Key) || s.Value == null
+                    || s.Value.Keys.Any(country => !ScenarioFactions.CountryId(country))
+                    || s.Value.Values.Any(group => group == null || !ScenarioFactions.Code(group))))
+                throw new RuleViolation("extension.ai_groups", "Invalid scenario AI group configuration");
+            aiGroups = configured.Scenarios.ToDictionary(s => s.Key,
+                s => new Dictionary<string, string>(s.Value, StringComparer.Ordinal), StringComparer.Ordinal);
         }
         if (m.Construction != null)
         {
@@ -454,7 +471,8 @@ public sealed partial class ExtensionLoader
                 Metagame = metagame, StageIntroPresentations = introScreens, PauseObjectivesPresentations = pauseScreens, Geography = geography,
                 MapColors = mapColors, AiControl = aiControl, Stories = stories, HeadquartersPresentation = headquartersPresentation,
                 UnitLayers = unitLayers, Construction = construction, Economy = economy, AiOrders = aiOrders, CommanderAbilities = commanderAbilities,
-                UnitRecruitment = unitRecruitment, CommanderSkins = commanderSkins, UnitTypes = unitTypes };
+                UnitRecruitment = unitRecruitment, CommanderSkins = commanderSkins, UnitTypes = unitTypes, AiGroups = aiGroups,
+                DisableHostileAiActiveSkills = m.DisableHostileAiActiveSkills };
         bool Known(string id) => skills.ContainsKey(id) || id.StartsWith("ew4.skill.", StringComparison.Ordinal)
             && int.TryParse(id[10..], out int value) && value is >= 0 and < 40 || BuiltinTraits.Contains(id);
     }

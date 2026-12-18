@@ -83,6 +83,7 @@ internal static class BattleSettlementChecks
         var oneStar = BattleSettlement.Settle(Finish(basis, source.Header[12]), 1, "campaign1_01", source.Header[12], source.Header[13]);
         var improved = BattleSettlement.Settle(won with { BattleId = "improved", Account = oneStar.Account }, 1, "campaign1_01", source.Header[12], source.Header[13]);
         Check(oneStar.Account.Medals == account.Medals + 25 && improved.BattleResult!.AwardMedals == 125, "only improved star difference is paid");
+        Check(!Encoding.UTF8.GetString(SessionSave.Encode(improved)).Contains("\"awardBadges\"", StringComparison.Ordinal), "zero badges preserve the legacy save shape");
         var pending = BattleSettlement.Settle(won with { World = won.World with { PendingDialogue = "pending" } }, 1, "campaign1_01", source.Header[12], source.Header[13]);
         Check(pending.BattleResult == null && pending.Account.Medals == account.Medals, "pending event dialogue blocks settlement");
         var replay = BattleSettlement.Settle(improved, 1, "campaign1_01", source.Header[12], source.Header[13]);
@@ -183,6 +184,97 @@ internal static class BattleSettlementChecks
                 && terminalRestore.GetProperty("battleResult").GetProperty("id").GetString() == "terminal-dialogue-" + outcome
                 && terminalRestore.GetProperty("medals").GetInt64() == afterMedals, "terminal settlement autosaves and reloads without duplicate reward");
         }
+
+        const string rewardsPath = "rewrite/test-battle-rewards.json";
+        const string rewardConfig = """
+            {
+              "schema": 1,
+              "battleRewards": {
+                "campaign": {
+                  "*": [{"medals": 1}, {"medals": 2}, {"medals": 3}, {"medals": 4}, {"medals": 5}],
+                  "campaign1_01": [{"medals": 10, "badges": 1}, {"medals": 20, "badges": 1},
+                    {"medals": 30, "badges": 2}, {"medals": 40, "badges": 2}, {"medals": 60, "badges": 4}]
+                },
+                "conquest": {
+                  "*": {"bands": [{"minimumScore": 1, "medals": 12, "badges": 1}]},
+                  "conquest1": {"rewardOnDefeat": false, "bands": [
+                    {"minimumScore": 51, "medals": 300, "badges": 3},
+                    {"minimumScore": 50, "medals": 100, "badges": 2}]}
+                }
+              }
+            }
+            """;
+        ClientContent WithRewards(string json) => new(path => path switch
+        {
+            "rewrite/extension.json" => Encoding.UTF8.GetBytes("""
+                {"schema":1,"apiVersion":2,"metagame":"rewrite/test-battle-rewards.json"}
+                """),
+            rewardsPath => Encoding.UTF8.GetBytes(json),
+            _ => Read(path)
+        }, Directory.EnumerateFiles(Path.Combine(root, "rewrite/data/original"), "*.btl"));
+        void RejectRewards(string json, string label)
+        {
+            try { WithRewards(json); }
+            catch (RuleViolation error) when (error.Code == "metagame.battle_rewards") { Check(true, label); return; }
+            Check(false, label);
+        }
+        RejectRewards(rewardConfig.Replace("\"minimumScore\": 50", "\"minimumScore\": 51"), "duplicate conquest threshold rejected");
+        RejectRewards(rewardConfig.Replace("\"badges\": 4", "\"badges\": 0"), "decreasing campaign badge award rejected");
+        RejectRewards(rewardConfig.Replace("\"medals\": 300", "\"medals\": -1"), "negative conquest award rejected");
+        RejectRewards(rewardConfig.Replace("\"conquest1\"", "\"campaign1_01\""), "reward table must reference the correct mode");
+        var configured = WithRewards(rewardConfig);
+        profile = Path.Combine(profile, "configured");
+        Directory.CreateDirectory(profile);
+        host = new ClientGame(configured, profile);
+        JsonElement LoadReward(GameSession ended, string? country = null)
+        {
+            File.WriteAllBytes(Path.Combine(profile, "slot-1.json"), JsonSerializer.SerializeToUtf8Bytes(
+                new ClientSlot(ended.World.ScenarioId, country, SessionSave.Encode(ended)), ClientGame.Json));
+            return Call("load", new { slot = 1 }).GetProperty("battleResult");
+        }
+        bool Awards(JsonElement result, long expectedMedals, long expectedBadges) => result.GetProperty("awardMedals").GetInt64() == expectedMedals
+            && result.GetProperty("awardBadges").GetInt64() == expectedBadges;
+        PlayerAccount ReadProfile() => JsonSerializer.Deserialize<PlayerAccount>(File.ReadAllBytes(Path.Combine(profile, "account.json")), ClientGame.Json)!;
+        var campaign = configured.Start("campaign1_01", null).Session;
+        var initial = campaign.Account with { Medals = 1000, Badges = 10 };
+        campaign = campaign with { Account = initial };
+        File.WriteAllBytes(Path.Combine(profile, "account.json"), JsonSerializer.SerializeToUtf8Bytes(initial, ClientGame.Json));
+        int Rate(string scenario, int header) => configured.Battle(scenario).Header[header];
+        Check(Awards(LoadReward(Finish(campaign with { BattleId = "configured-one" }, Rate("campaign1_01", 12))), 10, 1), "exact campaign rules take priority over defaults");
+        var high = Finish(campaign with { BattleId = "configured-five" }, Rate("campaign1_01", 13));
+        Check(Awards(LoadReward(high), 50, 3), "improved stars pay the difference in both currencies");
+        host = new ClientGame(configured, profile);
+        Check(Awards(LoadReward(high), 50, 3), "reload reads the persisted reward receipt");
+        var paid = ReadProfile();
+        Check(paid.Medals - initial.Medals == 60 && paid.Badges - initial.Badges == 4
+            && paid.BattleResults[high.BattleId].AwardBadges == 3, "reload does not deposit badges again");
+        Call("save", new { slot = 2 });
+        var paidSlot = JsonSerializer.Deserialize<ClientSlot>(File.ReadAllBytes(Path.Combine(profile, "slot-2.json")), ClientGame.Json)!;
+        var paidSave = SessionSave.Decode(paidSlot.Session, new(high.ContentRevision, high.World.ContentRevision, high.Account.ContentRevision));
+        Check(paidSave.BattleResult?.AwardBadges == 3 && paidSave.Account.BattleResults[high.BattleId].AwardBadges == 3,
+            "badge award and receipt survive the session checksum round trip");
+        Check(Awards(LoadReward(high with { BattleId = "configured-five-again" }), 0, 0), "new campaign run at the same rating gives no duplicate award");
+        var otherCampaign = configured.Start("campaign1_02", null).Session with { BattleId = "configured-fallback" };
+        Check(Awards(LoadReward(Finish(otherCampaign, Rate("campaign1_02", 13))), 5, 0), "campaign wildcard changes unmatched stages");
+
+        var beforeConquest = ReadProfile();
+        var conquest = configured.Start("conquest1", "fra").Session with { BattleId = "configured-conquest" };
+        conquest = Finish(conquest, 20);
+        conquest = conquest with { World = conquest.World with { Factions = conquest.World.Factions.Select(f => f.Id == conquest.PlayerFaction
+            ? f with { Resources = new(0, 0, 0) } : f).ToArray() } };
+        Check(Awards(LoadReward(conquest, "fra"), 100, 2), "conquest threshold is inclusive");
+        Check(Awards(LoadReward(conquest, "fra"), 100, 2), "conquest replay retains its receipt");
+        Check(Awards(LoadReward(conquest with { BattleId = "configured-conquest-again" }, "fra"), 100, 2), "new conquest run qualifies again");
+        var conquestPaid = ReadProfile();
+        Check(conquestPaid.Medals - beforeConquest.Medals == 200 && conquestPaid.Badges - beforeConquest.Badges == 4, "conquest grants both currencies exactly once per run");
+        Check(Awards(LoadReward(Finish(conquest with { BattleId = "configured-conquest-defeat" }, 20, BattleOutcome.Defeat), "fra"), 0, 0), "scenario can disable conquest defeat rewards");
+        Check(Awards(LoadReward(conquest with { BattleId = "configured-conquest-below", World = conquest.World with { Round = 100 } }, "fra"), 0, 0),
+            "score below all configured thresholds gets zero");
+        var otherConquest = configured.Start("conquest2", "usa").Session with { BattleId = "configured-conquest-default" };
+        Check(Awards(LoadReward(Finish(otherConquest, 20, BattleOutcome.Defeat), "usa"), 12, 1), "conquest wildcard applies to defeats by default");
+        var oldResult = JsonSerializer.SerializeToNode(paid.BattleResults[high.BattleId], ClientGame.Json)!.AsObject();
+        oldResult.Remove("awardBadges");
+        Check(oldResult.Deserialize<BattleResult>(ClientGame.Json)!.AwardBadges == 0, "older reward receipts load as zero badges");
 
         File.WriteAllText(Path.Combine(folder, "completed-state.json"), moved.GetRawText());
         File.WriteAllText(Path.Combine(folder, "defeat-state.json"), lost.GetRawText());

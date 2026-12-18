@@ -40,6 +40,23 @@ internal static class FeedbackUndoChecks
                 var restored = new MovementHistory();restored.Load(legacy.Save(), moved.State);Blocked(restored, moved.State, own.Id);
             }
         }
+        var beforeAttack = WorldActions.Move(state, state.Revision, own.Id, 1, rules);
+        history.Reset(state);history.Record(state, beforeAttack.State, own.Id, [0,1]);
+        var oldAttackSave = history.Save() with { Attackers = [own.Id] };
+        var restoredOldAttack = new MovementHistory();restoredOldAttack.Load(oldAttackSave, beforeAttack.State);
+        Blocked(restoredOldAttack, beforeAttack.State, own.Id);
+        history.Attack(own.Id);
+        Blocked(history, beforeAttack.State, own.Id);
+        var afterAttack = beforeAttack.State with { Units = beforeAttack.State.Units.Select(u => u.Id == own.Id
+            ? u with { Acted = true, AttackedThisTurn = true } : u).ToArray() };
+        var afterAttackMove = WorldActions.Move(afterAttack, afterAttack.Revision, own.Id, 2, rules);
+        var afterAttackPath = WorldActions.Reachable(afterAttack, own.Id, rules)[2].Path.ToArray();
+        history.Record(afterAttack, afterAttackMove.State, own.Id, afterAttackPath);
+        Check(history.Available(afterAttackMove.State, own.Id) != null, "movement after an attack remains reversible");
+        var afterAttackUndo = history.Undo(afterAttackMove.State, own.Id).Change.State;
+        Check(afterAttackUndo.Units.Single(u => u.Id == own.Id).Cell == 1 && afterAttackUndo.Units.Single(u => u.Id == own.Id).Acted,
+            "undo after an attack returns to the post-battle position and preserves the action");
+        Blocked(history, afterAttackUndo, own.Id);
         var first = WorldActions.Move(state, state.Revision, own.Id, 1, rules);
         history.Reset(state);history.Record(state, first.State, own.Id, [0,1]);
         var marked = first.State with { Cells = first.State.Cells.Select((c,i) => i == 2 ? c with { Objective = true } : c).ToArray() };
@@ -61,11 +78,13 @@ internal static class FeedbackUndoChecks
             var moved = WorldActions.Move(before, before.Revision, own.Id, 2, rules);
             history.Reset(before);history.Record(before, moved.State, own.Id, [0,1,2], moved.Notices);
             Check(moved.Notices.Any(n => n.Kind == (native ? "event.triggered" : "scenario.triggered")), "capture fires actual event");
+            Check(moved.ScenarioCheckedState == null, "capture that fires an event requires commit-time scenario checking");
             var after = native ? WorldEvents.Acknowledge(moved.State, "capture-dialogue") : moved.State;
             Blocked(history, after, own.Id);
             var loaded = new MovementHistory();loaded.Load(history.Save(), after);Blocked(loaded, after, own.Id);
         }
         var ordinary = WorldActions.Move(state, state.Revision, own.Id, 2, rules);
+        Check(ReferenceEquals(ordinary.ScenarioCheckedState, ordinary.State), "capture without an event can reuse the scenario check");
         history.Reset(state);history.Record(state, ordinary.State, own.Id, [0,1,2]);
         history.Attack(own.Id);
         history.Record(ordinary.State, ordinary.State, own.Id, [2], [new("scenario.triggered", "repeat")]);

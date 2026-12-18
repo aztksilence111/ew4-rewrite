@@ -1,6 +1,6 @@
 # R 版 APK 包内修改教程
 
-R 1.0.4新增能力：[战术预设与单槽组合](porting/TACTICAL_PRESET_COMPOSITION.md)，可从最小JSON示例开始。
+新增源码能力：[战术预设与单槽组合](porting/TACTICAL_PRESET_COMPOSITION.md)，可从最小JSON示例开始；该接口尚未包含于R 1.0.3正式APK。
 
 用 APK 编辑器打开 R 版安装包，修改其中的 JSON、XML 或图片，保存后重新签名并安装。下面以“把拿破仑的炮兵能力改成 6 星”为例，完成一次包内修改。
 

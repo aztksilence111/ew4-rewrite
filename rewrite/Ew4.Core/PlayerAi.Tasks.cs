@@ -210,7 +210,7 @@ public static partial class PlayerAi
         bool advancing = draft.Kind == "line_attack" && (task.Deployed || !draft.DeployFirst);
         if (advancing) {
             var targets = Targets(order);
-            bool reached = targets.Length > 0 && AtGoal(world, unit, targets[0]);
+            bool reached = targets.Count > 0 && AtGoal(world, unit, targets[0]);
             int? target = targets.Skip(reached ? 1 : 0).Select(c => (int?)c).FirstOrDefault();
             var strike = WorldAi.StrikeCandidates(world, unit.Id, ai).OrderByDescending(c => c.Score).FirstOrDefault();
             if (draft.Policy is not ("manual" or "retreat") && strike != null && strike.Score > 0)
@@ -281,7 +281,7 @@ public static partial class PlayerAi
             foreach (var group in legacy) {
                 var first = Order(group.First());
                 var d = new PlayerAiDraft { Policy = first.Policy, PolicyConfirmed = true, Units = group.Select(u => u.Id).ToArray(),
-                    UnitsConfirmed = true, Goal = first.Goal, Goals = Targets(first), GoalConfirmed = first.Goal.HasValue };
+                    UnitsConfirmed = true, Goal = first.Goal, Goals = Targets(first).ToArray(), GoalConfirmed = first.Goal.HasValue };
                 int id = c.NextTaskId;
                 // Completed legacy orders retain their policy without requiring a new target.
                 if (!d.GoalConfirmed) d = d with { Goal = group.First().Cell, Goals = new[] { group.First().Cell }, GoalConfirmed = true };

@@ -9,12 +9,16 @@ public sealed record DiplomaticRelation(string First, string Second, string Rela
 
 public static class WorldDiplomacy
 {
-    public static string? Override(WorldState state, string first, string second) => state.DiplomaticRelations
-        .FirstOrDefault(p => p.First == first && p.Second == second || p.First == second && p.Second == first)?.Relation;
+    public static string? Override(WorldState state, string first, string second) => PlanningScope.ExistingQueries(state) is { } queries
+        ? queries.Relation(first, second) : state.DiplomaticRelations
+            .FirstOrDefault(p => p.First == first && p.Second == second || p.First == second && p.Second == first)?.Relation;
+
+    private static string Camp(WorldState state, string id) => PlanningScope.ExistingQueries(state)?.Factions.GetValueOrDefault(id)?.Camp
+        ?? state.Factions.Single(f => f.Id == id).Camp;
 
     public static bool Allied(WorldState state, string first, string second) => first == second
         || (Override(state, first, second) is string relation ? relation == "allied"
-            : state.Factions.Single(f => f.Id == first).Camp == state.Factions.Single(f => f.Id == second).Camp);
+            : Camp(state, first) == Camp(state, second));
 
     public static string Relation(WorldState state, string first, string second, IReadOnlyCollection<string>? camps = null)
     {
@@ -74,7 +78,7 @@ public static class WorldDiplomacy
     }
 
     public static bool IsNeutral(WorldState state, string faction, IReadOnlyCollection<string> camps) =>
-        camps.Contains(state.Factions.Single(f => f.Id == faction).Camp);
+        camps.Contains(Camp(state, faction));
 
     public static bool Provoked(WorldState state, string first, string second) =>
         state.NeutralHostilities.Any(h => h.First == first && h.Second == second || h.Second == first && h.First == second);

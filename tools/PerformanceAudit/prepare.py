@@ -1,4 +1,4 @@
-"""Copy only C# sources/projects to an isolated folder and optionally add scoped probes."""
+"""Freeze C# sources/projects and the pinned runtime dependency; optionally add scoped probes."""
 import argparse
 import hashlib
 import json
@@ -49,11 +49,16 @@ for project in projects:
         relative = source.relative_to(source_root / "rewrite" / project)
         if not source.is_file() or any(part in {"bin", "obj"} for part in relative.parts):
             continue
-        if source.suffix not in {".cs", ".csproj"}:
+        binary_dependency = project == "Ew4.Legacy" and relative.as_posix() == "vendor/MoonSharp.Interpreter.dll"
+        if source.suffix not in {".cs", ".csproj"} and not binary_dependency:
             continue
         target = output / project / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         raw = source.read_bytes()
+        if binary_dependency:
+            target.write_bytes(raw)
+            manifest.append({"path": f"{project}/{relative.as_posix()}", "sha256": hashlib.sha256(raw).hexdigest(), "probes": []})
+            continue
         text = raw.decode("utf-8-sig")
         probes = []
         if args.instrument and source.suffix == ".cs":

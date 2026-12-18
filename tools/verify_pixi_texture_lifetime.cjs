@@ -1,7 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict'),path=require('node:path'),{createRequire}=require('node:module');
 const {chromium}=createRequire('C:/Users/WIN11/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/_probe.cjs')('playwright');
-const root=path.resolve(__dirname,'..');
+const rootIndex=process.argv.indexOf('--root');
+const root=path.resolve(rootIndex>=0?process.argv[rootIndex+1]:path.join(__dirname,'..'));
 const baselineIndex=process.argv.indexOf('--baseline-ref'),baseline=baselineIndex>=0?process.argv[baselineIndex+1]:null;
 if(baselineIndex>=0&&!baseline)throw Error('--baseline-ref requires a Git revision');
 (async()=>{

@@ -128,7 +128,7 @@ public static partial class CommandOrders
             if (r.Plan == "terrain_sequence" && g.Stage > 0 && participant && !used)
                 bonus = bonus with { IgnoreTerrain = 1 };
             if (r.Plan == "naval_block" && (Category(w, u) == "naval" || u.Combatant.Profile.Traits.Contains("coastal_gun")) && !used
-                && g.Positions?.Length>0 && Distance(w, g.Positions[0], enemy.Cell) <= 3)
+                && g.Positions?.Count>0 && Distance(w, g.Positions[0], enemy.Cell) <= 3)
                 bonus = bonus with { IgnoreTerrain = Math.Max(.5, bonus.IgnoreTerrain), SuppressCounter = bonus.SuppressCounter || enemy.Morale.Effective < 0 };
             if (r.Plan is "swap_flank" or "naval_swap" && participant && g.Uses == 0)
                 bonus = bonus with { SuppressCounter = true };

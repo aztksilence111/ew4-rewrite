@@ -43,7 +43,8 @@ public static class WorldEvents
         if (state.PendingDialogue != null && !queueDialogues) throw new RuleViolation("event.dialogue_pending", "Acknowledge dialogue before continuing");
         // A controlled candidate can borrow its inputs until an event actually
         // writes. Public actions still return independently owned snapshots.
-        bool deferredCopy = queueDialogues && PlanningScope.IsMovementProjection(state);
+        bool deferredCopy = queueDialogues && (PlanningScope.IsMovementProjection(state)
+            || RoundPlanningContext.Current != null && PlanningScope.IsOwnedValidated(state));
         var next = deferredCopy ? state : state.Copy();
         var fired = new HashSet<string>(state.TriggeredEvents, StringComparer.Ordinal);
         var notices = new List<WorldNotice>();
@@ -82,7 +83,7 @@ public static class WorldEvents
         var triggered = state.Events.Where(e => fired.Contains(e.Id)).Select(e => e.Id).ToArray();
         if (deferredCopy && triggered.SequenceEqual(state.TriggeredEvents)) return new(state, notices);
         if (deferredCopy) next = state.Copy();
-        next = next with { TriggeredEvents = triggered,
+        next = next with { TriggeredEvents = PlanningScope.FrozenSnapshots ? FrozenEventIds.Copy(triggered) : triggered,
             Revision = notices.Count == 0 ? state.Revision : checked(state.Revision + 1) };
         next.Validate();
         return new WorldChange(next, notices);

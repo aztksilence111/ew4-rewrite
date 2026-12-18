@@ -65,18 +65,24 @@ const base=process.argv[2]||'http://127.0.0.1:56142',folder=path.resolve(process
     await shot('management');await button('back').click();
     check(await custom().getAttribute('data-layout')==='headquarters-roster','custom page returns to roster');
     await button('shop').click();await page.waitForSelector('.native-layout[data-layout=form_shop]');check(await page.locator('#detail-modal').isVisible(),'custom shop action opens native workflow');await closeDetail();
-    await button('academy').click();check(await custom().getAttribute('data-layout')==='headquarters-academy','academy has separate authored layout');
+    await button('academy').click();await page.locator('[data-layout=headquarters-academy]').waitFor();
+    check(await custom().getAttribute('data-layout')==='headquarters-academy','academy has separate authored layout');
     check(await button('buy').isDisabled(),'purchase disabled before selection');
-    await button('high').click();check(await page.evaluate(()=>menus.rating)===2,'custom star button selects actual academy group');
-    await button('low').click();await page.locator('#hq-roster [data-offer] .commander-open').first().click();
+    await button('high').click();await page.waitForFunction(()=>menus.rating===2);
+    check(await button('high').getAttribute('aria-pressed')==='true','custom star button selects actual academy group');
+    await button('low').click();await page.waitForFunction(()=>menus.rating===0);
+    await page.locator('#hq-roster [data-offer] .commander-open').first().click();
     check(await button('buy').isEnabled(),'selecting candidate enables authored purchase button');
     const before=await page.evaluate(()=>({medals:menus.data.medals,count:menus.data.roster.length,price:menus.offer.price,id:menus.offer.id}));
     await button('buy').click();await page.waitForFunction(n=>menus.data.roster.length===n+1,before.count);
     check(await page.evaluate(b=>menus.data.medals===b.medals-b.price&&menus.data.roster.some(c=>c.definitionId===b.id),before),'real purchase charges once and adds selected commander');
     check(await button('buy').isDisabled(),'purchase remains disabled after selection cleared');
+    await page.locator('[data-layout=form_getgeneraltips]').waitFor();
+    await closeDetail();
     await button('refresh').click();await page.waitForFunction(()=>!menus.refreshPending);check(await button('buy').isDisabled(),'refresh clears selection');
     check(await page.locator('#hq-buy-buttons').isHidden(),'default purchase UI stays hidden');await shot('academy');
     await button('back').click();
+    await page.locator('[data-layout=headquarters-roster]').waitFor();
     await page.evaluate(()=>{
       const s=catalog.headquartersPresentation.screens.roster;
       s.layout.children.push({attributes:{id:'extraTask',type:'tmp_button',x:'228',y:'308',w:'80',h:'36',text:'新增任务',frm1:'btn_common_blue.png'},children:[]});
@@ -110,7 +116,8 @@ const base=process.argv[2]||'http://127.0.0.1:56142',folder=path.resolve(process
     await page.evaluate(()=>{delete catalog.headquartersPresentation;menus.drawRoster();});
     check(await custom().count()===0&&await page.locator('#hq-filter-main').isVisible(),'missing definition restores default UI');
     check(await page.locator('#hq-roster').evaluate(el=>el.parentElement.id==='hq-screen'),'roster restored to original host');
-    await page.locator('#hq-recruit').click();check(await page.locator('#hq-filters [role=tab]').count()===3,'default academy still works');
+    await page.locator('#hq-recruit').click();await page.locator('#hq-filters [role=tab]').first().waitFor();
+    check(await page.locator('#hq-filters [role=tab]').count()===3,'default academy still works');
     check(report.errors.length===0,report.errors.join('; '));check(report.missing.length===0,report.missing.join('; '));
     console.log(JSON.stringify(report));
   }catch(error){report.failure=error.message;throw error;}

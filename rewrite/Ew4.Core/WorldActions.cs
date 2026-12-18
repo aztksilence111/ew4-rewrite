@@ -150,6 +150,7 @@ public static class WorldActions
 
     public static WorldChange Recruit(WorldState state, long expectedRevision, int cell, string unitId, RecruitmentOffer offer, RuleEventBus? extensions = null)
     {
+        using var actionTiming = RuleMetrics.Measure("action.recruit");
         var faction = Ready(state, expectedRevision);
         if (string.IsNullOrWhiteSpace(unitId) || state.Units.Any(u => u.Id == unitId))
             throw new RuleViolation("recruit.identity", "Recruitment requires a new unit ID");
@@ -178,14 +179,29 @@ public static class WorldActions
         };
         string? builderId = state.Construction?.Enabled == true && offer.Template.Profile.Category == "fort" && !WorldUnitLayers.Air(state, offer.Template.Profile)
             ? WorldConstruction.FortBuilder(state, cell, faction.Id)?.Id : null;
-        var next = (state with
+        var recruitCells = state.Cells;
+        if (state.Construction?.Enabled == true && state.Cells[cell].BuildingKind is { } kind && state.Construction.Buildings.ContainsKey(kind))
+            recruitCells = FrozenWorldCells.SetSiteValue(state.Cells, cell, state.Cells[cell] with {
+                BuildingRecruitsThisTurn = checked(state.Cells[cell].BuildingRecruitsThisTurn + 1) });
+        var recruitUnits = builderId == null ? state.Units : FrozenWorldUnits.Replace(state.Units, builderId,
+            state.Units.Single(u => u.Id == builderId) with { Acted = true, RemainingMovement = 0 });
+        var next = state with
         {
             Factions = state.Factions.Select(f => f.Id == faction.Id ? updated : f).ToArray(),
-            Cells = state.Cells.Select((c, i) => i == cell && state.Construction?.Enabled == true
-                && c.BuildingKind != null && state.Construction.Buildings.ContainsKey(c.BuildingKind)
-                ? c with { BuildingRecruitsThisTurn = checked(c.BuildingRecruitsThisTurn + 1) } : c).ToArray(),
-            Units = state.Units.Select(u => u.Id == builderId ? u with { Acted = true, RemainingMovement = 0 } : u).Append(unit).ToArray(), Revision = checked(state.Revision + 1)
-        }).Copy();
+            Cells = recruitCells,
+            Units = FrozenWorldUnits.Append(recruitUnits, unit), Revision = checked(state.Revision + 1)
+        };
+        if (RoundPlanningContext.Current is { } round)
+        {
+            round.Writes.AddUnit(state, next, FrozenWorldUnits.Find(next.Units, unitId)!);
+            round.Writes.Faction(state, next, faction.Id);
+            if (!ReferenceEquals(recruitCells, state.Cells)) round.Writes.Sites(state, next, cell);
+            if (builderId != null)
+                round.Writes.Unit(state, next, FrozenWorldUnits.Find(state.Units, builderId)!,
+                    FrozenWorldUnits.Find(next.Units, builderId)!, UnitWrite.Action);
+        }
+        if (PlanningScope.CanRetainOwnedState(state, extensions)) RuleMetrics.Count("action.recruit.ownedCopyAvoided");
+        else using (RuleMetrics.Measure("action.recruit.copy")) next = next.Copy();
         if(extensions?.OrdersEnabled==true)next=CommandOrders.AfterRecruitment(next,cell,offer);
         next = WorldDeaths.RefreshMoraleNear(next, cell);
         next.Validate();
@@ -214,6 +230,7 @@ public static class WorldActions
     internal static WorldChange ProjectMove(WorldState state, string unitId, int destination, WorldMoveRules rules,
         IReadOnlyDictionary<int, ReachableCell> range)
     {
+        using var journal = WorldWriteJournal.SuppressProjection();
         using var attribution = RuleMetrics.Attribute("candidate");
         if (PlanningScope.CanTrust(rules))
             return MoveCore(state, state.Revision, unitId, destination, rules, range, true);
@@ -235,33 +252,81 @@ public static class WorldActions
     internal sealed class MoveCandidateSnapshot
     {
         internal WorldState State { get; }
-        internal MoveCandidateSnapshot(WorldState source, WorldMoveRules rules)
+        private readonly Dictionary<string, MovePreparation> preparations = new(StringComparer.Ordinal);
+        private readonly bool reuseCommon;
+        internal MoveCandidateSnapshot(WorldState source, WorldMoveRules rules, bool reuseCommon = true)
         {
+            this.reuseCommon = reuseCommon;
             if (!PlanningScope.FrozenSnapshots || !PlanningScope.CanQuery(rules) || !PlanningScope.CanQueryWorld(source))
                 throw new InvalidOperationException("Candidate snapshot requires detached script inputs");
-            State = source.Copy();
+            // The serialized round already owns this frozen, validated input.
+            // Supported adapters receive detached tables; sibling candidates
+            // still write private pages and execute all movement reactions.
+            bool owned = RoundPlanningContext.Current != null && PlanningScope.IsOwnedValidated(source)
+                && source.Cells is FrozenWorldCells && source.Units is FrozenWorldUnits or DetachedUnitSnapshot;
+            State = owned ? source : source.Copy();
+            RuleMetrics.Count(owned ? "ai.candidateBaseOwnedReuse" : "ai.candidateBaseDetachedCopies");
             State.Validate();
         }
         internal WorldChange Project(string unit, int cell, WorldMoveRules rules, IReadOnlyDictionary<int, ReachableCell> range)
         {
+            using var journal = WorldWriteJournal.SuppressProjection();
             if (!PlanningScope.CanQuery(rules)) return ProjectMove(State, unit, cell, rules, range);
             using var candidateScope = PlanningScope.BeginOwnedCandidate(this);
             RuleMetrics.Count("ai.candidateSnapshotReuse");
-            var actor = State.Units.Single(u => u.Id == unit);
+            var actor = RoundPlanningContext.Current != null && PlanningScope.Queries(State) is { } queries
+                ? queries.Units[unit] : State.Units.Single(u => u.Id == unit);
+            MovePreparation? preparation = null;
+            if (reuseCommon && !preparations.TryGetValue(unit, out preparation))
+                preparations.Add(unit, preparation = new MovePreparation(State, actor));
+            else if (reuseCommon) RuleMetrics.Count("ai.candidateCommon.reused");
             bool reuseRange = PlanningScope.CanReuseMovementRange(rules, actor.Combatant);
             RuleMetrics.Count(reuseRange ? "ai.candidateRange.reuse" : "ai.candidateRange.full");
             return MoveCore(State, State.Revision, unit, cell, rules,
                 reuseRange ? range : null,
-                PlanningScope.CanTrust(rules), candidateSnapshot: true);
+                PlanningScope.CanTrust(rules) || RoundPlanningContext.Current != null, candidateSnapshot: true,
+                preparation: preparation);
+        }
+    }
+
+    // Only fixed reads from one detached base are shared. Every candidate
+    // still performs ownership writes, reactions, events and output validation.
+    private sealed class MovePreparation
+    {
+        internal WorldState Source { get; }
+        internal string UnitId { get; }
+        internal HexMap Map { get; }
+        internal bool Air { get; }
+        internal int[] OriginNeighbors { get; }
+        private readonly PlanningQueries? queries;
+        private readonly HashSet<int>? fallback;
+        private readonly Dictionary<int, bool> ground = new();
+        internal MovePreparation(WorldState source, UnitState unit)
+        {
+            Source = source; UnitId = unit.Id; Map = new(source.Width, source.Height);
+            Air = WorldUnitLayers.Air(source, unit); OriginNeighbors = Map.Within(unit.Cell, 1, true).ToArray();
+            queries = PlanningScope.Queries(source);
+            if (queries == null) fallback = WorldUnitLayers.Surface(source).Where(u => u.Id != unit.Id).Select(u => u.Cell).ToHashSet();
+            RuleMetrics.Count("ai.candidateCommon.prepared");
+        }
+        internal bool OtherGroundUnitAt(int cell)
+        {
+            if (ground.TryGetValue(cell, out bool occupied))
+            { RuleMetrics.Count("ai.candidateCommon.occupancyReuse"); return occupied; }
+            occupied = queries == null ? fallback!.Contains(cell)
+                : queries.Occupants.TryGetValue(cell, out var local)
+                    && local.Any(other => other.Id != UnitId && WorldUnitLayers.GroundAt(Source, other.Combatant.Profile, cell));
+            ground.Add(cell, occupied); return occupied;
         }
     }
 
     private static WorldChange MoveCore(WorldState state, long expectedRevision, string unitId, int destination,
         WorldMoveRules? configuration, IReadOnlyDictionary<int, ReachableCell>? range = null, bool projection = false,
-        bool candidateSnapshot = false)
+        bool candidateSnapshot = false, MovePreparation? preparation = null)
     {
         var faction = Ready(state, expectedRevision);
-        var unit = state.Units.SingleOrDefault(u => u.Id == unitId);
+        var unit = RoundPlanningContext.Current != null && PlanningScope.Queries(state) is { } queries
+            ? queries.Units.GetValueOrDefault(unitId) : state.Units.SingleOrDefault(u => u.Id == unitId);
         var rules = configuration ?? new();
         if (rules.PlayerCamp != null && string.IsNullOrWhiteSpace(rules.PlayerCamp)
             || rules.Victory.RoundLimit < 1 || !Enum.IsDefined(typeof(ObjectiveUnitOwnership), rules.Victory.UnitObjectiveOwnership)
@@ -269,25 +334,42 @@ public static class WorldActions
             throw new RuleViolation("move.configuration", "Invalid movement victory configuration");
         if (unit == null || unit.Owner != faction.Id || unit.RemainingMovement < 1 || unit.Morale.Effective == -3)
             throw new RuleViolation("move.unit", "Unit is unavailable for movement");
-        var map = new HexMap(state.Width, state.Height);
+        if (preparation != null && (!ReferenceEquals(preparation.Source, state) || preparation.UnitId != unitId))
+            throw new InvalidOperationException("Candidate preparation belongs to another source");
+        var map = preparation?.Map ?? new HexMap(state.Width, state.Height);
         map.Check(destination);
         if (destination == unit.Cell || !WorldUnitLayers.HasSpace(state, unit.Combatant.Profile, unit.Owner, destination, unit.Id))
             throw new RuleViolation("move.destination", "Destination is occupied or unchanged");
         if (!(range ?? MovementRange(state, unit, rules)).TryGetValue(destination, out var reachable))
             throw new RuleViolation("move.unreachable", "No affordable legal route to destination");
-        bool air = WorldUnitLayers.Air(state, unit);
+        bool air = preparation?.Air ?? WorldUnitLayers.Air(state, unit);
         bool groundAtDestination = WorldUnitLayers.GroundAt(state, unit.Combatant.Profile, destination);
-        var ownership = MovementOwnership.Move(state, map, WorldUnitLayers.Surface(state).Where(u => u.Id != unitId).Select(u => u.Cell).Distinct().ToArray(),
+        var occupancyQueries = PlanningScope.Queries(state);
+        HashSet<int>? fallbackOccupied = occupancyQueries == null
+            ? WorldUnitLayers.Surface(state).Where(u => u.Id != unitId).Select(u => u.Cell).ToHashSet() : null;
+        bool OtherGroundUnitAt(int cell)
+        {
+            if (preparation != null) return preparation.OtherGroundUnitAt(cell);
+            if (occupancyQueries == null) return fallbackOccupied!.Contains(cell);
+            RuleMetrics.Count("movement.ownership.localOccupancyQueries");
+            if (!occupancyQueries.Occupants.TryGetValue(cell, out var local)) return false;
+            foreach (var other in local)
+                if (other.Id != unitId && WorldUnitLayers.GroundAt(state, other.Combatant.Profile, cell)) return true;
+            return false;
+        }
+        var ownership = MovementOwnership.Move(state, map, OtherGroundUnitAt,
             reachable.Path, faction.Id, rules.Territory, capture: !air, captureLanding: air && groundAtDestination);
         var claimed = ownership.Cells;
         var moved = unit with
         {
             Cell = destination, MovedThisTurn = true, RemainingMovement = rules.SpendAllMovement ? 0 : Math.Max(0, reachable.Remaining),
+            Burning = claimed[destination].Terrain.Sea && (unit.Combatant.Profile.Category == "naval" || unit.Transport) ? unit.Burning : 0,
             Combatant = unit.Combatant with { AtSea = !air && claimed[destination].Terrain.Sea, BuildingKind = groundAtDestination ? claimed[destination].BuildingKind : null }
         };
         var notices = new List<WorldNotice> { new("unit.moved", unitId, destination) };
         foreach (int i in ownership.Changed) notices.Add(new("cell.owner_changed", i.ToString()));
-        var next = projection ? PlanningScope.ProjectMovement(state, unit, destination, moved.RemainingMovement, claimed, ownership)
+        var next = projection || RoundPlanningContext.Current != null
+            ? PlanningScope.ProjectMovement(state, unit, destination, moved.RemainingMovement, claimed, ownership)
             : state with { Cells = claimed, Units = FrozenWorldUnits.Replace(state.Units, unitId, moved),
                 Revision = checked(state.Revision + 1) };
         next = CommandOrders.SitesChanged(state, next);
@@ -296,7 +378,13 @@ public static class WorldActions
         next = DemandDiplomacy.Captured(state, next, faction.Id, ownership.Changed);
         var treasury = CapitalTreasury.Captured(state, next, faction.Id, ownership.Changed);
         next = treasury.State; notices.AddRange(treasury.Notices);
-        if (!projection && !candidateSnapshot) next = next.Copy();
+        if (!projection && !candidateSnapshot)
+        {
+            if (PlanningScope.CanRetainOwnedState(state, rules.Extensions) && PlanningScope.CanQuery(rules)
+                && (rules.Victory.Scripts == null || rules.Victory.Scripts.SupportsImmutableWorldCells))
+                RuleMetrics.Count("action.move.ownedCopyAvoided");
+            else using (RuleMetrics.Measure("action.move.copy")) next = next.Copy();
+        }
         next.Validate();
         var previousOwners = ownership.Changed
             .Select(i => state.Cells[i].Owner).Where(id => id != null && id != faction.Id).Distinct().ToArray();
@@ -304,17 +392,14 @@ public static class WorldActions
         {
             var victim = next.Factions.Single(f => f.Id == owner);
             if (victim.Defeated) continue;
-            var armyCells = new HashSet<int>(next.Units.Where(u => u.Owner == owner).Select(u => u.Cell));
-            var assets = next.Cells.Select((c, i) => (c, i)).Where(p => p.c.Owner == owner)
-                .Select(p => new SurvivalAsset(armyCells.Contains(p.i), p.c.BuildingKind))
-                .Concat(new[] { new SurvivalAsset(armyCells.Count > 0, null) });
-            if (!FactionSurvival.Defeated(assets, victim.Survival)) continue;
+            if (!FactionSurvival.Defeated(next, victim)) continue;
             var surrendered = WorldEvents.Surrender(next, victim.Id, faction.Id);
             next = surrendered.State;
             notices.AddRange(surrendered.Notices);
         }
         // Moving changes the flanking/surrounding situation at both ends of the route.
-        var moraleCells = map.Within(unit.Cell, 1, true).Concat(map.Within(destination, 1, true)).ToHashSet();
+        var moraleCells = (preparation?.OriginNeighbors ?? map.Within(unit.Cell, 1, true))
+            .Concat(map.Within(destination, 1, true)).ToHashSet();
         next = WorldDeaths.RefreshMorale(next, rules.NeutralCamps, moraleCells);
         if (rules.Extensions != null)
         {
@@ -384,7 +469,13 @@ public static class WorldActions
         (MovementCell[] Cells, MovementActor Actor) context)
     {
         var search = WorldUnitLayers.Air(state, unit) ? rules.Search with { AllowFirstStepOverdraw = false, AllowOverdrawnEntry = false } : rules.Search;
-        var range = Movement.Reachable(new(state.Width, state.Height), context.Cells, unit.Cell, context.Actor, search);
+        var map = new HexMap(state.Width, state.Height);
+        var round = RoundPlanningContext.Current;
+        IReadOnlyDictionary<int, ReachableCell> range;
+        if (round?.SharedNavigationReads.TryRange(map, context.Cells, unit.Cell, context.Actor, search, out var shared) == true)
+        { range = shared; RuleMetrics.Count("ai.roundJob.candidateSharedRanges"); }
+        else range = round != null ? round.Navigation.Reachable(map, context.Cells, unit.Cell, context.Actor, search)
+            : Movement.Reachable(map, context.Cells, unit.Cell, context.Actor, search);
         return rules.Extensions?.OrdersEnabled == true ? CommandOrders.FilterMovement(state, unit, range, rules.Extensions) : range;
     }
 
@@ -502,22 +593,30 @@ public static class WorldActions
         var occupied = state.Units.Where(u => WorldUnitLayers.Same(state, unit, u)).GroupBy(u => u.Cell).ToDictionary(g => g.Key,
             g => campIndex[(g.FirstOrDefault(u => campIndex[u.Owner] != campIndex[unit.Owner]) ?? g.First()).Owner]);
         int airCost = air && state.UnitLayers!.Profiles.TryGetValue(unit.Combatant.Profile.Id, out var airPolicy) ? airPolicy.MovementCost : 1;
+        var template = state.Cells is FrozenWorldCells frozen ? frozen.MovementTemplate(air, airCost)
+            : BuildMovementTemplate(state, air, airCost);
+        // Terrain transforms do not depend on unit placement. Copy the cached
+        // dense template with a bulk array copy, then patch only occupied cells.
+        var cells = (MovementCell[])template.Clone();
+        foreach (var (cell, camp) in occupied)
+            if (cells[cell].OccupantCamp != camp) cells[cell] = cells[cell] with { OccupantCamp = camp };
+        RuleMetrics.Count("navigation.preparedMaps");
+        RuleMetrics.Count("navigation.occupancyPatches", occupied.Count);
+        RuleMetrics.Count("navigation.terrainCellLoopsAvoided", Math.Max(0, cells.Length - occupied.Count));
+        return (cells, campIndex[unit.Owner]);
+    }
+
+    private static MovementCell[] BuildMovementTemplate(WorldState state, bool air, int airCost)
+    {
         var cells = new MovementCell[state.Cells.Count];
-        int copies = 0;
         for (int i = 0; i < cells.Length; i++)
         {
             var terrain = state.Cells[i].Terrain;
-            string? camp = occupied.GetValueOrDefault(i);
-            // Records have immutable scalar/string fields. Reuse unchanged
-            // terrain and fuse the two former air transforms into a single copy.
-            if (air)
-                cells[i] = terrain with { OccupantCamp = camp, Barrier = TerrainBarrier.None, Sea = false,
-                    TerrainCost = airCost, MinimumEntryCost = 0, RiverEdges = 0, BridgeEdges = 0, BlockedSeaEdges = 0 };
-            else cells[i] = terrain.OccupantCamp == camp ? terrain : terrain with { OccupantCamp = camp };
-            if (!ReferenceEquals(cells[i], terrain)) copies++;
+            cells[i] = air
+                ? terrain with { OccupantCamp = null, Barrier = TerrainBarrier.None, Sea = false,
+                    TerrainCost = airCost, MinimumEntryCost = 0, RiverEdges = 0, BridgeEdges = 0, BlockedSeaEdges = 0 }
+                : terrain.OccupantCamp == null ? terrain : terrain with { OccupantCamp = null };
         }
-        RuleMetrics.Count("navigation.preparedMaps");
-        RuleMetrics.Count("navigation.terrainCopies", copies);
-        return (cells, campIndex[unit.Owner]);
+        return cells;
     }
 }

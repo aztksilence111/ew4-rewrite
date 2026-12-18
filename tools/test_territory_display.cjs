@@ -22,6 +22,12 @@ for(const folder of ['rewrite/Ew4.Web/wwwroot','rewrite/Ew4.Web/wwwroot/compat']
   const captured={...state,cells:[{...center,owner:'south'},mountain,cells[2]],changedCells:[0]};
   check(projection.sync(captured,map),'distant linked mountain invalidates cached ground on capture');
   check(projection.display(mountain,1).owner==='south','capture updates mountain tint');
+  const localProjection=new Projection();
+  localProjection.sync(state,map,false);
+  check(!localProjection.sync(captured,map,false)&&localProjection.changedDisplayCells.join(',')==='1',
+    'linked capture reports only the projected cell for local redraw');
+  check(!localProjection.sync(state,map,false)&&localProjection.changedDisplayCells.join(',')==='1',
+    'undo reports the same projected cell for local redraw');
   for(const mode of ['normal','camp','district'])check(projection.color(projection.display(mountain,1),mode)===projection.color(captured.cells[0],mode),mode+' follows parent color');
   check(projection.sync(state,map)&&projection.display(mountain,1).owner==='north','undo or load restores linked owner');
   const neutral={...state,cells:[{...center,owner:null},mountain,cells[2]]};

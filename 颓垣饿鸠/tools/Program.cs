@@ -43,7 +43,9 @@ var bridges = JsonNode.Parse(Reference("maps/eastasia_rewrite/bridges.json"))!.A
 var byName = cities.GroupBy(c => c.Name).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
 foreach (var c in cities) byName.Add(c.Group + "/" + c.Name, c);
 var geo = Load<Geography>("source/geography.json");
-var scenarios = Load<Conquest[]>("source/conquests.json");
+// Reference-traced scenarios use their declared authoring tool, rather than this
+// historical province/default-owner generator.
+var scenarios = Load<Conquest[]>("source/conquests.json").Where(s => s.BuildTool == null).ToArray();
 var rosterRules = JsonNode.Parse(File.ReadAllBytes(Inside("source/roster-rules.json")))!;
 var generals = new List<General>();
 if (File.Exists(Inside("source/generals.json"))) generals.AddRange(Load<General[]>("source/generals.json"));
@@ -96,6 +98,7 @@ Xml("def_commander.xml", new(commanderXml));
 Xml("def_princess.xml", new(new XElement("princesses")));
 Xml("def_battleline.xml", new(new XElement("battlelines")));
 var tree = Tree(commanderXml);
+if (catalog["source_trees"] == null) catalog["source_trees"] = new JsonObject();
 catalog["source_trees"]!["def_commander.xml"] = tree;
 catalog["commanders"] = new JsonArray(commanderXml.Elements().Select(e => (JsonNode)new JsonObject {
     ["id"] = "ew4.commander." + (string)e.Attribute("id")!, ["legacy_attributes"] = Attributes(e), ["skills"] = new JsonArray() }).ToArray());
@@ -152,7 +155,7 @@ foreach (var scenario in scenarios) {
         Assert(byName.ContainsKey(f.Headquarters), "Unknown HQ: " + f.Headquarters);
         int index = indices[f.Id], anchor = byName[f.Headquarters].Cell;
         int total = f.Generals.Length + scenario.RuralBases.Where(b => b.Faction == f.Id).Sum(b => b.Generals.Length);
-        Assert(f.Camp == 4 || total >= 2, scenario.Id + " needs two generals for " + f.Id);
+        Assert(f.Camp == 4 || total >= (scenario.LegionMode ? 1 : 2), scenario.Id + " has too few generals for " + f.Id);
         if (f.Camp != 4) Assert(owners[anchor] == index, scenario.Id + " HQ ownership " + f.Id);
         foreach (string name in f.Generals) PlaceGeneral(f, name, anchor, false);
         foreach (var c in cities.Where(c => cityOwners[c.Cell] == index))
@@ -222,6 +225,11 @@ AssetJson("legacy/catalog.json", catalog);
 var stringMap = strings.ToString().Split('\n').Where(l => l.Contains('=') && !l.TrimStart().StartsWith(';')).Select(l => l.Split('=', 2)).GroupBy(p => p[0].Trim()).ToDictionary(g => g.Key, g => g.Last()[1].Trim());
 manifest["strings"] = JsonSerializer.SerializeToNode(stringMap, json);
 manifest["strategic"] = new JsonObject(battles.Elements().Select(e => KeyValuePair.Create<string, JsonNode?>((string)e.Attribute("file")! is string file ? Path.GetFileNameWithoutExtension(file) : "", Attributes(e))));
+foreach (var scenario in scenarios.Where(s => s.LegionMode)) {
+    var strategic = manifest["strategic"]![scenario.Scenario]!.AsObject();
+    strategic["selection"] = "map";
+    strategic["conquestKind"] = "legion";
+}
 AssetJson("client/manifest.json", manifest);
 var pages = new JsonArray();
 for (int offset = 0; offset < scenarios.Length; offset += 6) {
@@ -231,6 +239,8 @@ for (int offset = 0; offset < scenarios.Length; offset += 6) {
 }
 AssetJson("frontend/conquest-pages.json", new JsonObject { ["pages"] = pages });
 var store = new ModStore(baseline, Inside("runtime/mods"), Inside("runtime/saves"));
+var globalBalance = UnitBalance.Apply(Inside("source"), overlay, baseline, scenarios.Select(s=>s.Scenario).ToArray());
+Json("reports/unit-balance.json", globalBalance);
 store.Seal(overlay, "republic-working-title", "颓垣饿鸠", "0.1.0", scenarios.Select(s => s.Scenario).ToArray(), new[] {
     "《颓垣饿鸠》试制版。角色数值、兵种美术、历史边界与部署均为试制；不代表完成历史考证与平衡。",
     "按用户意见使用殖民势力范围同盟；早期法军双人任职未核实，保留中立，详见source/conquests.json。",
@@ -429,6 +439,8 @@ sealed class Faction {
 }
 sealed class Conquest {
     public string Id { get; set; } = ""; public string Scenario { get; set; } = ""; public string Date { get; set; } = ""; public string Name { get; set; } = "";
+    public bool LegionMode { get; set; }
+    public string? BuildTool { get; set; }
     public string DefaultOwner { get; set; } = ""; public string Description { get; set; } = ""; public Dictionary<string, string> Regions { get; set; } = []; public Dictionary<string, string> Cities { get; set; } = [];
     public Faction[] Factions { get; set; } = []; public RuralBase[] RuralBases { get; set; } = [];
 }

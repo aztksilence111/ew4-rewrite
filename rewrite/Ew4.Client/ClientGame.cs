@@ -292,6 +292,13 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
     private object Action(ClientCommand command)
     {
         var current = Require(); var session = current.Session; var world = session.World; var rules = current.Rules;
+        // A progress query reads only the job's published record. Do not rebuild
+        // script capability/world proofs or planning scopes for an owned job.
+        if (command.Op == "ai_batch" && command.Compact && !RoundLegacyCompact && pendingFactionBatch?.IsFrom(world) == true)
+        {
+            if (command.Revision != session.Revision) throw new RuleViolation("client.stale", "State changed; refresh the command");
+            return AiBatch(true);
+        }
         using var isolated = PlanningScope.BeginIsolatedExecution(world, content.Extensions.Bus, rules.Ai,
             rules.Production[world.ActiveFaction], rules.Turns, rules.Battle);
         if (command.Op == "state") return View();
@@ -461,11 +468,23 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             splashTarget = preview.SplashTarget, splashDamage = preview.SplashDamage },
             deferMoveNavigation: movedPath != null && command.DeferMoveNavigation);
     }
-    private WorldChange PrepareChange(WorldChange change, bool scenarioChecked = false)
+    private WorldChange PrepareChange(WorldChange change, bool scenarioChecked = false) =>
+        PrepareChangeFrom(Require().Session.World, change, scenarioChecked);
+
+    private WorldChange PrepareChangeFrom(WorldState previousWorld, WorldChange change, bool scenarioChecked = false, LegacyScenarioStart? captured = null)
     {
         using var phase = ClientRequestMetrics.Measure("eventsAndReconcile");
-        var current = Require();
+        var current = captured ?? Require();
         var scripts = content.Extensions.Bus.Scripts;
+        if (!scenarioChecked && ReferenceEquals(change.ScenarioCheckedState, change.State)
+            && scripts is null or ExtensionScriptRuntime
+            && ReferenceEquals(current.Rules.Movement.Extensions?.Scripts, scripts)
+            && ReferenceEquals(current.Rules.Ai.Movement.Extensions?.Scripts, scripts)
+            && ReferenceEquals(current.Rules.Battle.Combat.Extensions?.Scripts, scripts))
+        {
+            scenarioChecked = true;
+            RuleMetrics.Count("execution.scenario.unchangedActionReuse");
+        }
         var scenarioChange = scenarioChecked
             ? new WorldChange(change.State, Array.Empty<WorldNotice>())
             : ScenarioRules.Evaluate(change.State, scripts);
@@ -477,13 +496,13 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             var world = change.State;
             if (dispatchEvents)
             {
-                var facts = Changes(current.Session.World, world);
-                var previousIds = facts == null ? current.Session.World.Units.Select(u => u.Id).ToHashSet(StringComparer.Ordinal) : null;
+                var facts = Changes(previousWorld, world);
+                var previousIds = facts == null ? previousWorld.Units.Select(u => u.Id).ToHashSet(StringComparer.Ordinal) : null;
                 foreach (string id in facts?.AddedUnits ?? world.Units.Where(u => !previousIds!.Contains(u.Id)).Select(u => u.Id).ToArray())
                     world = content.Extensions.Bus.Dispatch(world, "unit.recruited", id, new Ew4Random(world.RandomState));
                 foreach (var notice in change.Notices.Where(n => n.Kind is "unit.destroyed" or "battle.damage"))
                     if ((facts?.OldUnits.GetValueOrDefault(notice.Subject)
-                        ?? current.Session.World.Units.FirstOrDefault(u => u.Id == notice.Subject)) is UnitState before)
+                        ?? previousWorld.Units.FirstOrDefault(u => u.Id == notice.Subject)) is UnitState before)
                         world = content.Extensions.Bus.Dispatch(world, notice.Kind == "unit.destroyed" ? "unit.destroyed" : "unit.damaged",
                             before.Id, new Ew4Random(world.RandomState), eventSource: before);
             }
@@ -507,7 +526,7 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
         if (!ReferenceEquals(recovery.State, change.State))
             change = change with { State = recovery.State, Notices = change.Notices.Concat(recovery.Notices).ToArray() };
         return change with { State = PlanningScope.WithRevision(DemandDiplomacy.Initialize(PlayerAi.Reconcile(
-            LocalMultiplayerGame.Resolve(change.State, current.Rules.Turns.Victory))), checked(current.Session.World.Revision + 1)) };
+            LocalMultiplayerGame.Resolve(change.State, current.Rules.Turns.Victory))), checked(previousWorld.Revision + 1)) };
     }
     private void Commit(WorldChange change, bool autoSave = true, bool scenarioChecked = false)
     {
@@ -613,7 +632,8 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             shop = ready && world.Cells[cell].Owner == world.ActiveFaction && Service(cell) == "shop",
             market = ready && world.Cells[cell].Owner == world.ActiveFaction && Service(cell) == "trade",
             upgrade = ready && WorldImprovements.CanUpgradeBuilding(world, cell, current.Rules.Upgrades),
-            deploy = ready && unit?.Owner == world.ActiveFaction && unit.CommanderId == null && RosterDeployment.IsDeploymentLocation(world, unit),
+            deploy = ready && unit?.Owner == world.ActiveFaction && unit.CommanderId == null
+                && RosterDeployment.CanDeployAny(current.Session, unit.Id, current.Rules.Roster),
             unit = unit?.Id, installationOffers, buildingOffers, installations = installationOffers.Where(p => p.quote!.Affordable).Select(p => p.id).ToArray(),
             undo = ready && unit != null && movementHistory.Available(world, unit.Id) != null,
             transport = ready && unit?.Owner == world.ActiveFaction && WorldSupportActions.CanBuyTransport(world, unit.Id, current.Rules.Transport) };
@@ -804,7 +824,8 @@ public sealed partial class ClientGame(ClientContent content, string saveDirecto
             attack = AttackView(u.Combatant),
             health = u.Combatant.Health, maxHealth = u.Combatant.MaximumHealth, maximumRange = CommandOrders.MaximumRange(world, u, current.Rules.Movement.Extensions),
             movement = u.ExtensionMovementLimit ?? u.Combatant.Profile.Movement,
-            u.Combatant.ConstructionTurns, u.RemainingMovement, u.Acted, u.CommanderId, u.Transport, u.Burning, u.Objective,
+            u.Combatant.ConstructionTurns, u.RemainingMovement, u.Acted, u.CommanderId, u.Transport,
+            burning = world.Cells[u.Cell].Terrain.Sea && (u.Combatant.Profile.Category == "naval" || u.Transport) ? u.Burning : 0, u.Objective,
             aiControlled = flags.Managed, aiPolicy = PlayerAi.Order(u).Policy, aiGoal = PlayerAi.Order(u).Goal, aiGoals = PlayerAi.Targets(PlayerAi.Order(u)), aiTask = PlayerAi.Order(u).TaskId,
             flags.ObjectiveMarker,
             canMove = (u.Combatant.Profile.Category != "fort" || WorldUnitLayers.Air(world, u)) && u.RemainingMovement > 0 && u.Morale.Effective != -3 && u.Combatant.ConstructionTurns == 0,

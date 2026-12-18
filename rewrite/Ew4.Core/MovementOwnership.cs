@@ -9,6 +9,7 @@ internal sealed class OwnershipBuffer
 {
     private readonly IReadOnlyList<CellState> source;
     private CellState[]? cells;
+    private Dictionary<int, string?>? ownerChanges;
     private readonly HashSet<int> touched = new();
     private bool sealedBuffer;
     internal OwnershipBuffer(IReadOnlyList<CellState> source)
@@ -24,12 +25,21 @@ internal sealed class OwnershipBuffer
         RuleMetrics.Count("ownership.arraysCreated");
         RuleMetrics.Count("ownership.copiedCells", source.Count);
     }
-    internal CellState this[int index] => cells == null ? source[index] : cells[index];
-    internal IEnumerable<int> Touched => touched;
+    internal CellState this[int index] => cells != null ? cells[index]
+        : ownerChanges != null && ownerChanges.TryGetValue(index, out var owner) ? source[index] with { Owner = owner }
+        : source[index];
+    internal IEnumerable<int> Touched => cells != null ? touched : ownerChanges != null ? ownerChanges.Keys : Array.Empty<int>();
     internal void SetOwner(int index, string? owner)
     {
         if (sealedBuffer) throw new InvalidOperationException("Ownership buffer is sealed");
         if (this[index].Owner == owner) return;
+        if (cells == null && source is FrozenWorldCells && PlanningScope.FrozenSnapshots)
+        {
+            ownerChanges ??= new();
+            if (source[index].Owner == owner) ownerChanges.Remove(index);
+            else ownerChanges[index] = owner;
+            return;
+        }
         if (cells == null) CopyCells();
         cells![index] = cells[index] with { Owner = owner };
         touched.Add(index);
@@ -38,7 +48,11 @@ internal sealed class OwnershipBuffer
     {
         if (sealedBuffer) throw new InvalidOperationException("Ownership buffer is sealed");
         sealedBuffer = true;
-        if (cells == null) { RuleMetrics.Count("ownership.sharedUnchanged"); return source; }
+        if (cells == null)
+        {
+            if (ownerChanges is { Count: > 0 }) return FrozenWorldCells.ApplyOwnerChanges(source, ownerChanges);
+            RuleMetrics.Count("ownership.sharedUnchanged"); return source;
+        }
         return PlanningScope.FrozenSnapshots ? FrozenWorldCells.TakeOwnership(cells, source, touched) : Array.AsReadOnly(cells);
     }
 }
@@ -55,6 +69,10 @@ internal sealed class MovementOwnership
         Cells = buffer.Seal();
     }
     internal static MovementOwnership Move(WorldState source, HexMap map, IReadOnlyCollection<int> occupied,
+        IReadOnlyList<int> path, string owner, TerritoryMoveRules rules, bool capture = true, bool captureLanding = false)
+        => Move(source, map, new HashSet<int>(occupied).Contains, path, owner, rules, capture, captureLanding);
+
+    internal static MovementOwnership Move(WorldState source, HexMap map, Func<int, bool> occupied,
         IReadOnlyList<int> path, string owner, TerritoryMoveRules rules, bool capture = true, bool captureLanding = false)
     {
         var buffer = new OwnershipBuffer(source.Cells);

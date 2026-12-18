@@ -15,12 +15,34 @@ internal sealed class WorldChangeFacts(WorldState before, WorldState after)
     internal IReadOnlyDictionary<string, UnitState> OldUnits => oldUnits ??= Before.Units.ToDictionary(u => u.Id, StringComparer.Ordinal);
     internal IReadOnlyDictionary<string, UnitState> NewUnits => newUnits ??= After.Units.ToDictionary(u => u.Id, StringComparer.Ordinal);
     private string[]? added, removed, updated;
-    internal IReadOnlyList<string> AddedUnits => added ??= After.Units.Where(u => !OldUnits.ContainsKey(u.Id)).Select(u => u.Id).ToArray();
-    internal IReadOnlyList<string> RemovedUnits => removed ??= Before.Units.Where(u => !NewUnits.ContainsKey(u.Id)).Select(u => u.Id).ToArray();
+    private bool unitChangesReady;
+    private IReadOnlyList<(UnitState Before, UnitState After)>? unitChanges;
+    internal IReadOnlyList<(UnitState Before, UnitState After)>? SameMembershipChanges
+    {
+        get
+        {
+            if (unitChangesReady) return unitChanges;
+            unitChangesReady = true;
+            IReadOnlyList<(UnitState Before, UnitState After)> changed;
+            if (Before.Units is FrozenWorldUnits old && After.Units is FrozenWorldUnits next && old.Count == next.Count)
+                changed = next.ChangesFrom(old);
+            else if (Before.Units is DetachedUnitSnapshot oldDetached && After.Units is DetachedUnitSnapshot nextDetached
+                && oldDetached.Count == nextDetached.Count && nextDetached.TryChangesFrom(oldDetached, out var journal))
+                changed = journal;
+            else return null;
+            if (changed.Any(p => p.Before.Id != p.After.Id)) return null;
+            return unitChanges = changed;
+        }
+    }
+    internal IReadOnlyList<string> AddedUnits => added ??= SameMembershipChanges != null ? []
+        : After.Units.Where(u => !OldUnits.ContainsKey(u.Id)).Select(u => u.Id).ToArray();
+    internal IReadOnlyList<string> RemovedUnits => removed ??= SameMembershipChanges != null ? []
+        : Before.Units.Where(u => !NewUnits.ContainsKey(u.Id)).Select(u => u.Id).ToArray();
     // Record equality is conservative for nested containers: detached copies
     // may report additional updates, but cannot hide a change in owned input.
-    internal IReadOnlyList<string> UpdatedUnits => updated ??= After.Units.Where(u =>
-        !OldUnits.TryGetValue(u.Id, out var previous) || previous != u).Select(u => u.Id).ToArray();
+    internal IReadOnlyList<string> UpdatedUnits => updated ??= SameMembershipChanges is { } changes
+        ? changes.Where(p => p.Before != p.After).Select(p => p.After.Id).ToArray()
+        : After.Units.Where(u => !OldUnits.TryGetValue(u.Id, out var previous) || previous != u).Select(u => u.Id).ToArray();
     private IReadOnlyList<int>? cells;
     internal IReadOnlyList<int> Cells => cells ??= WorldExecutionContext.ChangedCells(
         WorldExecutionContext.CaptureCells(Before.Cells), After.Cells);

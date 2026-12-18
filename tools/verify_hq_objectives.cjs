@@ -54,7 +54,8 @@ const base=process.argv[2]||'http://127.0.0.1:5555',folder=path.resolve(process.
       check(await page.evaluate(()=>!menus.recruiting&&!document.getElementById('hq-filter-shield').hidden),name+' long outside press retains click shield');
       await page.mouse.up();await settled();
       check(await page.evaluate(()=>!menus.recruiting),name+' outside click only closes');
-      await page.locator('#hq-recruit').click();check(await page.evaluate(()=>menus.recruiting),name+' following click enters academy');
+      await page.locator('#hq-recruit').click();await page.waitForFunction(()=>menus.recruiting&&!menus.pageTransition);
+      check(await page.locator('#hq-filters [role=tab]').count()===3,name+' following click enters academy');
       await page.locator('#hq-back').click();await page.waitForSelector('#hq-filter-main');
       for(const [id,kind,label] of [['hq-tasks','task','暂无任务'],['hq-achievements','achievement','暂无成就']]){
         await page.locator('#'+id).click();await page.waitForFunction(k=>document.querySelector('.hq-objectives')?.dataset.kind===k&&document.querySelector('.hq-objective-empty .original-text')?.getAttribute('aria-label')!== '加载中',kind);
@@ -77,12 +78,18 @@ const base=process.argv[2]||'http://127.0.0.1:5555',folder=path.resolve(process.
     await page.locator('#hq-filter-main').click();await settled();
     await page.emulateMedia({reducedMotion:'no-preference'});
     const rewards=await page.evaluate(()=>({items:{[menus.data.items[0].id]:2},commanders:[menus.data.definitions.find(d=>!d.recruitable).id]}));
+    const baseRevision=await page.evaluate(()=>menus.data.revision);
     let claimed=false,claimRequests=0,longList=false;
+    await page.route('**/api/headquarters?*',async route=>{
+      const response=await route.fetch(),body=await response.json();
+      if(claimed){body.data.revision=baseRevision+1;body.data.medals+=25;body.data.badges+=3;}
+      await route.fulfill({response,json:body});
+    });
     await page.route('**/api/objectives?*',async route=>{
       const payload=route.request().postDataJSON()||JSON.parse(new URL(route.request().url()).searchParams.get('command')||new URL(route.request().url()).searchParams.get('q')||'{}');if(payload.op==='claim'){claimRequests++;await new Promise(resolve=>setTimeout(resolve,100));claimed=true;}
       const entries=[{id:'fixture',kind:'achievement',name:'测试将领与装备及征服占城组合成就',description:'将领、装备和隐藏关卡条件组合；征服占领指定地点、城市数与消灭部队数。',reward:{medals:25,badges:3,...rewards},completed:true,claimed,conditions:[]}];
       if(longList)for(const kind of ['task','achievement'])for(let i=0;i<18;i++)entries.push({id:kind+i,kind,name:(kind==='task'?'测试任务':'测试成就')+(i+1),description:'占领城市与消灭部队数的条件示例',reward:{medals:10,badges:1},completed:false,claimed:false,conditions:[{current:i,required:20}]});
-      await route.fulfill({json:{ok:true,data:{revision:claimed?2:1,medals:25,badges:3,entries}}});
+      await route.fulfill({json:{ok:true,data:{revision:baseRevision+Number(claimed),medals:25,badges:3,entries}}});
     });
     for(const [name,width,height] of [['desktop',1280,720],['landscape',844,390],['portrait',390,844]]){
       await page.setViewportSize({width,height});await page.locator('#hq-achievements').click();await page.waitForSelector('[data-objective=fixture]');
@@ -92,10 +99,18 @@ const base=process.argv[2]||'http://127.0.0.1:5555',folder=path.resolve(process.
         return desc.right<button.left&&button.right<=row.right+1&&button.bottom<=row.bottom+1&&e.scrollWidth<=e.clientWidth;
       }),name+' configured entry text rewards and button fit');await shot(name+'-configured');await close();
     }
+    const nextMedals=await page.evaluate(()=>{
+      window.rewardRosterNodes=[...document.getElementById('hq-roster').children];
+      return menus.data.medals+25;
+    });
     await page.locator('#hq-achievements').click();await page.waitForSelector('[data-objective=fixture]');await page.getByRole('button',{name:'领取 测试将领与装备及征服占城组合成就',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('.hq-objective-row button')?.getAttribute('aria-label')?.startsWith('已领取'));
     check(claimRequests===1&&await page.locator('.hq-objective-row button').isDisabled(),'claim renders once and disables claimed command');
-    await close();longList=true;
+    await close();
+    await page.waitForFunction(medals=>menus.data.medals===medals, nextMedals);
+    check(await page.evaluate(()=>window.rewardRosterNodes.every((node,index)=>document.getElementById('hq-roster').children[index]===node)),
+      'currency update after a reward retains the roster nodes');
+    longList=true;
     for(const [name,width,height] of [['desktop',1280,720],['landscape',844,390],['portrait',390,844]])for(const [id,kind] of [['hq-tasks','task'],['hq-achievements','achievement']]){
       await page.setViewportSize({width,height});await page.locator('#'+id).click();await page.waitForSelector('[data-objective='+kind+'17]');
       await page.evaluate(async()=>{await Promise.all([...document.querySelectorAll('.popup-opening')].flatMap(e=>e.getAnimations()).map(a=>a.finished.catch(()=>{})));});
@@ -122,6 +137,7 @@ const base=process.argv[2]||'http://127.0.0.1:5555',folder=path.resolve(process.
       await close();
     }
     await page.unroute('**/api/objectives?*');
+    await page.unroute('**/api/headquarters?*');
     check(report.errors.length===0,'no browser errors');check(report.missing.length===0,'no missing resources');
   }catch(error){report.failure=error.message;process.exitCode=1;await page.screenshot({path:path.join(folder,'failure.png')});}
   finally{await fs.writeFile(path.join(folder,'verification.json'),JSON.stringify(report,null,2));await browser.close();}

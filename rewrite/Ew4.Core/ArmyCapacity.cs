@@ -46,7 +46,7 @@ public static class WorldArmyCapacity
         int? limit = world.Limits.UnitsPerFaction;
         if (world.ArmyCapacity is not { } rules) return limit;
         long capacity = rules.FactionBases.GetValueOrDefault(faction, rules.BaseCapacity);
-        foreach (var cell in world.Cells)
+        foreach (var cell in world.Cells is FrozenWorldCells indexed ? indexed.ActiveBuildings : world.Cells)
             if (cell.Owner == faction) capacity += BuildingCapacity(world, cell);
         return (int)Math.Min(limit ?? int.MaxValue, capacity);
     }

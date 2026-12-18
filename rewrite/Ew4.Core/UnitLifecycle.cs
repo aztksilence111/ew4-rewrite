@@ -9,6 +9,28 @@ public sealed record SurvivalRules(bool Units, bool Buildings, IReadOnlyCollecti
 
 public static class FactionSurvival
 {
+    internal static bool Defeated(WorldState world, FactionState faction)
+    {
+        // The existing rule is existential: one army anywhere or one eligible
+        // building preserves the faction. Empty territory never contributes.
+        if (faction.Survival.Units && FrozenWorldUnits.OwnedBy(world.Units, faction.Id).Any()) return false;
+        if (!faction.Survival.Buildings) return true;
+        if (world.Cells is FrozenWorldCells frozen)
+        {
+            foreach (int cell in frozen.BuildingsOwnedBy(faction.Id))
+            {
+                RuleMetrics.Count("survival.indexedBuildingsVisited");
+                if (!faction.Survival.ExcludedBuildings.Contains(world.Cells[cell].BuildingKind!)) return false;
+            }
+        }
+        else foreach (var cell in world.Cells)
+        {
+            RuleMetrics.Count("survival.fallbackCellsVisited");
+            if (cell.Owner == faction.Id && cell.BuildingKind != null
+                && !faction.Survival.ExcludedBuildings.Contains(cell.BuildingKind)) return false;
+        }
+        return true;
+    }
     public static bool Defeated(IEnumerable<SurvivalAsset> assets, SurvivalRules rules) =>
         !assets.Any(a => (rules.Units && a.HasUnit) || (rules.Buildings && a.BuildingKind != null && !rules.ExcludedBuildings.Contains(a.BuildingKind)));
     public static SurvivalRules Legacy(int mode) => new(mode == 1 || mode == 2, mode == 0 || mode == 2, new[] { "farmland" });
@@ -89,15 +111,25 @@ public static class Hazards
     public static HazardResult EndUnit(int health, int maximum, int intensity, Ew4Random random, HazardRules rules)
     {
         rules.Validate();
+        return EndUnitValidatedRules(health, maximum, intensity, random, rules);
+    }
+    // The settlement scope owns a validated rule snapshot. Per-unit health and
+    // stage checks remain here; rule definitions are not walked for every unit.
+    internal static HazardResult EndUnitValidatedRules(int health, int maximum, int intensity, Ew4Random random, HazardRules rules)
+    {
         if (intensity < 0 || (intensity != 0 && !rules.Stages.ContainsKey(intensity)))
             throw new RuleViolation("hazard.stage", "Unknown hazard intensity");
         int result = Damage(health, maximum, intensity == 0 ? 0 : rules.Stages[intensity].DamagePercent, rules.Nonlethal);
-        int next = Decay(intensity, random, rules);
+        int next = DecayValidatedRules(intensity, random, rules);
         return new(result, next, 0, true, random.State);
     }
     public static int Decay(int intensity, Ew4Random random, HazardRules rules)
     {
         rules.Validate();
+        return DecayValidatedRules(intensity, random, rules);
+    }
+    internal static int DecayValidatedRules(int intensity, Ew4Random random, HazardRules rules)
+    {
         if (intensity < 0 || (intensity != 0 && !rules.Stages.ContainsKey(intensity)))
             throw new RuleViolation("hazard.stage", "Unknown hazard intensity");
         if (intensity > 0)

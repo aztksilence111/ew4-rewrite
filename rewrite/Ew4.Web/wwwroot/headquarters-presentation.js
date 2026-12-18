@@ -95,7 +95,7 @@
     if(command==='refresh')return this.transact({op:'refresh',group:this.rating});
     if(command==='info'){
       const definition=this.data.definitions.find(d=>d.id===this.rosterSelected),held=this.data.roster.find(c=>c.definitionId===definition?.id);
-      if(definition)return this.commanderInfo(definition,held,()=>this.drawRoster());return;
+      if(definition)return this.commanderInfo(definition,held);return;
     }
     if(this.recruitPending||this.refreshPending||!this.offer||!this.recruiting)return;
     this.recruitPending=true;this.syncRecruitmentBusy();

@@ -20,7 +20,10 @@ public static class WorldVictory
         if (!Enum.IsDefined(typeof(ObjectiveUnitOwnership), ownership))
             throw new RuleViolation("victory.configuration", "Unknown unit objective ownership policy");
         var counts = state.Factions.ToDictionary(f => f.Id, _ => 0, StringComparer.Ordinal);
-        foreach (var cell in state.Cells)
+        IEnumerable<CellState> objectiveCells = state.Cells is FrozenWorldCells frozen
+            ? frozen.StrategicTargets(state.Width, state.Height).Objectives(state.Cells).Select(id => state.Cells[id])
+            : state.Cells;
+        foreach (var cell in objectiveCells)
             if (cell.Objective && cell.Owner != null) counts[cell.Owner] = checked(counts[cell.Owner] + 1);
         foreach (var unit in state.Units.Where(u => u.Objective))
         {
@@ -43,6 +46,7 @@ public static class WorldVictory
     public static BattleOutcome Evaluate(WorldState state, string playerCamp, VictoryRules rules,
         IReadOnlyCollection<string> neutralCamps)
     {
+        using var timing = RuleMetrics.Measure("victory.evaluate");
         if (state.LocalMultiplayer != null)
         {
             string? winner = LocalMultiplayerGame.Winner(state, rules);

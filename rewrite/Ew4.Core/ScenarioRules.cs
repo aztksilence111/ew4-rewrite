@@ -160,13 +160,20 @@ public static class ScenarioRules
                 case "money": return faction.Resources.Money;
                 case "industry": return faction.Resources.Industry;
                 case "food": return faction.Resources.Food;
-                case "city_count": return world.Cells.Select((cell, i) => (cell, i)).Count(p => p.cell.BuildingKind == "city" && Owned(world, p.i, c));
+                case "city_count": return world.Cells is FrozenWorldCells sites
+                    ? (c.Camp == null ? sites.BuildingsOwnedBy(faction.Id) : sites.BuildingCells)
+                        .Count(i => world.Cells[i].BuildingKind == "city" && Owned(world, i, c))
+                    : world.Cells.Select((cell, i) => (cell, i)).Count(p => p.cell.BuildingKind == "city" && Owned(world, p.i, c));
                 case "objective_count": return world.Cells.Select((cell, i) => (cell, i)).Count(p => p.cell.Objective && Owned(world, p.i, c));
-                case "territory_count": return Enumerable.Range(0, world.Cells.Count).Count(i => world.Cells[i].Terrain.CanTraverse() && Owned(world, i, c));
-                case "unit_count": return world.Units.Count(u => (c.Camp == null ? u.Owner == faction.Id : world.Factions.Single(f => f.Id == u.Owner).Camp == c.Camp)
+                case "territory_count": return world.Cells is FrozenWorldCells territory && c.Camp == null
+                    ? (territory.OwnedCells.GetValueOrDefault(faction.Id) ?? []).Count(i => world.Cells[i].Terrain.CanTraverse())
+                    : Enumerable.Range(0, world.Cells.Count).Count(i => world.Cells[i].Terrain.CanTraverse() && Owned(world, i, c));
+                case "unit_count": return (c.Camp == null ? FrozenWorldUnits.OwnedBy(world.Units, faction.Id) : world.Units)
+                    .Count(u => (c.Camp == null || world.Factions.Single(f => f.Id == u.Owner).Camp == c.Camp)
                     && (c.Profile == null || c.Profile == u.Combatant.Profile.Id) && (c.Category == null || UnitTypes.Has(u.Combatant.Profile, c.Category)));
                 case "kill_count": return c.Key == null ? faction.Kills.Values.Sum() : faction.Kills.TryGetValue(c.Key, out long kills) ? kills : 0;
-                case "unit_health": return world.Units.SingleOrDefault(u => u.Id == c.Unit)?.Combatant.Health ?? 0;
+                case "unit_health": return (world.Units is FrozenWorldUnits ? FrozenWorldUnits.Find(world.Units, c.Unit)
+                    : world.Units.SingleOrDefault(u => u.Id == c.Unit))?.Combatant.Health ?? 0;
                 case "building_level": return world.Cells[c.Cells[0]].BuildingLevel;
                 case "state": return world.ExtensionState.TryGetValue(c.Key!, out long value) ? value : 0;
                 default: throw new RuleViolation("scenario.condition", "Unknown condition: " + c.Type);
@@ -182,8 +189,9 @@ public static class ScenarioRules
             case "any": return c.Conditions.Any(v => Match(world, v, scripts));
             case "not": return !Match(world, c.Conditions[0], scripts);
             case "cells_owned": return c.Cells.All(i => Owned(world, i, c));
-            case "unit_at": return world.Units.Any(u => u.Id == c.Unit && c.Cells.Contains(u.Cell));
-            case "unit_alive": return world.Units.Any(u => u.Id == c.Unit);
+            case "unit_at": return world.Units is FrozenWorldUnits ? FrozenWorldUnits.Find(world.Units, c.Unit) is { } located && c.Cells.Contains(located.Cell)
+                : world.Units.Any(u => u.Id == c.Unit && c.Cells.Contains(u.Cell));
+            case "unit_alive": return world.Units is FrozenWorldUnits ? FrozenWorldUnits.Find(world.Units, c.Unit) != null : world.Units.Any(u => u.Id == c.Unit);
             case "unit_destroyed": return world.DestroyedScenarioUnits.Contains(c.Unit!);
             case "unit_removed": return world.RetiredScenarioUnits.Contains(c.Unit!);
             case "commander_alive": return world.Units.Any(u => u.CommanderId == c.Commander);
@@ -210,8 +218,18 @@ public static class ScenarioRules
 
     public static WorldChange Evaluate(WorldState state, IRuleScriptRuntime? scripts = null)
     {
+        using var timing = RuleMetrics.Measure("scenario.evaluate");
         using var attribution = RuleMetrics.Attribute("scenario");
         if (state.ScenarioEvents.Count == 0 || state.PendingDialogue != null || state.Phase == TurnPhase.Finished) return new(state, Array.Empty<WorldNotice>());
+        if (state.ScenarioEvents is ScenarioEventCatalog completed && (scripts == null || scripts.SupportsPlanningQueries)
+            && completed.EvaluationCandidates(state).Count == 0)
+        {
+            // The catalog proves only the absence of a due event. Public callers
+            // still receive the same world-validation contract as the full loop.
+            state.Validate();
+            RuleMetrics.Count("scenario.emptyEvaluationReuse");
+            return new(state, Array.Empty<WorldNotice>());
+        }
         var next = state;
         var notices = new List<WorldNotice>();
         var blocked = new HashSet<string>(StringComparer.Ordinal);
@@ -219,13 +237,16 @@ public static class ScenarioRules
         for (int step = 0; step < state.ScenarioEvents.Count; step++)
         {
             var candidates = next.ScenarioEvents is ScenarioEventCatalog catalog && (scripts == null || scripts.SupportsPlanningQueries)
-                ? catalog.EvaluationCandidates(next.Round) : next.ScenarioEvents;
-            var ev = candidates.FirstOrDefault(e => !blocked.Contains(e.Id) && Due(next, e) && Match(next, e.Condition, scripts));
+                ? catalog.EvaluationCandidates(next) : next.ScenarioEvents;
+            var ev = candidates.FirstOrDefault(e => !blocked.Contains(e.Id) && Due(next, e)
+                && (IsFrozenDefinition(e) && (scripts == null || scripts.SupportsPlanningQueries)
+                    ? MatchOwned(next, e.Condition, scripts) : Match(next, e.Condition, scripts)));
             if (ev == null) break;
             var beforeEvent = next;
             int beforeNotices = notices.Count;
             if (!next.TriggeredScenarioEvents.Contains(ev.Id))
-                next = next with { TriggeredScenarioEvents = next.TriggeredScenarioEvents.Append(ev.Id).ToArray() };
+                next = next with { TriggeredScenarioEvents = PlanningScope.FrozenSnapshots
+                    ? FrozenEventIds.Add(next.TriggeredScenarioEvents, ev.Id) : next.TriggeredScenarioEvents.Append(ev.Id).ToArray() };
             if (ev.Repeat != null)
             {
                 var progress = next.ScenarioEventProgress.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
@@ -254,6 +275,18 @@ public static class ScenarioRules
         if (notices.Count > 0) next = next with { Revision = checked(next.Revision + 1) };
         next.Validate();
         return new(next, notices);
+    }
+
+    private static bool MatchOwned(WorldState world, ScenarioCondition condition, IRuleScriptRuntime? scripts)
+    {
+        if (RoundPlanningContext.Current is not { } context) return Match(world, condition, scripts);
+        // Preserve left-to-right short circuit, including opaque script calls.
+        return condition.Type switch {
+            "all" => condition.Conditions.All(c => MatchOwned(world, c, scripts)),
+            "any" => condition.Conditions.Any(c => MatchOwned(world, c, scripts)),
+            "not" => !MatchOwned(world, condition.Conditions[0], scripts),
+            _ => context.ScenarioConditions.Match(world, condition, () => Match(world, condition, scripts))
+        };
     }
 
     public static WorldChange Choose(WorldState state, long revision, string eventId, string choiceId, IRuleScriptRuntime? scripts = null)
@@ -286,6 +319,13 @@ public static class ScenarioRules
             && (!world.ScenarioEventProgress.TryGetValue(ev.Id, out var progress)
                 || progress.LastRound < world.Round && (!repeat.MaxOccurrences.HasValue || progress.Occurrences < repeat.MaxOccurrences.Value));
     }
+
+    // A movement does not advance the round or reset event occurrence progress.
+    // A fully owned catalog with no due event cannot spawn/relocate a combatant
+    // during a private movement projection, regardless of condition scripts.
+    internal static bool NoDueCandidateEvents(WorldState world) => world.ScenarioEvents.Count == 0
+        || world.ScenarioEvents is ScenarioEventCatalog catalog && catalog.MutableDefinitions.Count == 0
+            && !catalog.EvaluationCandidates(world).Any(ev => Due(world, ev));
 
     private static WorldState ApplyEvent(WorldState state, ScriptedScenarioEvent ev, IEnumerable<ScenarioEffect> effects,
         IRuleScriptRuntime? scripts, List<WorldNotice> notices)
@@ -335,6 +375,14 @@ public static class ScenarioRules
                 case "faction_create": next = ScenarioFactions.Create(next, e); notices.Add(new("faction.created", owner)); break;
                 case "faction_revive": next = ScenarioFactions.Revive(next, owner); notices.Add(new("faction.revived", owner)); break;
                 case "faction_identity": next = ScenarioFactions.Identity(next, owner, e); notices.Add(new("faction.identity", owner)); break;
+                case "faction_merge": next = ScenarioFactions.Merge(next, owner, Faction(next, e.OtherFaction!)); notices.Add(new("faction.merged", owner)); break;
+                case "territory_handover": next = ScenarioFactions.HandoverTerritory(next, owner, e); break;
+                case "unit_successor": next = ScenarioArmies.Successor(next, owner, e, notices); break;
+                case "unit_behavior":
+                    var behaviorUnit = next.Units.Single(u => u.Id == e.Unit);
+                    if (behaviorUnit.Owner != owner) throw new RuleViolation("scenario.army_owner", "Behavior target belongs to another faction");
+                    string behavior = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    next = next with { Units = next.Units.Select(u => u.Id == e.Unit ? u with { Behavior = behavior, RestoreBehavior = behavior, BehaviorExpiry = null } : u).ToArray() }; break;
                 case "faction_income": case "site_income": case "site_income_default":
                     next = ScenarioEconomy.Apply(next, owner, e); break;
                 case "faction_homeland": case "faction_core": next = DemandDiplomacy.SetHomeland(next, owner, e.Cells); notices.Add(new("faction.homeland", owner)); break;
@@ -342,6 +390,7 @@ public static class ScenarioRules
                 case "faction_capital": next = CapitalTreasury.SetCapital(next, owner, e.Cells[0]); notices.Add(new("faction.capital", owner)); break;
                 case "surrender_modifier": case "loot_modifier":
                     next = DemandDiplomacy.SetPair(next, owner, Faction(next, e.OtherFaction!), checked((int)value), e.Type == "loot_modifier"); break;
+                case "surrender_cost_modifier": next = DemandDiplomacy.SetPurchasePair(next, owner, Faction(next, e.OtherFaction!), checked((int)value)); break;
                 case "faction_surrender":
                     var surrender = WorldEvents.Surrender(next, owner, Faction(next, e.OtherFaction!));
                     next = surrender.State; notices.AddRange(surrender.Notices); break;
@@ -556,7 +605,7 @@ public static class ScenarioRules
                 if (e == null || e.Cells == null || e.ExcludedUnits == null || string.IsNullOrWhiteSpace(e.Faction)
                     || e.Type is not ("money" or "industry" or "food" or "set_money" or "set_industry" or "set_food" or "camp" or "cells_owner"
                         or "unit_owner" or "units_owner" or "morale" or "environment" or "environment_spread" or "heal" or "destroy_unit" or "state" or "add_state" or "victory" or "defeat" or "relation" or "faction_create" or "faction_revive" or "faction_identity" or "faction_homeland"
-                        or "faction_core" or "core_add" or "core_remove" or "faction_capital" or "surrender_modifier" or "loot_modifier" or "faction_surrender"
+                        or "faction_core" or "core_add" or "core_remove" or "faction_capital" or "surrender_modifier" or "loot_modifier" or "faction_surrender" or "faction_merge" or "unit_successor" or "surrender_cost_modifier" or "unit_behavior" or "territory_handover"
                         or "player_control" or "victory_rules" or "victory_default" or "ending" or "play_story"
                         or "unit_spawn" or "unit_remove" or "commander_assign" or "commander_detach"
                         or "faction_income" or "site_income" or "site_income_default")
@@ -587,6 +636,11 @@ public static class ScenarioRules
                     || e.Type == "faction_capital" && (e.Script != null || e.Cells.Count != 1)
                     || e.Type is "surrender_modifier" or "loot_modifier" && (string.IsNullOrWhiteSpace(e.OtherFaction) || e.Script != null || e.Value < -100 || e.Value > 100)
                     || e.Type == "faction_surrender" && (string.IsNullOrWhiteSpace(e.OtherFaction) || e.Script != null)
+                    || e.Type == "faction_merge" && (string.IsNullOrWhiteSpace(e.OtherFaction) || e.Script != null || e.Faction == e.OtherFaction)
+                    || e.Type == "unit_successor" && (string.IsNullOrWhiteSpace(e.Unit) || !StoryValidation.Id(e.Key) || e.Unit == e.Key || e.Script != null)
+                    || e.Type == "unit_behavior" && (string.IsNullOrWhiteSpace(e.Unit) || e.Value < 0 || e.Value > 3 || e.Script != null)
+                    || e.Type == "territory_handover" && (e.Cells.Count == 0 || e.Cells.Distinct().Count() != e.Cells.Count || string.IsNullOrWhiteSpace(e.ExpectedOwner) || e.Script != null)
+                    || e.Type == "surrender_cost_modifier" && (string.IsNullOrWhiteSpace(e.OtherFaction) || e.Script != null || e.Value < -100 || e.Value > 1000)
                     || e.Type != "faction_create" && (e.InitialResources != null || e.Capital != null)
                     || e.InitialResources is { } initialResources && (initialResources.Money < 0 || initialResources.Industry < 0 || initialResources.Food < 0)
                     || e.Type is not ("faction_create" or "faction_identity") && (e.Name != null || e.Flag != null || e.FlagImage != null || e.Color != null)

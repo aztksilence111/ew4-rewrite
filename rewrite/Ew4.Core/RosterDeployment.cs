@@ -53,6 +53,11 @@ public static class RosterDeployment
             && (rules.Assignment.DeploymentBuilding != BuildingRequirement.Forbidden || world.Cells[unit.Cell].BuildingKind == null);
     }
 
+    public static bool CanDeployAny(GameSession state, string unitId, RosterDeploymentRules rules)
+    {
+        return state.Account.Roster.Any(commander => CanDeploy(state, unitId, commander.Id, rules));
+    }
+
     public static SessionChange Deploy(GameSession state, long expectedRevision, string unitId, string commanderId, RosterDeploymentRules rules)
     {
         state.Validate();

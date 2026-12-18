@@ -25,7 +25,8 @@ public sealed record ScenarioCommanderTemplate
 public static class ScenarioArmies
 {
     public static bool KnownUnit(WorldState world, string id) => world.Units.Any(u => u.Id == id)
-        || Effects(world).Any(e => e.Type == "unit_spawn" && e.Unit != null && Declared(e.Unit, id));
+        || Effects(world).Any(e => e.Type == "unit_spawn" && e.Unit != null && Declared(e.Unit, id)
+            || e.Type == "unit_successor" && e.Key == id);
     public static bool KnownCommander(WorldState world, string id) => world.Commanders.Any(c => c.Id == id)
         || Effects(world).Any(e => e.Type is "unit_spawn" or "commander_assign" && e.Commander != null && Declared(e.Commander, id));
 
@@ -45,7 +46,7 @@ public static class ScenarioArmies
             || e.Type is not ("unit_remove" or "commander_detach") && e.Disposition != null
             || e.Disposition != null && e.Disposition is not ("available" or "withdrawn")
             || e.Health < 1 || e.Experience < 0 || e.ExpectedOwner != null && (string.IsNullOrWhiteSpace(e.ExpectedOwner)
-                || e.Type is not ("cells_owner" or "unit_owner" or "units_owner" or "unit_remove" or "commander_assign" or "commander_detach")))
+                || e.Type is not ("cells_owner" or "unit_owner" or "units_owner" or "unit_remove" or "commander_assign" or "commander_detach" or "unit_successor" or "territory_handover")))
             throw new RuleViolation("scenario.army_effect", "Invalid army effect fields");
         e.Cost?.Validate();
         e.UnitTemplate?.Combatant.Validate();
@@ -76,10 +77,7 @@ public static class ScenarioArmies
         {
             var faction = world.Factions.Single(f => f.Id == owner);
             if (faction.Defeated) continue;
-            var armyCells = new HashSet<int>(world.Units.Where(u => u.Owner == owner).Select(u => u.Cell));
-            var assets = world.Cells.Select((c, i) => (c, i)).Where(p => p.c.Owner == owner)
-                .Select(p => new SurvivalAsset(armyCells.Contains(p.i), p.c.BuildingKind)).Append(new SurvivalAsset(armyCells.Count > 0, null));
-            if (!FactionSurvival.Defeated(assets, faction.Survival)) continue;
+            if (!FactionSurvival.Defeated(world, faction)) continue;
             var surrendered = WorldEvents.Surrender(world, owner, null);
             world = surrendered.State; notices.AddRange(surrendered.Notices);
         }
@@ -141,6 +139,24 @@ public static class ScenarioArmies
         }
         return effect with { Unit = effect.Unit == null ? null : ResolveId(effect.Unit),
             Commander = effect.Commander == null ? null : ResolveId(effect.Commander) };
+    }
+
+    internal static WorldState Successor(WorldState world, string owner, ScenarioEffect effect, List<WorldNotice> notices)
+    {
+        var unit = world.Units.SingleOrDefault(u => u.Id == effect.Unit);
+        string successor = effect.Key!;
+        if (unit == null || unit.Owner != owner || effect.ExpectedOwner != null && effect.ExpectedOwner != owner
+            || unit.CommanderId != null || world.Units.Any(u => u.Id == successor)
+            || world.SpawnedScenarioUnits.Contains(successor) || world.RetiredScenarioUnits.Contains(successor)
+            || world.DestroyedScenarioUnits.Contains(successor))
+            throw new RuleViolation("scenario.successor", "Successor requires an uncommanded surviving source and an unused identity");
+        notices.Add(new("unit.removed", unit.Id, unit.Cell));
+        notices.Add(new("unit.spawned", successor, unit.Cell));
+        return world with {
+            Units = world.Units.Select(u => u.Id == unit.Id ? u with { Id = successor } : u).ToArray(),
+            RetiredScenarioUnits = world.RetiredScenarioUnits.Append(unit.Id).ToArray(),
+            SpawnedScenarioUnits = world.SpawnedScenarioUnits.Append(successor).ToArray()
+        };
     }
 
     internal static WorldState Apply(WorldState world, ScenarioEffect effect, string owner, List<WorldNotice> notices)

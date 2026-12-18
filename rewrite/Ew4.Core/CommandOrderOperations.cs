@@ -75,7 +75,7 @@ public static partial class CommandOrders
             .Concat(w.Construction.Recruitment??Array.Empty<ModBuildingRecruit>()).Any(o=>o.Id==id && (o.BuildingKinds==null || o.BuildingKinds.Contains(w.Cells[c].BuildingKind!)))));
 
     private static IEnumerable<(UnitState Source,OrderGrant Grant)> SiteTokens(WorldState w,int cell,string plan) => w.Units
-        .SelectMany(u=>u.Orders.Where(g=>g.Plan==plan && g.EnemyCell==cell && g.Uses==0 && g.Positions?.Length==2
+        .SelectMany(u=>u.Orders.Where(g=>g.Plan==plan && g.EnemyCell==cell && g.Uses==0 && g.Positions?.Count==2
             && w.Cells[cell].Owner==g.Auxiliary && w.Cells[cell].BuildingLevel==g.Positions[0]
             && SiteCode(w.Cells[cell].BuildingKind)==g.Positions[1]
             && (plan=="op_sabotage"?Epoch(w,g.Auxiliary!)<=g.Stage:Epoch(w,g.Owner)==g.Epoch && u.CommanderId==g.Commander))
@@ -208,7 +208,7 @@ public static partial class CommandOrders
         w=WorldActions.OrderMove(w,actor,cell,range,new(){Extensions=bus});
         }
         int next=g.Stage+1;var actors=g.Participants!;
-        w=UpdateGrant(w,s.Id,g,g with{Pending=next<actors.Length,Stage=next,Auxiliary=next<actors.Length?actors[next]:null,Uses=1});
+        w=UpdateGrant(w,s.Id,g,g with{Pending=next<actors.Count,Stage=next,Auxiliary=next<actors.Count?actors[next]:null,Uses=1});
         return w;
     }
     public static WorldState ExecuteStrike(WorldState w,UnitState old,ExtensionSkill skill,string? enemy,WorldBattleRules? battle)

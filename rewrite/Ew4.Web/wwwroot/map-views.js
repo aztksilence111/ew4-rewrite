@@ -26,7 +26,9 @@
         for(const cell of this.displayCells.keys())if(!displayCells.has(cell))this.changedDisplayCells.push(cell);
       }
       this.displayCells=displayCells;
-      const config=state.mapColors||{},signature=JSON.stringify(config),changed=this.colorSignature!==signature;
+      const config=state.mapColors||{};
+      this.markerLabels=map?.markerLabels?.[state.scenario]||null;
+      const signature=JSON.stringify([config,this.markerLabels]),changed=this.colorSignature!==signature;
       this.colorSignature=signature;
       const factionChanged=reset||!this.factions||this.factions.size!==state.factions.length||state.factions.some(f=>{
         const prior=this.factions.get(f.id);
@@ -56,7 +58,17 @@
       return mode==='camp'&&faction?this.camps.get(faction.camp)?.color??normal:normal;
     }
     borderOwner(site,mode){return mode==='camp'&&this.factions.has(site.owner)?this.factions.get(site.owner).camp:site.owner;}
-    abbreviation(owner){return this.camps.get(this.factions.get(owner)?.camp)?.abbreviation||'';}
+    abbreviation(owner){
+      const faction=this.factions.get(owner);if(!faction)return '';
+      const labels=this.markerLabels;
+      if(labels){
+        const configured=labels.countries?.[faction.country]??labels.flags?.[faction.flag]??labels.camps?.[faction.camp];
+        if(typeof configured==='string')return /^[A-Z]{1,2}$/.test(configured)?configured:'';
+        if(labels.fallback==='country-pair')return String(faction.country||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,2);
+        return '';
+      }
+      return this.camps.get(faction.camp)?.abbreviation||'';
+    }
   }
   class Controls {
     constructor(host,onChange){

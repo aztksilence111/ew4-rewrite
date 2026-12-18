@@ -44,15 +44,28 @@ public sealed record UnitLayerRules
 
 public static class WorldUnitLayers
 {
+    private static readonly IReadOnlyList<string> surfaceLayer = Array.AsReadOnly(new[] { "surface" });
+    private static readonly IReadOnlyList<string> airLayer = Array.AsReadOnly(new[] { "air" });
     public static bool Enabled(WorldState world) => world.UnitLayers?.Enabled == true;
     public static string Layer(WorldState world, UnitProfile profile) => Enabled(world)
         && world.UnitLayers!.Profiles.TryGetValue(profile.Id, out var policy) ? policy.Layer : "surface";
     public static bool Air(WorldState world, UnitState unit) => Air(world, unit.Combatant.Profile);
     public static bool Air(WorldState world, UnitProfile profile) => Layer(world, profile) == "air";
-    public static IReadOnlyList<string> Occupies(WorldState world, UnitProfile profile) => Enabled(world)
-        && world.UnitLayers!.Profiles.TryGetValue(profile.Id, out var policy) && policy.Occupies != null ? policy.Occupies : new[] { Layer(world, profile) };
+    public static IReadOnlyList<string> Occupies(WorldState world, UnitProfile profile)
+    {
+        if (Enabled(world) && world.UnitLayers!.Profiles.TryGetValue(profile.Id, out var policy) && policy.Occupies != null)
+            return policy.Occupies;
+        string layer = Layer(world, profile);
+        return layer == "surface" ? surfaceLayer : layer == "air" ? airLayer : new[] { layer };
+    }
     public static bool Composite(WorldState world, UnitProfile profile) => Occupies(world, profile).Count > 1;
-    public static bool Same(WorldState world, UnitState first, UnitState second) => Occupies(world, first.Combatant.Profile).Intersect(Occupies(world, second.Combatant.Profile)).Any();
+    public static bool Same(WorldState world, UnitState first, UnitState second)
+    {
+        var other = Occupies(world, second.Combatant.Profile);
+        foreach (string layer in Occupies(world, first.Combatant.Profile))
+            if (other.Contains(layer)) return true;
+        return false;
+    }
     public static bool GroundAt(WorldState world, UnitProfile profile, int cell) => Occupies(world, profile).Contains("surface")
         && (!Air(world, profile) || !world.Cells[cell].Terrain.Sea && world.Cells[cell].Terrain.CanTraverse());
     public static IEnumerable<UnitState> Surface(WorldState world) => world.Units.Where(u => GroundAt(world, u.Combatant.Profile, u.Cell));
@@ -64,11 +77,19 @@ public static class WorldUnitLayers
         : layer == "air" ? world.UnitLayers!.AirCapacity : world.UnitLayers!.SurfaceCapacity;
     public static bool HasSpace(WorldState world, UnitProfile profile, string owner, int cell, string? except = null)
     {
-        string camp = world.Factions.Single(f => f.Id == owner).Camp;
+        var queries = PlanningScope.Queries(world);
+        string camp = queries?.Factions.GetValueOrDefault(owner)?.Camp ?? world.Factions.Single(f => f.Id == owner).Camp;
+        var local = queries == null ? world.Units.Where(u => u.Cell == cell)
+            : queries.Occupants.GetValueOrDefault(cell) ?? Array.Empty<UnitState>();
         foreach (string layer in Occupies(world, profile))
         {
-            var occupants = world.Units.Where(u => u.Cell == cell && u.Id != except && Occupies(world, u.Combatant.Profile).Contains(layer)).ToArray();
-            if (occupants.Length >= Capacity(world, layer) || occupants.Any(u => world.Factions.Single(f => f.Id == u.Owner).Camp != camp)) return false;
+            int count = 0;
+            foreach (var unit in local)
+            {
+                if (unit.Id == except || !Occupies(world, unit.Combatant.Profile).Contains(layer)) continue;
+                if (++count >= Capacity(world, layer) || (queries?.Factions.GetValueOrDefault(unit.Owner)?.Camp
+                    ?? world.Factions.Single(f => f.Id == unit.Owner).Camp) != camp) return false;
+            }
         }
         return true;
     }

@@ -5,7 +5,8 @@ using System.Linq;
 namespace Ew4.Core;
 
 public sealed record BattleResult(string Id, string Scenario, string Outcome, int Round, int Stars,
-    int MinimumRatingRound, int HighestRatingRound, long AwardMedals, long CollectedMedals, string? Country = null);
+    int MinimumRatingRound, int HighestRatingRound, long AwardMedals, long CollectedMedals, string? Country = null,
+    long AwardBadges = 0);
 
 public sealed record ConquestVictory(string Scenario, string Country, bool LocalMultiplayer);
 
@@ -27,7 +28,9 @@ public static class BattleSettlement
     public static long CampaignAward(int stars, int previousStars) => Math.Max(0, CampaignAwards[stars] - CampaignAwards[previousStars]);
 
     // Original 7ef38(..., false), used by 7f300 for conquest results, including defeat.
-    public static int ConquestAward(GameSession session)
+    public static int ConquestAward(GameSession session) => ConquestAward(ConquestScore(session));
+
+    private static int ConquestScore(GameSession session)
     {
         long generals = session.Account.Roster.Take(12).Sum(c =>
             10L * (c.Learning.Rank.Level + 1) * (c.Learning.Rank.Level + 2)
@@ -38,13 +41,38 @@ public static class BattleSettlement
         int band = round < 46 ? 4 : round <= 55 ? 3 : round <= 65 ? 2 : round <= 75 ? 1 : 0;
         long time = round <= 31 ? 23330 : round > 99 ? 0 : (long)((100 - round) * 111 * (1 + band * .5f));
         long progress = Math.Min(2333L, session.Account.CampaignStars.Values.Sum(s => (long)s) * 10);
-        int score = (int)Math.Max(1m, Math.Min(100m, decimal.Truncate((time + Math.Min(6999, generals) + supplies + progress) * 100 / 46660)));
+        return (int)Math.Max(1m, Math.Min(100m, decimal.Truncate((time + Math.Min(6999, generals) + supplies + progress) * 100 / 46660)));
+    }
+
+    private static int ConquestAward(int score)
+    {
         int index = Array.FindIndex(ConquestThresholds, threshold => score >= threshold);
         return index < 0 ? 0 : 1000 - 50 * index;
     }
 
+    private static BattleCurrencyReward Reward(GameSession session, int mode, string campaignKey, int stars, int best,
+        bool won, BattleRewardRules? rules)
+    {
+        if (mode == 1 && won && stars > best)
+        {
+            var ratings = rules?.Campaign.GetValueOrDefault(session.World.ScenarioId)
+                ?? rules?.Campaign.GetValueOrDefault(campaignKey) ?? rules?.Campaign.GetValueOrDefault("*");
+            if (ratings == null) return new(CampaignAward(stars, best));
+            var previous = best == 0 ? default : ratings[best - 1];
+            var current = ratings[stars - 1];
+            return new(current.Medals - previous.Medals, current.Badges - previous.Badges);
+        }
+        if (mode != 2) return default;
+        var policy = rules?.Conquest.GetValueOrDefault(session.World.ScenarioId) ?? rules?.Conquest.GetValueOrDefault("*");
+        if (!won && policy?.RewardOnDefeat == false) return default;
+        int score = ConquestScore(session);
+        if (policy?.Bands is not { } bands) return new(ConquestAward(score));
+        var band = Array.Find(bands, band => score >= band.MinimumScore);
+        return band == null ? default : new(band.Medals, band.Badges);
+    }
+
     public static GameSession Settle(GameSession session, int mode, string campaignKey, int minimumRound, int highestRound, string? conquestCountry = null,
-        int? victoryStars = null, IReadOnlyDictionary<string, string>? scenarioDefinitions = null)
+        int? victoryStars = null, BattleRewardRules? rewardRules = null, IReadOnlyDictionary<string, string>? scenarioDefinitions = null)
     {
         var world = session.World;
         if (world.Phase != TurnPhase.Finished || world.Outcome == BattleOutcome.Continue || world.PendingDialogue != null
@@ -89,15 +117,16 @@ public static class BattleSettlement
             participating.TryGetValue(c.Id, out var runtime) ? c with { Learning = c.Learning with {
                 Rank = Latest(c.Learning.Rank, runtime.Rank), Title = Latest(c.Learning.Title, runtime.Title) } } : c).ToArray() } };
         int best = session.Account.CampaignStars.GetValueOrDefault(campaignKey);
-        long award = mode == 1 && won ? CampaignAward(stars, best) : mode == 2 ? ConquestAward(session) : 0;
+        var award = Reward(session, mode, campaignKey, stars, best, won, rewardRules);
         var result = new BattleResult(session.BattleId, world.ScenarioId, world.Outcome.ToString(), world.Round,
-            stars, minimumRound, highestRound, award, session.CollectedMedals, country);
+            stars, minimumRound, highestRound, award.Medals, session.CollectedMedals, country, award.Badges);
         var scores = session.Account.CampaignStars.ToDictionary(p => p.Key, p => p.Value);
         if (mode == 1 && won) scores[campaignKey] = Math.Max(best, stars);
         var receipts = session.Account.BattleResults.ToDictionary(p => p.Key, p => p.Value);
         receipts.Add(result.Id, result);
         return session with { BattleResult = result, Account = session.Account with {
-            Revision = checked(session.Account.Revision + 1), Medals = checked(session.Account.Medals + award),
+            Revision = checked(session.Account.Revision + 1), Medals = checked(session.Account.Medals + award.Medals),
+            Badges = checked(session.Account.Badges + award.Badges),
             TechnologyStars = mode == 1 && won ? CampaignTechnologyStars.Award(session.Account, stars, best) : session.Account.TechnologyStars,
             CampaignStars = scores, BattleResults = receipts, ConquestVictories = victories,
             CommanderRecords = CommanderRecords.Settle(session, mode, scenarioDefinitions) } };

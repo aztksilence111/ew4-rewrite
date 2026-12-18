@@ -20,7 +20,10 @@ public sealed partial class ClientGame
             ?? throw new RuleViolation("client.unit", "Unit is unavailable");
         var offer = current.Rules.Recruitment.Values.SelectMany(v => v.Values)
             .FirstOrDefault(o => o.Template?.Profile.Id == unit.Combatant.Profile.Id);
-        return new { session.Revision, unit = unit.Id, cost = offer?.Cost, commander = BattleCommanderView(unit.CommanderId),
+        var deployment = unit.CommanderId == null
+            ? session.Account.Roster.Where(c => RosterDeployment.CanDeploy(session, unit.Id, c.Id, current.Rules.Roster)).Select(c => c.Id).ToArray()
+            : Array.Empty<string>();
+        return new { session.Revision, unit = unit.Id, cost = offer?.Cost, commander = BattleCommanderView(unit.CommanderId), deployment,
             layer = WorldUnitLayers.Enabled(world) ? WorldUnitLayers.Layer(world, unit.Combatant.Profile) : null,
             occupiedLayers = WorldUnitLayers.Enabled(world) ? WorldUnitLayers.Occupies(world, unit.Combatant.Profile) : null };
     }
